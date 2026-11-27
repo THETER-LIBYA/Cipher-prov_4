@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 .data/
+tsconfig.tsbuildinfo
+.aistudio/
+.vercel/

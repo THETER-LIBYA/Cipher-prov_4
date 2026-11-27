@@ -9,11 +9,10 @@ import {
   verifyPasscodeScrypt,
 } from './crypto-vault';
 import { platformRepo } from './platform-repo';
-import { DEFAULT_USER_ID } from './repository';
 
 const SESSION_COOKIE_NAME = 'cx_session';
 const ADMIN_COOKIE_NAME = 'cx_admin';
-const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_DIR = path.join(process.env.VERCEL === '1' ? '/tmp/.cipher-data' : process.cwd(), '.data');
 const SECRET_FILE = path.join(DATA_DIR, 'session.key');
 const ADMIN_CRED_FILE = path.join(DATA_DIR, 'admin-cred.json');
 const ADMIN_BOOTSTRAP_FILE = path.join(DATA_DIR, 'admin-bootstrap.token');
@@ -21,6 +20,7 @@ const REVOKED_TOKENS_FILE = path.join(DATA_DIR, 'revoked-tokens.json');
 const ADMIN_RL_FILE = path.join(DATA_DIR, 'admin-rl.json');
 
 let cachedSecret: string | null = null;
+let sessionSecretWarned = false;
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -37,14 +37,31 @@ function writeFileAtomic(filePath: string, content: string, mode = 0o600) {
 
 function getSessionSecret(): string {
   if (cachedSecret) return cachedSecret;
-  const envSecret =
+  const envSecret = (
     process.env.SESSION_SECRET ||
-    process.env.CIPHER_SESSION_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    '';
+    ''
+  ).trim();
   if (envSecret && envSecret.length >= 16) {
+    if (
+      !process.env.SESSION_SECRET &&
+      process.env.NODE_ENV === 'production' &&
+      process.env.NEXT_PHASE !== 'phase-production-build' &&
+      !sessionSecretWarned
+    ) {
+      sessionSecretWarned = true;
+      console.warn('[auth-guard] SESSION_SECRET is unset in production; deriving signing key from SUPABASE_SERVICE_ROLE_KEY.');
+    }
     cachedSecret = crypto.createHash('sha256').update(envSecret).digest('hex');
     return cachedSecret;
+  }
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.NEXT_PHASE !== 'phase-production-build' &&
+    !sessionSecretWarned
+  ) {
+    sessionSecretWarned = true;
+    console.warn('[auth-guard] WARNING: SESSION_SECRET is missing in production; sessions will not survive container restarts.');
   }
   try {
     ensureDataDir();
@@ -256,6 +273,49 @@ function getRateLimitClientKey(req: NextRequest): string {
   return crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16);
 }
 
+export function isHttpsRequest(req: NextRequest): boolean {
+  const fwdProto = (req.headers.get('x-forwarded-proto') || '').split(',')[0]?.trim().toLowerCase();
+  if (fwdProto === 'https') return true;
+  if (fwdProto === 'http') return false;
+  if (req.nextUrl?.protocol === 'https:') return true;
+  if (req.nextUrl?.protocol === 'http:') return false;
+  return (process.env.APP_URL || '').trim().toLowerCase().startsWith('https://');
+}
+
+export function buildSessionCookieOptions(req: NextRequest, maxAge: number) {
+  const https = isHttpsRequest(req);
+  return {
+    httpOnly: true,
+    secure: https,
+    sameSite: (https ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/',
+    maxAge,
+  };
+}
+
+const SESSION_ISSUE_WINDOW_MS = 5 * 60_000;
+const SESSION_ISSUE_MAX_PER_IP = 30;
+const sessionIssueBuckets = new Map<string, number[]>();
+
+export function checkSessionIssueRateLimit(req: NextRequest): { allowed: boolean; retryAfterSec?: number } {
+  const key = getRateLimitClientKey(req);
+  const now = Date.now();
+  const prev = (sessionIssueBuckets.get(key) || []).filter((ts) => now - ts < SESSION_ISSUE_WINDOW_MS);
+  if (prev.length >= SESSION_ISSUE_MAX_PER_IP) {
+    sessionIssueBuckets.set(key, prev);
+    const oldest = prev[0] || now;
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((oldest + SESSION_ISSUE_WINDOW_MS - now) / 1000)) };
+  }
+  prev.push(now);
+  sessionIssueBuckets.set(key, prev);
+  if (sessionIssueBuckets.size > 2000) {
+    for (const [k, list] of sessionIssueBuckets.entries()) {
+      if (!list.some((ts) => now - ts < SESSION_ISSUE_WINDOW_MS)) sessionIssueBuckets.delete(k);
+    }
+  }
+  return { allowed: true };
+}
+
 export function generateNewUserId(): string {
   return `usr-${crypto.randomBytes(8).toString('hex')}`;
 }
@@ -263,7 +323,7 @@ export function generateNewUserId(): string {
 export interface AuthResolveResult {
   ok: boolean;
   userId: string;
-  authenticatedVia: 'supabase-jwt' | 'signed-session' | 'default-owner';
+  authenticatedVia: 'supabase-jwt' | 'signed-session';
   status?: number;
   error?: string;
 }
@@ -277,14 +337,14 @@ export async function resolveAuthenticatedUser(
     return {
       ok: false,
       userId: '',
-      authenticatedVia: 'default-owner',
+      authenticatedVia: 'signed-session',
       status: 403,
       error: 'طلب مرفوض: مصدر الطلب (Origin) لا يطابق مضيف الخادم',
     };
   }
 
   let resolvedUserId: string | null = null;
-  let via: AuthResolveResult['authenticatedVia'] = 'default-owner';
+  let via: AuthResolveResult['authenticatedVia'] = 'signed-session';
 
   const authHeader = req.headers.get('authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
@@ -293,7 +353,7 @@ export async function resolveAuthenticatedUser(
       return {
         ok: false,
         userId: '',
-        authenticatedVia: 'default-owner',
+        authenticatedVia: 'signed-session',
         status: 401,
         error: 'رمز المصادقة فارغ',
       };
@@ -311,7 +371,7 @@ export async function resolveAuthenticatedUser(
         return {
           ok: false,
           userId: '',
-          authenticatedVia: 'default-owner',
+          authenticatedVia: 'signed-session',
           status: 401,
           error: 'رمز المصادقة غير صالح أو منتهي الصلاحية أو ملغى',
         };
@@ -330,7 +390,7 @@ export async function resolveAuthenticatedUser(
         return {
           ok: false,
           userId: '',
-          authenticatedVia: 'default-owner',
+          authenticatedVia: 'signed-session',
           status: 401,
           error: 'جلسة المستخدم منتهية أو ملغاة — يرجى تجديد الجلسة',
         };
@@ -338,20 +398,17 @@ export async function resolveAuthenticatedUser(
     }
   }
 
-  // Strict auth is enforced by default; explicit opt-in anon fallback only outside production
-  const allowAnonDefault =
-    process.env.CIPHER_ALLOW_ANON_DEFAULT === 'true' && process.env.NODE_ENV !== 'production';
-  if (!resolvedUserId && !allowAnonDefault) {
+  if (!resolvedUserId) {
     return {
       ok: false,
       userId: '',
-      authenticatedVia: 'default-owner',
+      authenticatedVia: 'signed-session',
       status: 401,
       error: 'يتطلب تسجيل الدخول أولاً',
     };
   }
 
-  const effectiveOwner = resolvedUserId || DEFAULT_USER_ID;
+  const effectiveOwner = resolvedUserId;
 
   if (
     requestedUserId &&

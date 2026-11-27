@@ -5,10 +5,14 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  ChevronDown,
   Clock,
   LineChart,
+  Menu,
   Settings,
+  ShieldCheck,
   Wallet,
+  X,
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -64,6 +68,32 @@ function getBrowserDeviceId(): string {
   }
 }
 
+function CipherBrandMark() {
+  return (
+    <svg
+      width="34"
+      height="34"
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+      style={{ flexShrink: 0, filter: 'drop-shadow(0 0 10px rgba(0, 229, 255, 0.45))' }}
+    >
+      <defs>
+        <linearGradient id="cx-blue-slash" x1="4" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#00f0ff" />
+          <stop offset="100%" stopColor="#0066ff" />
+        </linearGradient>
+        <linearGradient id="cx-gold-slash" x1="34" y1="6" x2="6" y2="34" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffe14d" />
+          <stop offset="100%" stopColor="#ff7b00" />
+        </linearGradient>
+      </defs>
+      <path d="M5 7L15.5 7L24 19.5L13.5 33H4.5L16.5 19.5L5 7Z" fill="url(#cx-blue-slash)" />
+      <path d="M35 7H26L14 21.5L23.5 33H35L23.5 19.5L35 7Z" fill="url(#cx-gold-slash)" />
+    </svg>
+  );
+}
+
 export default function CipherXApp() {
   const [engine] = useState(() => getClientEngine());
   const [nowMs, setNowMs] = useState(0);
@@ -80,6 +110,9 @@ export default function CipherXApp() {
   const [tickVersion, setTickVersion] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [modePopoverOpen, setModePopoverOpen] = useState(false);
+  const [autoToggleBusy, setAutoToggleBusy] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
 
   const [access, setAccess] = useState<ResolvedAccessState | null>(null);
@@ -268,7 +301,6 @@ export default function CipherXApp() {
       });
     } catch {
       setAccessLoaded(true);
-      // Offline or transient error: keep existing / cached snapshot
     }
   }, [engine, persistOffline]);
 
@@ -347,10 +379,58 @@ export default function CipherXApp() {
     };
   }, [addToast, engine]);
 
+  const navigateTab = (tab: TabKey) => {
+    setPage(tab);
+    setDrawerOpen(false);
+    setModePopoverOpen(false);
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
+  };
+
   const handleOpenChart = (sym: string) => {
     engine.setActive(sym);
-    setPage('chart');
-    window.scrollTo(0, 0);
+    navigateTab('chart');
+  };
+
+  const handleToggleAutoMode = async () => {
+    if (autoToggleBusy) return;
+    const currentlyAuto =
+      botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
+    const nextMode = currentlyAuto ? 'MANUAL' : 'AUTO';
+    setAutoToggleBusy(true);
+    try {
+      const res = await fetch('/api/auto-trade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_settings',
+          settings: {
+            executionMode: nextMode,
+            autoTradeEnabled: nextMode === 'AUTO',
+          },
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        addToast(json?.error || json?.reason || 'تعذر تبديل وضع التنفيذ الآلي', 'bad');
+        return;
+      }
+      if (json.settings) setBotSettings(json.settings);
+      engine.applyServerBotSettings({
+        executionMode: nextMode,
+        autoTradeEnabled: nextMode === 'AUTO',
+      });
+      addToast(
+        nextMode === 'AUTO'
+          ? 'تم تفعيل التشغيل الآلي (AUTO) ✔'
+          : 'تم التحويل إلى الوضع اليدوي (MANUAL)',
+        'info'
+      );
+      await refreshServerState();
+    } catch {
+      addToast('تعذر الاتصال بالخادم لتبديل وضع التشغيل', 'bad');
+    } finally {
+      setAutoToggleBusy(false);
+    }
   };
 
   const handleExecutePaper = async (sym: string, evaluation?: any) => {
@@ -440,21 +520,24 @@ export default function CipherXApp() {
   const modeCfg = engine.getSettings().mode;
   const nLiveSignals = engine.getLiveSignals().length;
   const openPaperCount = trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING').length;
-  const openLiveCount = livePositions.filter((p) =>
-    p.status === 'OPEN' ||
-    p.status === 'CLOSING' ||
-    p.status === 'PARTIALLY_CLOSED' ||
-    p.status === 'CLOSE_FAILED' ||
-    p.status === 'EMERGENCY'
+  const openLiveCount = livePositions.filter(
+    (p) =>
+      p.status === 'OPEN' ||
+      p.status === 'CLOSING' ||
+      p.status === 'PARTIALLY_CLOSED' ||
+      p.status === 'CLOSE_FAILED' ||
+      p.status === 'EMERGENCY'
   ).length;
   const unreadNotifs = notifications.filter((n) => !n.isRead).length;
   const activeTradingMode = liveSettings?.tradingMode || 'PAPER';
   const activeConn = connections.find((c) => c.id === liveSettings?.activeConnectionId) || null;
+  const isAutoExecution =
+    botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
 
   const navItems: { k: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { k: 'signals', label: 'الإشارات', icon: <Zap size={20} />, badge: nLiveSignals },
     { k: 'market', label: 'السوق', icon: <BarChart3 size={20} /> },
     { k: 'chart', label: 'التحليل', icon: <LineChart size={20} /> },
+    { k: 'signals', label: 'الإشارات', icon: <Zap size={20} />, badge: nLiveSignals },
     {
       k: 'wallet',
       label: 'المحفظة',
@@ -486,7 +569,7 @@ export default function CipherXApp() {
       {/* Boot Splash Overlay */}
       {!bootHidden && (
         <div className="boot">
-          <div className="logo">CIPHER X</div>
+          <div className="logo">CIPHER X PRO</div>
           <div className="mut">
             {scanPhase === 'error' ? 'تعذر الاتصال بـ Binance Futures' : scanMsg || 'جارٍ التهيئة…'}
           </div>
@@ -501,18 +584,10 @@ export default function CipherXApp() {
                   : `${scanMsg} — تحقق من الإنترنت ثم أعد المحاولة.`}
               </div>
               <div className="row wrap" style={{ justifyContent: 'center' }}>
-                <button
-                  type="button"
-                  className="btn pri"
-                  onClick={() => engine.boot()}
-                >
+                <button type="button" className="btn pri" onClick={() => engine.boot()}>
                   إعادة المحاولة
                 </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setBootHidden(true)}
-                >
+                <button type="button" className="btn" onClick={() => setBootHidden(true)}>
                   عرض آخر البيانات المحفوظة
                 </button>
               </div>
@@ -521,69 +596,204 @@ export default function CipherXApp() {
         </div>
       )}
 
-      <div className="app">
-        {/* Sticky Header */}
-        <header className="top">
-          <div className="brand">
-            CIPHER X<small>PRO</small>
-          </div>
-          <button type="button" className="modebtn" onClick={() => setPage('settings')}>
-            {modeCfg === 'early' ? 'EARLY' : MODES[modeCfg]?.label || modeCfg} · {tfs.trigger}
-            {botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped ? ' · آلي' : ''}
-          </button>
-          <span
-            className={`b ${activeTradingMode === 'LIVE' ? 'b-short' : 'b-open'}`}
-            style={{ cursor: 'pointer' }}
-            onClick={() => setPage('wallet')}
-            title="انقر للانتقال إلى لوحة الوضع والتداول"
-          >
-            {activeTradingMode}
-          </span>
-          {access?.subscription && access.daysRemaining != null && (
-            <span className="b b-pend" style={{ fontSize: 10 }}>
-              {access.daysRemaining}ي
-            </span>
-          )}
-          <div className="sp" />
-          <PWAInstallButton />
-          <button
-            type="button"
-            className="modebtn"
-            style={{ position: 'relative', padding: '5px 8px' }}
-            onClick={() => setNotifOpen(true)}
-            title="الإشعارات"
-          >
-            <Bell size={14} />
-            {unreadNotifs > 0 && (
-              <span
-                style={{
-                  position: 'absolute',
-                  top: -4,
-                  insetInlineEnd: -4,
-                  background: 'var(--red)',
-                  color: '#fff',
-                  fontSize: 9,
-                  minWidth: 15,
-                  height: 15,
-                  borderRadius: 8,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontFamily: 'var(--f-mono)',
-                }}
+      {/* Slide-out Quick Navigation Drawer */}
+      {drawerOpen && (
+        <>
+          <div className="cx-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
+          <aside className="cx-drawer" aria-label="القائمة السريعة">
+            <div className="row sb">
+              <div className="row" style={{ gap: 8 }}>
+                <CipherBrandMark />
+                <div>
+                  <div className="brand" style={{ fontSize: 15 }}>
+                    CIPHER <span className="x-gold">X</span> PRO
+                  </div>
+                  <div className="cx-brand-sub">Advanced Trading AI</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="cx-icon-btn"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="إغلاق القائمة"
               >
-                {unreadNotifs}
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="tile">
+              <div className="kv">
+                <span>الإطار والاستراتيجية</span>
+                <span className="cy num">
+                  {modeCfg === 'early' ? 'EARLY' : MODES[modeCfg]?.label || modeCfg} · {tfs.trigger}
+                </span>
+              </div>
+              <div className="kv">
+                <span>اتصال المنصة</span>
+                <span className="row" style={{ gap: 8 }}>
+                  <span className="stat">
+                    <span className={`dot ${restCls}`} /> REST
+                  </span>
+                  <span className="stat">
+                    <span className={`dot ${wsCls}`} /> WS
+                  </span>
+                </span>
+              </div>
+              {access?.subscription && access.daysRemaining != null && (
+                <div className="kv">
+                  <span>الاشتراك النشط</span>
+                  <span className="gold num">{access.daysRemaining} يوم متبقي</span>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {navItems.map((item) => (
+                <button
+                  key={item.k}
+                  type="button"
+                  className={`cx-drawer-item ${page === item.k ? 'on' : ''}`}
+                  onClick={() => navigateTab(item.k)}
+                >
+                  <span className="row" style={{ gap: 8 }}>
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </span>
+                  {item.badge != null && item.badge > 0 && (
+                    <span className="b b-good">{item.badge}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'center' }}>
+              <PWAInstallButton />
+            </div>
+          </aside>
+        </>
+      )}
+
+      <div className="app">
+        {/* Sticky Cyber Command Header */}
+        <header className="top">
+          <div className="cx-topbar-row">
+            <div className="cx-topbar-left">
+              <button
+                type="button"
+                className="cx-icon-btn"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="القائمة"
+                title="القائمة"
+              >
+                <Menu size={18} />
+              </button>
+              <div className="stat" title="حالة اتصال المنصة">
+                <span className={`dot ${restCls}`} />
+                <span className={`dot ${wsCls}`} />
+              </div>
+            </div>
+
+            <div className="cx-brand-lockup" onClick={() => navigateTab('signals')} style={{ cursor: 'pointer' }}>
+              <CipherBrandMark />
+              <div className="cx-brand-text">
+                <div className="brand">
+                  CIPHER <span className="x-gold">X</span> PRO
+                </div>
+                <div className="cx-brand-sub">Advanced Trading AI</div>
+              </div>
+            </div>
+
+            <div className="cx-topbar-right">
+              <PWAInstallButton />
+              <button
+                type="button"
+                className="cx-shield-btn"
+                onClick={() => navigateTab('wallet')}
+                title="حماية الحساب والتحكم بين PAPER و LIVE"
+                aria-label="حماية الحساب"
+              >
+                <ShieldCheck size={18} />
+              </button>
+              <button
+                type="button"
+                className="cx-icon-btn"
+                onClick={() => setNotifOpen(true)}
+                title="الإشعارات"
+                aria-label="الإشعارات"
+              >
+                <Bell size={18} />
+                {unreadNotifs > 0 && <span className="cx-bell-badge">{unreadNotifs}</span>}
+              </button>
+            </div>
+          </div>
+
+          {/* Secondary Action Pill Bar (PAPER/LIVE + AUTO/MANUAL) */}
+          <div className="cx-action-pills">
+            <button
+              type="button"
+              className={activeTradingMode === 'LIVE' ? 'cx-pill-live' : 'cx-pill-paper'}
+              onClick={() => setModePopoverOpen((v) => !v)}
+              title="انقر لعرض خيارات وضع التداول"
+            >
+              <span className="row" style={{ gap: 7 }}>
+                <BarChart3 size={16} />
+                <span className="cx-pill-en">{activeTradingMode}</span>
               </span>
+              <span className="cx-pill-ar">
+                {activeTradingMode === 'LIVE' ? 'تداول حقيقي' : 'حساب تجريبي'}
+              </span>
+              <ChevronDown size={14} />
+            </button>
+
+            <button
+              type="button"
+              className={isAutoExecution ? 'cx-pill-auto' : 'cx-pill-manual'}
+              onClick={handleToggleAutoMode}
+              disabled={autoToggleBusy}
+              title="تبديل التشغيل الآلي أو اليدوي"
+            >
+              <span className="row" style={{ gap: 7 }}>
+                <Zap size={16} />
+                <span className="cx-pill-en">{isAutoExecution ? 'AUTO' : 'MANUAL'}</span>
+              </span>
+              <span className="cx-pill-ar">
+                {autoToggleBusy ? 'جارٍ التحديث…' : isAutoExecution ? 'تشغيل آلي' : 'تشغيل يدوي'}
+              </span>
+              <ChevronDown size={14} />
+            </button>
+
+            {modePopoverOpen && (
+              <div className="cx-mode-popover">
+                <div className="row sb" style={{ marginBottom: 8 }}>
+                  <strong style={{ fontSize: 13 }}>
+                    الوضع النشط: {activeTradingMode === 'LIVE' ? 'LIVE (حقيقي)' : 'PAPER (تجريبي)'}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setModePopoverOpen(false)}
+                  >
+                    إغلاق
+                  </button>
+                </div>
+                <div className="hint" style={{ marginBottom: 10 }}>
+                  {activeTradingMode === 'LIVE'
+                    ? 'الأوامر تُنفذ على المنصة المربوطة بعد اجتياز فحص الأمان وحماية وقف الخسارة.'
+                    : 'الحساب التجريبي معزول بالكامل ولا يرسل أي أوامر حقيقية للمنصة.'}
+                </div>
+                <button
+                  type="button"
+                  className="btn pri"
+                  style={{ width: '100%' }}
+                  onClick={() => navigateTab('wallet')}
+                >
+                  <ShieldCheck size={15} />
+                  <span>فتح لوحة المحفظة والتبديل الآمن</span>
+                </button>
+              </div>
             )}
-          </button>
-          <div className="stat">
-            <span className={`dot ${restCls}`} />
-            REST
           </div>
-          <div className="stat">
-            <span className={`dot ${wsCls}`} />
-            WS
-          </div>
+
           <div className="progress">
             <i
               style={{
@@ -597,8 +807,8 @@ export default function CipherXApp() {
         {activeTradingMode === 'LIVE' && (
           <div
             style={{
-              background: 'linear-gradient(90deg, rgba(255,45,85,0.18), rgba(255,149,0,0.12))',
-              borderBottom: '1px solid rgba(255,45,85,0.45)',
+              background: 'linear-gradient(90deg, rgba(255,45,85,0.20), rgba(255,140,0,0.14))',
+              borderBottom: '1px solid rgba(255,45,85,0.48)',
               padding: '7px 14px',
               display: 'flex',
               alignItems: 'center',
@@ -610,9 +820,7 @@ export default function CipherXApp() {
           >
             <div className="row" style={{ gap: 8 }}>
               <AlertTriangle size={15} color="#ff5e7a" />
-              <strong style={{ color: '#ffb3c0' }}>
-                وضع التداول الحقيقي (LIVE) نشط الآن
-              </strong>
+              <strong style={{ color: '#ffb3c0' }}>وضع التداول الحقيقي (LIVE) نشط الآن</strong>
               {activeConn && (
                 <span className="b b-open">
                   {activeConn.exchange.toUpperCase()} · {activeConn.marketType}
@@ -628,10 +836,7 @@ export default function CipherXApp() {
               <button
                 type="button"
                 className="btn sm red"
-                onClick={() => {
-                  setPage('wallet');
-                  window.scrollTo(0, 0);
-                }}
+                onClick={() => navigateTab('wallet')}
               >
                 لوحة التحكم والحماية
               </button>
@@ -657,11 +862,15 @@ export default function CipherXApp() {
                 botSettings={botSettings}
                 openPositions={trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING')}
                 tradingMode={activeTradingMode}
+                restCls={restCls}
+                wsCls={wsCls}
+                workerState={workerState}
+                autoToggleBusy={autoToggleBusy}
+                onToggleAutoMode={handleToggleAutoMode}
                 onOpenChart={handleOpenChart}
-                onOpenWallet={() => {
-                  setPage('wallet');
-                  window.scrollTo(0, 0);
-                }}
+                onOpenMarket={() => navigateTab('market')}
+                onOpenSettings={() => navigateTab('settings')}
+                onOpenWallet={() => navigateTab('wallet')}
                 onExecutePaper={handleExecutePaper}
                 onExecuteLive={handleExecuteLive}
                 onToast={(m, k) => addToast(m, k)}
@@ -681,10 +890,7 @@ export default function CipherXApp() {
                 engine={engine}
                 openPositions={trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING')}
                 tradingMode={activeTradingMode}
-                onOpenWallet={() => {
-                  setPage('wallet');
-                  window.scrollTo(0, 0);
-                }}
+                onOpenWallet={() => navigateTab('wallet')}
                 onExecutePaper={handleExecutePaper}
                 onExecuteLive={handleExecuteLive}
                 onToast={(m, k) => addToast(m, k)}
@@ -730,10 +936,7 @@ export default function CipherXApp() {
                 botSettings={botSettings}
                 access={access}
                 tradingMode={activeTradingMode}
-                onOpenWallet={() => {
-                  setPage('wallet');
-                  window.scrollTo(0, 0);
-                }}
+                onOpenWallet={() => navigateTab('wallet')}
                 pushSubscribed={pushSubscribed}
                 onPushChange={setPushSubscribed}
                 lastOfflineAt={lastOfflineAt}
@@ -746,7 +949,7 @@ export default function CipherXApp() {
         </main>
       </div>
 
-      {/* Bottom Navigation */}
+      {/* Neon Bottom Navigation Dock */}
       <nav className="nav">
         <div className="in">
           {navItems.map((item) => (
@@ -754,16 +957,11 @@ export default function CipherXApp() {
               key={item.k}
               type="button"
               className={page === item.k ? 'on' : ''}
-              onClick={() => {
-                setPage(item.k);
-                window.scrollTo(0, 0);
-              }}
+              onClick={() => navigateTab(item.k)}
             >
               {item.icon}
               <span>{item.label}</span>
-              {item.badge != null && item.badge > 0 && (
-                <b className="badge">{item.badge}</b>
-              )}
+              {item.badge != null && item.badge > 0 && <b className="badge">{item.badge}</b>}
             </button>
           ))}
         </div>
@@ -777,7 +975,7 @@ export default function CipherXApp() {
             className={`toast ${t.kind}`}
             onClick={() => {
               setToasts((prev) => prev.filter((x) => x.id !== t.id));
-              if (t.sig) setPage('signals');
+              if (t.sig) navigateTab('signals');
             }}
           >
             {t.title}

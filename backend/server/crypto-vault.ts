@@ -42,7 +42,6 @@ function getDevFallbackKey(): Buffer {
   if (cachedDevVaultKey) return cachedDevVaultKey;
   const fallbackEnv = (
     process.env.SESSION_SECRET ||
-    process.env.CIPHER_SESSION_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     ''
   ).trim();
@@ -91,12 +90,7 @@ function getPrimaryKeyEntry(): KeyRingEntry {
 
 function getPreviousKeyEntries(): KeyRingEntry[] {
   const entries: KeyRingEntry[] = [];
-  const rawList = [
-    process.env.EXCHANGE_SECRETS_PREVIOUS_KEY || '',
-    process.env.EXCHANGE_SECRETS_PREVIOUS_KEYS || '',
-  ]
-    .filter(Boolean)
-    .join(',');
+  const rawList = (process.env.EXCHANGE_SECRETS_PREVIOUS_KEY || '').trim();
 
   for (const part of rawList.split(',')) {
     const trimmed = part.trim();
@@ -254,7 +248,6 @@ function getActivationPepperKey(): Buffer {
   const envKey = (
     process.env.EXCHANGE_SECRETS_KEY ||
     process.env.SESSION_SECRET ||
-    process.env.CIPHER_SESSION_SECRET ||
     ''
   ).trim();
   if (!isPlaceholderSecret(envKey)) {

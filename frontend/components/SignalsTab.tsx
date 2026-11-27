@@ -1,16 +1,44 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Download, PlayCircle, RefreshCw, Wallet } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Crosshair,
+  Download,
+  FileSpreadsheet,
+  History,
+  Lightbulb,
+  Play,
+  PlayCircle,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Star,
+  Target,
+  Timer,
+  Trophy,
+  Wallet,
+  Zap,
+} from 'lucide-react';
+import { MODES } from '@/shared/cx-engine/analyzer';
 import { isN, TF_MS } from '@/shared/cx-engine/indicators';
 import { sizePosition } from '@/shared/cx-engine/planner';
 import { unrealizedR } from '@/shared/cx-engine/backtest';
-import type { BotSettings, PaperPosition, PaperWallet, TradingMode } from '@/shared/cx-engine/types';
+import type {
+  BotSettings,
+  PaperPosition,
+  PaperWallet,
+  TradingMode,
+  WorkerStatusRecord,
+} from '@/shared/cx-engine/types';
 import { downloadCsv, downloadJson } from '@/frontend/client/export';
 import {
   clsPnL,
   fmtAgo,
-  fmtClock,
   fmtCountdown,
   fmtP,
   OUT_MAP,
@@ -27,12 +55,34 @@ interface SignalsTabProps {
   botSettings?: BotSettings | null;
   openPositions?: PaperPosition[];
   tradingMode?: TradingMode;
+  restCls?: string;
+  wsCls?: string;
+  workerState?: WorkerStatusRecord | null;
+  autoToggleBusy?: boolean;
+  onToggleAutoMode?: () => Promise<void>;
   onOpenChart: (sym: string) => void;
+  onOpenMarket?: () => void;
+  onOpenSettings?: () => void;
   onOpenWallet?: () => void;
   onExecutePaper: (sym: string, evaluation?: any) => Promise<void>;
   onExecuteLive?: (sym: string, evaluation?: any) => Promise<void>;
   onToast: (msg: string, kind?: 'long' | 'short' | 'bad' | 'info') => void;
   tickVersion: number;
+}
+
+function buildSparklineGeometry(closes: number[], width = 220, height = 44) {
+  if (closes.length < 2) return null;
+  const min = Math.min(...closes);
+  const max = Math.max(...closes);
+  const span = max - min || 1;
+  const pts = closes.map((v, i) => {
+    const x = (i / (closes.length - 1)) * width;
+    const y = height - 4 - ((v - min) / span) * (height - 10);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = pts.join(' ');
+  const area = `0,${height} ${line} ${width},${height}`;
+  return { line, area };
 }
 
 export default function SignalsTab({
@@ -41,7 +91,14 @@ export default function SignalsTab({
   botSettings,
   openPositions = [],
   tradingMode = 'PAPER',
+  restCls = '',
+  wsCls = '',
+  workerState = null,
+  autoToggleBusy = false,
+  onToggleAutoMode,
   onOpenChart,
+  onOpenMarket,
+  onOpenSettings,
   onOpenWallet,
   onExecutePaper,
   onExecuteLive,
@@ -54,13 +111,14 @@ export default function SignalsTab({
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [confirmLiveSigId, setConfirmLiveSigId] = useState<string | null>(null);
   const [executingId, setExecutingId] = useState<string | null>(null);
-  const [countdownTxt, setCountdownTxt] = useState('—');
+  const [countdownTxt, setCountdownTxt] = useState('0:00:00');
   const [nowMs, setNowMs] = useState(0);
 
   const cfg = engine.getSettings();
   const tfs = engine.tfs();
   const S = engine.storeState;
   const scan = engine.scanState;
+  const isAuto = botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
 
   useEffect(() => {
     const update = () => {
@@ -135,6 +193,22 @@ export default function SignalsTab({
   };
 
   const btcCtx = engine.getBtcContext();
+  const btcRec = engine.rec('BTCUSDT');
+  const btcSeries =
+    (btcRec.candles?.['4h']?.length ? btcRec.candles['4h'] : btcRec.candles?.[tfs.trigger]) || [];
+  const btcCloses = btcSeries.slice(-26).map((c) => c.c).filter((n) => Number.isFinite(n));
+  const btcFirst = btcCloses[0] ?? 0;
+  const btcLast = btcCloses[btcCloses.length - 1] ?? btcRec.price ?? 0;
+  const btc4hPct =
+    btcCtx?.chg4h != null
+      ? btcCtx.chg4h
+      : btcFirst > 0 && btcLast > 0
+        ? ((btcLast - btcFirst) / btcFirst) * 100
+        : btcRec.chg || 0;
+  const btcScorePct = Math.round(btcRec.report?.score ?? Math.min(99, Math.max(15, Math.abs(btc4hPct) * 18 + 24)));
+  const btcSpark = buildSparklineGeometry(btcCloses);
+  const btcUp = (btcCtx?.dir ?? (btc4hPct >= 0 ? 1 : -1)) >= 0;
+
   const allSignals = engine.getSignals();
 
   const exportSignalsCsv = () => {
@@ -170,6 +244,23 @@ export default function SignalsTab({
     }
     downloadJson(`cipherx-signals-${new Date().toISOString().slice(0, 10)}.json`, allSignals);
     onToast('تم تصدير سجل الإشارات JSON ✔', 'info');
+  };
+
+  const toggleLiquidityGate = () => {
+    const nextGate = !cfg.liquidityRadarGate;
+    engine.setSettings({ liquidityRadarGate: nextGate });
+    onToast(
+      nextGate
+        ? 'تم تفعيل بوابة الدقة (رادار السيولة) في إصدار الإشارات ✔'
+        : 'تم تحويل بوابة الدقة إلى وضع المراقبة الاستشاري',
+      'info'
+    );
+  };
+
+  const toggleMinTier = () => {
+    const nextTier = cfg.minTier === 'STRONG' ? 'GOOD' : 'STRONG';
+    engine.setSettings({ minTier: nextTier });
+    onToast(`تم ضبط حد الإصدار على ${nextTier === 'STRONG' ? 'STRONG فقط' : 'GOOD+'} ✔`, 'info');
   };
 
   const renderSignalCard = (s: TrackedSignal) => {
@@ -220,7 +311,7 @@ export default function SignalsTab({
     });
 
     return (
-      <div key={s.id} className={`card sig ${L ? 'long' : 'short'}`}>
+      <div key={s.id} className={`card cx-card-cyan sig ${L ? 'long' : 'short'}`}>
         <div className="head">
           <div
             className="ring"
@@ -306,7 +397,7 @@ export default function SignalsTab({
                 </span>
                 {x.k === 'entry' && (
                   <span className={`b ${s.type === 'MARKET' ? 'b-open' : 'b-pend'}`}>
-                    {s.type === 'MARKET' ? '⚡ سوقي الآن' : '⏳ Limit'}
+                    {s.type === 'MARKET' ? 'سوقي الآن' : 'Limit'}
                   </span>
                 )}
                 <span className="r">{rrTxt}</span>
@@ -359,7 +450,7 @@ export default function SignalsTab({
           <div className="tile" style={{ marginTop: 8, padding: '8px 10px' }}>
             <div className="row sb wrap" style={{ gap: 6 }}>
               <span className="hint" style={{ color: 'var(--cyan)', fontWeight: 700 }}>
-                {isEarlyEntry ? '⚡ سبب الاقتناص المبكر:' : '📊 جودة توقيت الدخول:'} {ee.earlyReason}
+                {isEarlyEntry ? 'سبب الاقتناص المبكر:' : 'جودة توقيت الدخول:'} {ee.earlyReason}
               </span>
               <span className="num hint">
                 تحرك {ee.distanceMovedPct.toFixed(2)}% · متبقي {ee.remainingRR1.toFixed(2)}R
@@ -374,7 +465,7 @@ export default function SignalsTab({
                 ))}
                 {ee.missingConfirmations.slice(0, 3).map((m, idx) => (
                   <span key={`mc-${idx}`} className="b b-watch" style={{ fontSize: 10 }}>
-                    ⏳ {m}
+                    {m}
                   </span>
                 ))}
               </div>
@@ -520,11 +611,7 @@ export default function SignalsTab({
               </button>
             )
           ) : activePaper ? (
-            <button
-              type="button"
-              className="btn sm pri"
-              onClick={() => onOpenWallet?.()}
-            >
+            <button type="button" className="btn sm pri" onClick={() => onOpenWallet?.()}>
               <Wallet size={13} />
               <span>
                 {activePaper.status === 'OPEN' ? 'مفتوحة في المحفظة' : 'أمر معلق بالمحفظة'}
@@ -587,11 +674,7 @@ export default function SignalsTab({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              className="btn sm red"
-              onClick={() => setConfirmCloseId(s.id)}
-            >
+            <button type="button" className="btn sm red" onClick={() => setConfirmCloseId(s.id)}>
               {open ? 'إغلاق يدوي' : 'إلغاء'}
             </button>
           )}
@@ -600,38 +683,334 @@ export default function SignalsTab({
     );
   };
 
+  const engineRunning =
+    scan.phase === 'ready' || scan.busy || workerState?.workerStatus === 'RUNNING';
+
   return (
     <div>
-      <div className="grid g4" style={{ marginBottom: 12 }}>
-        <div className="tile">
-          <div className="l">إشارات نشطة</div>
-          <div className="v">{nLive}</div>
+      {/* 1. 4 Neon Mini-Cards Strip */}
+      <div className="cx-mini-strip">
+        <button
+          type="button"
+          className="cx-mini-card"
+          onClick={() => onOpenSettings?.()}
+          title="الإعدادات والأطر الزمنية"
+        >
+          <span className="cx-mini-icon">
+            <Zap size={18} color="#ffb300" />
+          </span>
+          <span className="cx-mini-body">
+            <div className="cx-mini-top">
+              {cfg.mode === 'early' ? 'مبكر' : MODES[cfg.mode]?.label || cfg.mode}
+            </div>
+            <div className="cx-mini-sub num">{tfs.trigger}</div>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="cx-mini-card"
+          onClick={() => onToggleAutoMode?.()}
+          title="تبديل التشغيل الآلي / اليدوي"
+        >
+          <span className="cx-mini-icon">
+            <Bot size={18} color="#00e5ff" />
+          </span>
+          <span className="cx-mini-body">
+            <div className="cx-mini-top">{isAuto ? 'آلي' : 'يدوي'}</div>
+            <div
+              className="cx-mini-sub num"
+              style={{ color: tradingMode === 'LIVE' ? '#ff5e7a' : '#00ff88' }}
+            >
+              {tradingMode}
+            </div>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="cx-mini-card"
+          onClick={() => onOpenMarket?.()}
+          title="عرض جميع العملات في السوق"
+        >
+          <span className="cx-mini-icon">
+            <Coins size={18} color="#ffd700" />
+          </span>
+          <span className="cx-mini-body">
+            <div className="cx-mini-top num">{S.universe.length}</div>
+            <div className="cx-mini-sub" style={{ color: '#e2efff' }}>
+              عملة
+            </div>
+          </span>
+        </button>
+
+        <div className="cx-mini-card">
+          <span className="cx-mini-icon">
+            <Server size={18} color="#00e5ff" />
+          </span>
+          <span className="cx-mini-body">
+            <div className="cx-mini-top num" style={{ fontSize: 11 }}>
+              REST
+            </div>
+            <div className="cx-mini-sub num" style={{ fontSize: 11, color: '#e2efff' }}>
+              WS
+            </div>
+          </span>
+          <span className={`dot ${wsCls || restCls || 'warn'}`} />
         </div>
-        <div className="tile">
-          <div className="l">عملات تحت المسح</div>
-          <div className="v">{S.universe.length}</div>
+      </div>
+
+      {/* 2. Hero Bento: 2x2 KPI Grid (Right in RTL) + Live Neon Green Radar (Left in RTL) */}
+      <div className="cx-hero-bento">
+        <div className="cx-kpi-bento">
+          <div className="cx-kpi-box cx-card-cyan">
+            <div className="cx-kpi-head">
+              <Target size={16} color="#00e5ff" />
+              <span>عملات تحت المسح</span>
+            </div>
+            <div className="cx-kpi-val" style={{ color: '#ffffff' }}>
+              {S.universe.length}
+            </div>
+          </div>
+
+          <div className="cx-kpi-box cx-card-cyan">
+            <div className="cx-kpi-head">
+              <Activity size={16} color="#00ff88" />
+              <span>إشارات نشطة</span>
+            </div>
+            <div className="cx-kpi-val" style={{ color: '#00ff88' }}>
+              {nLive}
+            </div>
+          </div>
+
+          <div
+            className="cx-kpi-box cx-card-gold"
+            onClick={() => best && onOpenChart(best.sym)}
+            style={{ cursor: best ? 'pointer' : 'default' }}
+          >
+            <div className="cx-kpi-head">
+              <Trophy size={16} color="#ffd700" />
+              <span style={{ color: '#ffd700' }}>أفضل مرشح</span>
+            </div>
+            <div className="cx-kpi-val" style={{ fontSize: 'clamp(18px, 4vw, 24px)' }}>
+              {best ? (
+                <>
+                  <span style={{ color: '#ffffff' }}>{shortSym(best.sym)}</span>{' '}
+                  <span style={{ color: '#00ff88' }}>{best.report!.score}</span>
+                </>
+              ) : (
+                <span className="dim">—</span>
+              )}
+            </div>
+          </div>
+
+          <div className="cx-kpi-box cx-card-cyan">
+            <div className="cx-kpi-head">
+              <Timer size={16} color="#00e5ff" />
+              <span>المسح القادم بعد</span>
+            </div>
+            <div
+              className="cx-kpi-val"
+              style={{ color: '#00e5ff', fontSize: 'clamp(17px, 4vw, 24px)' }}
+            >
+              {countdownTxt}
+            </div>
+          </div>
         </div>
-        <div className="tile">
-          <div className="l">المسح القادم بعد</div>
-          <div className="v">{countdownTxt}</div>
-        </div>
-        <div className="tile">
-          <div className="l">أفضل مرشح</div>
-          <div className="v">
-            {best ? (
-              <>
-                {shortSym(best.sym)}{' '}
-                <span style={{ color: scoreColor(best.report!.score) }}>{best.report!.score}</span>
-              </>
-            ) : (
-              '—'
-            )}
+
+        <div className="cx-radar-panel">
+          <div className="cx-radar" aria-label="رادار المسح الحي">
+            <div className="cx-radar-ring" style={{ inset: '14%' }} />
+            <div className="cx-radar-ring" style={{ inset: '30%' }} />
+            <div className="cx-radar-ring" style={{ inset: '46%' }} />
+            <div className="cx-radar-sweep" />
+            <div className="cx-radar-core" />
+          </div>
+          <div className="cx-radar-status">
+            <span className={`dot ${engineRunning ? 'ok' : 'warn'}`} />
+            <span>
+              {scan.busy ? 'جارٍ المسح…' : engineRunning ? 'المحرك يعمل' : 'في الانتظار'}
+            </span>
           </div>
         </div>
       </div>
 
-      <div className="row sb wrap" style={{ marginBottom: 12 }}>
-        <div className="row wrap">
+      {/* 3. BTC Trend Sparkline Card */}
+      <div
+        className="cx-btc-card cx-card-cyan"
+        onClick={() => onOpenChart('BTCUSDT')}
+        style={{ cursor: 'pointer' }}
+        title="انقر لفتح تحليل BTCUSDT"
+      >
+        <div className="cx-btc-badge">₿</div>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: '#f3f8ff', whiteSpace: 'nowrap' }}>
+            BTC {btcUp ? 'صاعد' : 'هابط'}{' '}
+            <span className="num">({btcScorePct}%)</span>
+          </div>
+          <div className="row" style={{ gap: 8, marginTop: 2 }}>
+            <span className="hint num">4h</span>
+            <span className={`num ${btc4hPct >= 0 ? 'pos' : 'neg'}`} style={{ fontWeight: 700 }}>
+              {btc4hPct >= 0 ? '+' : ''}
+              {btc4hPct.toFixed(2)}%
+            </span>
+          </div>
+        </div>
+        <div style={{ width: '100%', height: 44, overflow: 'hidden' }}>
+          {btcSpark ? (
+            <svg viewBox="0 0 220 44" preserveAspectRatio="none" style={{ width: '100%', height: '100%' }}>
+              <defs>
+                <linearGradient id="cx-btc-grad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={btc4hPct >= 0 ? '#00ff88' : '#ff2d55'} stopOpacity="0.45" />
+                  <stop offset="100%" stopColor={btc4hPct >= 0 ? '#00ff88' : '#ff2d55'} stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <polygon points={btcSpark.area} fill="url(#cx-btc-grad)" />
+              <polyline
+                points={btcSpark.line}
+                fill="none"
+                stroke={btc4hPct >= 0 ? '#00ff88' : '#ff2d55'}
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          ) : (
+            <div className="hint" style={{ textAlign: 'left', paddingTop: 12 }}>
+              جارٍ تحميل بيانات BTC…
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 4. 3 Status Gate Tiles */}
+      <div className="cx-gates-row">
+        <button
+          type="button"
+          className="cx-gate-tile"
+          onClick={toggleLiquidityGate}
+          title="تبديل بوابة دقة السيولة"
+        >
+          <ShieldCheck size={18} color={cfg.liquidityRadarGate ? '#00ff88' : '#8aa8cc'} />
+          <span style={{ flex: 1 }}>
+            <div style={{ fontSize: 11, color: '#dce9fa' }}>بوابة الدقة</div>
+            <div
+              style={{
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: cfg.liquidityRadarGate ? '#00ff88' : '#ff8c00',
+              }}
+            >
+              {cfg.liquidityRadarGate ? 'مفعّلة' : 'استشاري'}
+            </div>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="cx-gate-tile"
+          onClick={toggleMinTier}
+          title="تبديل حد الإصدار"
+        >
+          <Star size={18} color="#ffd700" />
+          <span style={{ flex: 1 }}>
+            <div style={{ fontSize: 11, color: '#dce9fa' }}>حد الإصدار</div>
+            <div className="num" style={{ fontSize: 12.5, fontWeight: 700, color: '#ffd700' }}>
+              {cfg.minTier === 'STRONG' ? 'STRONG' : 'GOOD+'}
+            </div>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="cx-gate-tile"
+          onClick={() => onOpenSettings?.()}
+          title="إطار المسح"
+        >
+          <Clock size={18} color="#00e5ff" />
+          <span style={{ flex: 1 }}>
+            <div style={{ fontSize: 11, color: '#dce9fa' }}>الإطار</div>
+            <div className="num" style={{ fontSize: 12.5, fontWeight: 700, color: '#f4f9ff' }}>
+              {tfs.trigger}
+            </div>
+          </span>
+        </button>
+      </div>
+
+      {/* 5. Dual Neon CTA Action Row */}
+      <div className="cx-cta-row">
+        <div className="cx-btn-green">
+          <button
+            type="button"
+            disabled={scan.busy || scan.phase !== 'ready'}
+            onClick={() => engine.cycle()}
+            style={{ flex: 1, textAlign: 'right', display: 'flex', alignItems: 'center', gap: 8 }}
+          >
+            <RefreshCw size={16} />
+            <span>
+              <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                {scan.busy ? 'جارٍ المسح…' : 'فحص الآن'}
+              </div>
+              <div className="num" style={{ fontSize: 10.5, opacity: 0.9 }}>
+                {allSignals.length} إشارات محفوظة
+              </div>
+            </span>
+          </button>
+          <div className="row" style={{ gap: 4 }}>
+            <button
+              type="button"
+              onClick={exportSignalsCsv}
+              className="btn sm"
+              style={{
+                padding: '4px 7px',
+                fontSize: 10.5,
+                background: 'rgba(2, 18, 12, 0.55)',
+                borderColor: 'rgba(255,255,255,0.28)',
+                color: '#fff',
+              }}
+              title="تصدير CSV"
+            >
+              <FileSpreadsheet size={12} />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={exportSignalsJson}
+              className="btn sm"
+              style={{
+                padding: '4px 7px',
+                fontSize: 10.5,
+                background: 'rgba(2, 18, 12, 0.55)',
+                borderColor: 'rgba(255,255,255,0.28)',
+                color: '#fff',
+              }}
+              title="تصدير JSON"
+            >
+              <Download size={12} />
+              <span>JSON</span>
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="cx-btn-blue"
+          disabled={autoToggleBusy}
+          onClick={() => onToggleAutoMode?.()}
+        >
+          <span style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 12, opacity: 0.92 }}>التشغيل</div>
+            <div style={{ fontSize: 13.5, fontWeight: 800 }}>
+              {isAuto ? 'آلي AUTO' : 'يدوي MANUAL'}
+            </div>
+          </span>
+          <Play size={18} fill={isAuto ? '#00ff88' : '#ffd700'} color={isAuto ? '#00ff88' : '#ffd700'} />
+        </button>
+      </div>
+
+      {/* Filter Bar (shown cleanly when active signals exist or filter applied) */}
+      {(nLive > 0 || filter !== 'all' || tierFilter !== 'all') && (
+        <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="chips">
             {(
               [
@@ -661,88 +1040,86 @@ export default function SignalsTab({
               </button>
             ))}
           </div>
-          {btcCtx && (
-            <span
-              className={`b ${
-                btcCtx.shock
-                  ? 'b-short'
-                  : btcCtx.dir > 0
-                    ? 'b-open'
-                    : btcCtx.dir < 0
-                      ? 'b-pend'
-                      : 'b-watch'
-              }`}
-            >
-              {btcCtx.detail}
-            </span>
-          )}
-        </div>
-        <div className="row wrap">
-          <div className="hint">
-            التشغيل:{' '}
-            <b className={botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped ? 'pos' : 'gold'}>
-              {botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped ? 'AUTO آلي' : 'MANUAL يدوي'}
-            </b>{' '}
-            · {scan.busy ? 'جارٍ المسح…' : scan.lastCycle ? `آخر مسح ${fmtClock(scan.lastCycle)}` : ''} · حد
-            الإصدار: {cfg.minTier === 'STRONG' ? 'STRONG فقط' : 'GOOD+'} · الإطار {tfs.trigger}
-          </div>
-          <div className="row" style={{ gap: 4 }}>
-            <button
-              type="button"
-              className="btn sm"
-              disabled={scan.busy || scan.phase !== 'ready'}
-              onClick={() => engine.cycle()}
-            >
-              <RefreshCw size={12} />
-              <span>{scan.busy ? 'يمسح…' : 'فحص الآن'}</span>
-            </button>
-            {allSignals.length > 0 && (
-              <>
-                <button type="button" className="btn sm" onClick={exportSignalsCsv}>
-                  <Download size={12} />
-                  <span>CSV</span>
-                </button>
-                <button type="button" className="btn sm" onClick={exportSignalsJson}>
-                  <Download size={12} />
-                  <span>JSON</span>
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {live.length ? (
-        <div className="cards">{live.map(renderSignalCard)}</div>
-      ) : nLive > 0 ? (
-        <div className="card empty">
-          <b style={{ fontSize: 15, color: 'var(--tx)' }}>
-            لا توجد إشارات مطابقة للفلتر الحالي ({nLive} إشارات نشطة مخفية)
-          </b>
-          <div style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className="btn sm pri"
-              onClick={() => {
-                setFilter('all');
-                setTierFilter('all');
-                setOnlyLiquidityConfirmed(false);
-              }}
-            >
-              عرض جميع الإشارات
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="card empty">
-          <b style={{ fontSize: 15, color: 'var(--tx)' }}>لا توجد إشارات نشطة الآن</b>
-          <br />
-          المحرك يمسح {S.universe.length} عقداً عند إغلاق كل شمعة {tfs.trigger} ولا يُصدر إشارة إلا
-          إذا اجتمع: درجة ≥ {cfg.minScore}، و4 عوامل متوافقة على الأقل، ومنطقة دخول مبررة،
-          وعائد/مخاطرة ≥ 1.0. غياب الإشارات هو القرار الصحيح في أغلب الأوقات.
         </div>
       )}
 
+      {/* 6. Active Signals OR Purple-Violet Empty State Card */}
+      {live.length ? (
+        <div className="cards">{live.map(renderSignalCard)}</div>
+      ) : nLive > 0 ? (
+        <div className="cx-empty-purple">
+          <Crosshair size={46} color="#00e5ff" style={{ margin: '0 auto' }} />
+          <div style={{ textAlign: 'center' }}>
+            <b style={{ fontSize: 15, color: '#ffffff' }}>
+              لا توجد إشارات مطابقة للفلتر الحالي ({nLive} إشارات نشطة مخفية)
+            </b>
+            <div style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn sm pri"
+                onClick={() => {
+                  setFilter('all');
+                  setTierFilter('all');
+                  setOnlyLiquidityConfirmed(false);
+                }}
+              >
+                عرض جميع الإشارات
+              </button>
+            </div>
+          </div>
+          <div />
+        </div>
+      ) : (
+        <div className="cx-empty-purple">
+          <div
+            style={{
+              width: 62,
+              height: 62,
+              borderRadius: '50%',
+              border: '1.5px solid rgba(0, 229, 255, 0.45)',
+              background: 'radial-gradient(circle, rgba(0,229,255,0.22), transparent 70%)',
+              display: 'grid',
+              placeItems: 'center',
+              margin: '0 auto',
+            }}
+          >
+            <Crosshair size={34} color="#00e5ff" />
+          </div>
+
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ fontSize: 17, fontWeight: 800, color: '#ffffff', marginBottom: 4 }}>
+              لا توجد إشارات نشطة الآن
+            </div>
+            <div className="hint" style={{ color: '#c6d6f0' }}>
+              المحرك يمسح {S.universe.length} عقداً عند إغلاق كل شمعة {tfs.trigger} ولا يُصدر إشارة
+              إلا إذا اجتمع: درجة ≥ {cfg.minScore} و 4 عوامل متوافقة.
+            </div>
+          </div>
+
+          <svg
+            width="76"
+            height="48"
+            viewBox="0 0 76 48"
+            fill="none"
+            aria-hidden="true"
+            style={{ margin: '0 auto' }}
+          >
+            <rect x="8" y="30" width="8" height="14" rx="2" fill="#4f46e5" opacity="0.65" />
+            <rect x="22" y="24" width="8" height="20" rx="2" fill="#7c3aed" opacity="0.75" />
+            <rect x="36" y="18" width="8" height="26" rx="2" fill="#9333ea" opacity="0.85" />
+            <rect x="50" y="12" width="8" height="32" rx="2" fill="#bf3bff" opacity="0.95" />
+            <path
+              d="M6 34L26 22L44 25L68 6M68 6H58M68 6V16"
+              stroke="#c084fc"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* 7. Order Flow Liquidity Radar */}
       <LiquidityRadar
         engine={engine}
         variant="scanner"
@@ -753,9 +1130,90 @@ export default function SignalsTab({
         tickVersion={tickVersion}
       />
 
-      <div className="card">
+      {/* 8. Bottom 2-Column Grid: Closed Signals + Engine Notes */}
+      <div className="cx-bottom-split">
+        <div className="card cx-card-cyan" style={{ marginBottom: 0 }}>
+          <h3>
+            <History size={16} color="#00e5ff" />
+            <span>آخر الإشارات المغلقة</span>
+          </h3>
+          {done.length > 0 ? (
+            <div className="tblw">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>الرمز</th>
+                    <th>الدخول</th>
+                    <th>الخروج</th>
+                    <th>النتيجة</th>
+                    <th>السبب</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {done.map((s) => (
+                    <tr key={s.id} className="click" onClick={() => onOpenChart(s.sym)}>
+                      <td>
+                        <span className="sym">{shortSym(s.sym)}</span>
+                      </td>
+                      <td className="num">{fmtP(s.entry, s.tick)}</td>
+                      <td className="num">
+                        {isN(s.exitPrice) ? fmtP(s.exitPrice, s.tick) : '—'}
+                      </td>
+                      <td className={`num ${clsPnL(s.R)}`}>
+                        {isN(s.R) ? `${s.R! >= 0 ? '+' : ''}${s.R!.toFixed(2)}R` : '—'}
+                      </td>
+                      <td className="out">{OUT_MAP[s.outcome || ''] || s.outcome || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty" style={{ padding: 18 }}>
+              لا توجد إشارات مغلقة في السجل حتى الآن.
+            </div>
+          )}
+        </div>
+
+        <div className="card cx-card-purple" style={{ marginBottom: 0 }}>
+          <h3>
+            <Lightbulb size={16} color="#ffd700" />
+            <span>ملاحظات المحرك</span>
+          </h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
+              <span style={{ color: nLive === 0 ? '#00ff88' : '#eef6ff', fontWeight: 700 }}>
+                {nLive === 0 ? 'لا توجد إشارات نشطة الآن' : `${nLive} إشارات نشطة قيد المتابعة`}
+              </span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
+              <span>
+                يمسح المحرك {S.universe.length} عقداً عند إغلاق كل شمعة {tfs.trigger}
+              </span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
+              <span>درجة الجودة المطلوبة ≥ {cfg.minScore}</span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
+              <span>4 عوامل متوافقة على الأقل</span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
+              <span>منطقة دخول مبررة + عائد/مخاطرة ≥ 1.0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Watchlist Candidates */}
+      <div className="card cx-card-cyan">
         <h3>
-          مرشحون قيد المراقبة
+          <Target size={16} color="#00e5ff" />
+          <span>مرشحون قيد المراقبة</span>
           <span className="sub">درجة ≥ {cfg.watchScore} · ليست إشارات بعد</span>
         </h3>
         {cands.length ? (
@@ -774,11 +1232,7 @@ export default function SignalsTab({
                     ? P.why || 'لا خطة'
                     : 'لا خطة';
               return (
-                <div
-                  key={r.sym}
-                  className="cand"
-                  onClick={() => onOpenChart(r.sym)}
-                >
+                <div key={r.sym} className="cand" onClick={() => onOpenChart(r.sym)}>
                   <div className="row">
                     <span className="sym">{shortSym(r.sym)}</span>
                     <span className={`b ${R.dir > 0 ? 'b-long' : 'b-short'}`}>
@@ -832,50 +1286,6 @@ export default function SignalsTab({
           </div>
         )}
       </div>
-
-      {done.length > 0 && (
-        <div className="card">
-          <h3>آخر الإشارات المغلقة</h3>
-          <div className="tblw">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>الرمز</th>
-                  <th></th>
-                  <th>الدخول</th>
-                  <th>الخروج</th>
-                  <th>النتيجة</th>
-                  <th>السبب</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {done.map((s) => (
-                  <tr key={s.id} className="click" onClick={() => onOpenChart(s.sym)}>
-                    <td>
-                      <span className="sym">{shortSym(s.sym)}</span>
-                    </td>
-                    <td>
-                      <span className={`b ${s.dir > 0 ? 'b-long' : 'b-short'}`}>
-                        {s.dir > 0 ? 'LONG' : 'SHORT'}
-                      </span>
-                    </td>
-                    <td className="num">{fmtP(s.entry, s.tick)}</td>
-                    <td className="num">
-                      {isN(s.exitPrice) ? fmtP(s.exitPrice, s.tick) : '—'}
-                    </td>
-                    <td className={`num ${clsPnL(s.R)}`}>
-                      {isN(s.R) ? `${s.R! >= 0 ? '+' : ''}${s.R!.toFixed(2)}R` : '—'}
-                    </td>
-                    <td className="out">{OUT_MAP[s.outcome || ''] || s.outcome || ''}</td>
-                    <td className="dim">{fmtAgo(s.tEnd || s.t0)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       <div className="hint" style={{ textAlign: 'center', margin: '8px 0' }}>
         إشارات تحليلية وتداول تجريبي (Paper Trading) بدون أموال حقيقية — راجع صفحة «الأداء»

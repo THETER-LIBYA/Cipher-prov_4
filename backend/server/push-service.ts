@@ -2,9 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import * as webpush from 'web-push';
 import type { AppNotification } from '../../shared/cx-engine/types';
-import { DEFAULT_USER_ID, repo } from './repository';
+import { repo, SYSTEM_WORKER_USER_ID } from './repository';
 
-const VAPID_FILE = path.join(process.cwd(), '.data', 'vapid.json');
+const VAPID_FILE = path.join(process.env.VERCEL === '1' ? '/tmp/.cipher-data' : process.cwd(), '.data', 'vapid.json');
 
 interface VapidKeys {
   publicKey: string;
@@ -64,9 +64,13 @@ export function getVapidKeys(): VapidKeys {
   }
 
   const keys = webpush.generateVAPIDKeys();
-  const dir = path.dirname(VAPID_FILE);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(VAPID_FILE, JSON.stringify({ ...keys, subject }, null, 2), 'utf8');
+  try {
+    const dir = path.dirname(VAPID_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(VAPID_FILE, JSON.stringify({ ...keys, subject }, null, 2), 'utf8');
+  } catch {
+    // Ignore read-only filesystem errors in serverless environments
+  }
   webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey);
   g.__cipherVapid = { ...keys, subject };
   return g.__cipherVapid;
@@ -84,7 +88,7 @@ export function getVapidStatus() {
 }
 
 export async function emitAlert(params: {
-  userId?: string;
+  userId: string;
   eventType: AppNotification['eventType'];
   severity: AppNotification['severity'];
   symbol?: string | null;
@@ -93,7 +97,11 @@ export async function emitAlert(params: {
   meta?: Record<string, any>;
   sendPush?: boolean;
 }) {
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = String(params.userId || '').trim();
+  if (!userId) {
+    throw new Error('INVALID_USER_ID');
+  }
+  void SYSTEM_WORKER_USER_ID;
   const notification: AppNotification = {
     id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     userId,

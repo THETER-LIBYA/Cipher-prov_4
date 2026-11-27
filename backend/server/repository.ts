@@ -16,10 +16,29 @@ import type {
   WorkerStatusRecord,
 } from '../../shared/cx-engine/types';
 
-export const DEFAULT_USER_ID = 'default-paper-trader';
+export const SYSTEM_WORKER_USER_ID = 'system-worker';
 
-const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_DIR =
+  process.env.VERCEL === '1'
+    ? path.join('/tmp', '.cipher-data')
+    : path.join(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'cipher-state.json');
+
+function assertUserId(userId: string): string {
+  if (!userId || typeof userId !== 'string' || !userId.trim() || userId.length > 128) {
+    throw new Error('INVALID_USER_ID');
+  }
+  return userId.trim();
+}
+
+function assertSupabaseOk(
+  op: string,
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return true;
+  if (String(error.message || '') === 'non_lock_table_stub') return false;
+  throw new Error(`[supabase:${op}] ${error.message || error.code || 'WRITE_FAILED'}`);
+}
 
 export interface PushSubscriptionRecord {
   userId: string;
@@ -583,7 +602,8 @@ export const repo = {
     };
   },
 
-  async getWallet(userId = DEFAULT_USER_ID): Promise<PaperWallet> {
+  async getWallet(userId: string): Promise<PaperWallet> {
+    userId = assertUserId(userId);
     const store = getLocal();
     const localFallback = store.wallets[userId];
     const sb = getSupabaseAdmin();
@@ -593,23 +613,25 @@ export const repo = {
         .select('*')
         .eq('user_id', userId)
         .maybeSingle();
-      if (!error && data) {
-        const w = mapWalletRow(data, localFallback);
-        const today = new Date().toISOString().slice(0, 10);
-        if (w.dailyResetDate !== today) {
-          await sb
-            .from('cx_wallets')
-            .update({ daily_pnl_usdt: 0, daily_reset_date: today })
-            .eq('user_id', userId);
-          w.dailyPnlUsdt = 0;
-          w.dailyResetDate = today;
+      if (assertSupabaseOk('getWallet.select', error)) {
+        if (data) {
+          const w = mapWalletRow(data, localFallback);
+          const today = new Date().toISOString().slice(0, 10);
+          if (w.dailyResetDate !== today) {
+            const { error: resetErr } = await sb
+              .from('cx_wallets')
+              .update({ daily_pnl_usdt: 0, daily_reset_date: today })
+              .eq('user_id', userId);
+            assertSupabaseOk('getWallet.dailyReset', resetErr);
+            w.dailyPnlUsdt = 0;
+            w.dailyResetDate = today;
+          }
+          store.wallets[userId] = w;
+          return w;
         }
-        store.wallets[userId] = w;
-        return w;
-      }
-      if (!error && !data) {
         const fresh = defaultWallet(userId);
-        await sb.from('cx_wallets').upsert({ user_id: userId });
+        const { error: insErr } = await sb.from('cx_wallets').upsert({ user_id: userId });
+        assertSupabaseOk('getWallet.init', insErr);
         store.wallets[userId] = fresh;
         saveLocalStore(store);
         return fresh;
@@ -712,6 +734,9 @@ export const repo = {
         if (/INSUFFICIENT_|INVALID_/.test(msg)) {
           throw new Error(msg);
         }
+        if (msg !== 'non_lock_table_stub') {
+          throw new Error(`[supabase:applyWalletOp] ${msg || error.code || 'RPC_FAILED'}`);
+        }
       } else if (data) {
         const wallet = await this.getWallet(params.userId);
         return { applied: Boolean(data.applied), duplicate: Boolean(data.duplicate), wallet };
@@ -774,9 +799,10 @@ export const repo = {
    * Adjusts Paper Trading Capital safely WITHOUT erasing or corrupting closed trade history.
    */
   async setInitialCapital(
-    userId = DEFAULT_USER_ID,
+    userId: string,
     newCapitalUsdt: number
   ): Promise<PaperWallet> {
+    userId = assertUserId(userId);
     const cleanCap = Math.max(10, Math.min(100_000_000, Number(newCapitalUsdt) || 10000));
     const current = await this.getWallet(userId);
     const oldInitial = current.initialBalanceUsdt || 10000;
@@ -792,7 +818,7 @@ export const repo = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb
+      const { error: wErr } = await sb
         .from('cx_wallets')
         .upsert(
           {
@@ -808,7 +834,8 @@ export const repo = {
           },
           { onConflict: 'user_id' }
         );
-      await sb.from('cx_wallet_ledger').insert({
+      assertSupabaseOk('setInitialCapital.upsertWallet', wErr);
+      const { error: lErr } = await sb.from('cx_wallet_ledger').insert({
         user_id: userId,
         idempotency_key: idem,
         op_type: 'SET_CAPITAL',
@@ -818,6 +845,7 @@ export const repo = {
         balance_after_usdt: nextBalance,
         note: `ضبط رصيد المحفظة من ${oldBalance.toFixed(2)}$ إلى ${nextBalance.toFixed(2)}$ (رأس المال ${cleanCap.toFixed(2)}$، مع الحفاظ على سجل الصفقات)`,
       });
+      assertSupabaseOk('setInitialCapital.insertLedger', lErr);
     }
 
     const store = getLocal();
@@ -851,9 +879,10 @@ export const repo = {
    * Resets Paper Wallet cleanly for a fresh simulation run while archiving previous history.
    */
   async resetSimulation(
-    userId = DEFAULT_USER_ID,
+    userId: string,
     opts?: { archiveHistory?: boolean; newInitialCapital?: number }
   ): Promise<PaperWallet> {
+    userId = assertUserId(userId);
     const archiveHistory = opts?.archiveHistory !== false;
     const current = await this.getWallet(userId);
     const targetCapital = Math.max(
@@ -867,11 +896,12 @@ export const repo = {
 
     if (sb) {
       // Cancel open/pending positions
-      await sb
+      const { error: cancelErr } = await sb
         .from('cx_paper_trades')
         .update({ status: 'CANCELLED', outcome: 'WALLET_RESET', closed_at: nowIso })
         .eq('user_id', userId)
         .in('status', ['OPEN', 'PENDING']);
+      assertSupabaseOk('resetSimulation.cancelTrades', cancelErr);
 
       // Archive completed/previous trades if column exists
       if (archiveHistory) {
@@ -880,8 +910,8 @@ export const repo = {
           .update({ archived_at: nowIso })
           .eq('user_id', userId)
           .is('archived_at', null);
-        if (archErr && /archived_at|42703/i.test(archErr.message)) {
-          // Schema v3 migration pending — ignore missing column safely
+        if (archErr && !/archived_at|42703/i.test(archErr.message)) {
+          assertSupabaseOk('resetSimulation.archiveTrades', archErr);
         }
       }
 
@@ -903,10 +933,11 @@ export const repo = {
       if (error && /simulation_run_id|reset_at|42703/i.test(error.message)) {
         delete walletRow.simulation_run_id;
         delete walletRow.reset_at;
-        await sb.from('cx_wallets').upsert(walletRow);
+        ({ error } = await sb.from('cx_wallets').upsert(walletRow));
       }
+      assertSupabaseOk('resetSimulation.upsertWallet', error);
 
-      await sb.from('cx_wallet_ledger').insert({
+      const { error: ledgerErr } = await sb.from('cx_wallet_ledger').insert({
         user_id: userId,
         idempotency_key: `reset:${userId}:${Date.now()}`,
         op_type: 'RESET_SIMULATION',
@@ -916,6 +947,7 @@ export const repo = {
         balance_after_usdt: targetCapital,
         note: `بدء محاكاة جديدة برصيد ${targetCapital.toFixed(2)} USDT (${archiveHistory ? 'مع أرشفة السجل السابق' : 'دون أرشفة'})`,
       });
+      assertSupabaseOk('resetSimulation.insertLedger', ledgerErr);
     }
 
     const store = getLocal();
@@ -950,11 +982,13 @@ export const repo = {
     return fresh;
   },
 
-  async resetPaperWallet(userId = DEFAULT_USER_ID): Promise<PaperWallet> {
+  async resetPaperWallet(userId: string): Promise<PaperWallet> {
+    userId = assertUserId(userId);
     return this.resetSimulation(userId, { archiveHistory: true });
   },
 
-  async getLedger(userId = DEFAULT_USER_ID, limit = 80): Promise<WalletLedgerEntry[]> {
+  async getLedger(userId: string, limit = 80): Promise<WalletLedgerEntry[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -963,7 +997,7 @@ export const repo = {
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(limit);
-      if (!error && data) {
+      if (assertSupabaseOk('getLedger', error) && data) {
         return data.map((r: any) => ({
           id: r.id,
           userId: r.user_id,
@@ -981,7 +1015,8 @@ export const repo = {
     return getLocal().ledger.filter((x) => x.userId === userId).slice(0, limit);
   },
 
-  async getTrades(userId = DEFAULT_USER_ID, includeArchived = false): Promise<PaperPosition[]> {
+  async getTrades(userId: string, includeArchived = false): Promise<PaperPosition[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -990,7 +1025,7 @@ export const repo = {
         .eq('user_id', userId)
         .order('opened_at', { ascending: false })
         .limit(250);
-      if (!error && data) {
+      if (assertSupabaseOk('getTrades', error) && data) {
         const mapped = data.map(mapTradeRow);
         return includeArchived ? mapped : mapped.filter((t) => !t.archivedAt);
       }
@@ -1003,14 +1038,16 @@ export const repo = {
   },
 
   async upsertTrade(pos: PaperPosition): Promise<{ inserted: boolean; trade: PaperPosition }> {
+    assertUserId(pos.userId);
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data: existing } = await sb
+      const { data: existing, error: selErr } = await sb
         .from('cx_paper_trades')
         .select('id')
         .eq('user_id', pos.userId)
         .eq('idempotency_key', pos.idempotencyKey)
         .maybeSingle();
+      assertSupabaseOk('upsertTrade.select', selErr);
 
       const baseRow: Record<string, any> = {
         id: pos.id,
@@ -1071,8 +1108,9 @@ export const repo = {
         if (/expires_at/i.test(error.message)) delete baseRow.expires_at;
         ({ error } = await sb.from('cx_paper_trades').upsert(baseRow, { onConflict: 'id' }));
       }
-      if (!error) return { inserted: !existing, trade: pos };
-      console.error('[repo] upsertTrade supabase error:', error.message);
+      if (assertSupabaseOk('upsertTrade.upsert', error)) {
+        return { inserted: !existing, trade: pos };
+      }
     }
 
     const store = getLocal();
@@ -1092,7 +1130,8 @@ export const repo = {
     return { inserted: true, trade: pos };
   },
 
-  async getBotSettings(userId = DEFAULT_USER_ID): Promise<BotSettings> {
+  async getBotSettings(userId: string): Promise<BotSettings> {
+    userId = assertUserId(userId);
     const store = getLocal();
     const localFallback = store.settings[userId];
     const sb = getSupabaseAdmin();
@@ -1102,8 +1141,8 @@ export const repo = {
         .select('*')
         .eq('user_id', userId)
         .maybeSingle();
-      if (!error && data) return mapSettingsRow(data, localFallback);
-      if (!error && !data) {
+      if (assertSupabaseOk('getBotSettings', error)) {
+        if (data) return mapSettingsRow(data, localFallback);
         const def = defaultBotSettings(userId);
         await this.saveBotSettings(def);
         return def;
@@ -1117,6 +1156,7 @@ export const repo = {
   },
 
   async saveBotSettings(s: BotSettings): Promise<BotSettings> {
+    assertUserId(s.userId);
     s.updatedAt = new Date().toISOString();
     // Synchronize executionMode and autoTradeEnabled strictly
     if (s.executionMode === 'AUTO' || s.executionMode === 'MANUAL') {
@@ -1195,9 +1235,11 @@ export const repo = {
         delete row.smart_tp_min_r;
         delete row.smart_tp_partial_pct;
         delete row.smart_tp_sensitivity;
-        await sb.from('cx_bot_settings').upsert(row);
+        ({ error } = await sb.from('cx_bot_settings').upsert(row));
       }
+      assertSupabaseOk('saveBotSettings', error);
     }
+
     const store = getLocal();
     store.settings[s.userId] = s;
     saveLocalStore(store);
@@ -1205,9 +1247,10 @@ export const repo = {
   },
 
   async addNotification(n: AppNotification): Promise<void> {
+    assertUserId(n.userId);
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_notifications').upsert({
+      const { error } = await sb.from('cx_notifications').upsert({
         id: n.id,
         user_id: n.userId,
         event_type: n.eventType,
@@ -1219,6 +1262,7 @@ export const repo = {
         meta_json: n.meta || {},
         created_at: n.createdAt,
       });
+      assertSupabaseOk('addNotification', error);
     }
     const store = getLocal();
     store.notifications.unshift(n);
@@ -1226,7 +1270,8 @@ export const repo = {
     saveLocalStore(store);
   },
 
-  async getNotifications(userId = DEFAULT_USER_ID, limit = 80): Promise<AppNotification[]> {
+  async getNotifications(userId: string, limit = 80): Promise<AppNotification[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -1235,7 +1280,7 @@ export const repo = {
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(limit);
-      if (!error && data) {
+      if (assertSupabaseOk('getNotifications', error) && data) {
         return data.map((r: any) => ({
           id: r.id,
           userId: r.user_id,
@@ -1253,10 +1298,12 @@ export const repo = {
     return getLocal().notifications.filter((n) => n.userId === userId).slice(0, limit);
   },
 
-  async markNotificationsRead(userId = DEFAULT_USER_ID): Promise<void> {
+  async markNotificationsRead(userId: string): Promise<void> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_notifications').update({ is_read: true }).eq('user_id', userId);
+      const { error } = await sb.from('cx_notifications').update({ is_read: true }).eq('user_id', userId);
+      assertSupabaseOk('markNotificationsRead', error);
     }
     const store = getLocal();
     for (const n of store.notifications) {
@@ -1266,9 +1313,10 @@ export const repo = {
   },
 
   async savePushSubscription(sub: PushSubscriptionRecord): Promise<void> {
+    assertUserId(sub.userId);
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_push_subscriptions').upsert(
+      const { error } = await sb.from('cx_push_subscriptions').upsert(
         {
           user_id: sub.userId,
           endpoint: sub.endpoint,
@@ -1277,6 +1325,7 @@ export const repo = {
         },
         { onConflict: 'endpoint' }
       );
+      assertSupabaseOk('savePushSubscription', error);
     }
     const store = getLocal();
     const idx = store.pushSubscriptions.findIndex((s) => s.endpoint === sub.endpoint);
@@ -1285,14 +1334,15 @@ export const repo = {
     saveLocalStore(store);
   },
 
-  async getPushSubscriptions(userId = DEFAULT_USER_ID): Promise<PushSubscriptionRecord[]> {
+  async getPushSubscriptions(userId: string): Promise<PushSubscriptionRecord[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
         .from('cx_push_subscriptions')
         .select('*')
         .eq('user_id', userId);
-      if (!error && data) {
+      if (assertSupabaseOk('getPushSubscriptions', error) && data) {
         return data.map((r: any) => ({
           userId: r.user_id,
           endpoint: r.endpoint,
@@ -1308,14 +1358,16 @@ export const repo = {
   async removePushSubscription(endpoint: string): Promise<void> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_push_subscriptions').delete().eq('endpoint', endpoint);
+      const { error } = await sb.from('cx_push_subscriptions').delete().eq('endpoint', endpoint);
+      assertSupabaseOk('removePushSubscription', error);
     }
     const store = getLocal();
     store.pushSubscriptions = store.pushSubscriptions.filter((s) => s.endpoint !== endpoint);
     saveLocalStore(store);
   },
 
-  async getSignals(userId = DEFAULT_USER_ID, limit = 300): Promise<any[]> {
+  async getSignals(userId: string, limit = 300): Promise<any[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -1324,17 +1376,18 @@ export const repo = {
         .eq('user_id', userId)
         .order('updated_at', { ascending: false })
         .limit(limit);
-      if (!error && data) {
+      if (assertSupabaseOk('getSignals', error) && data) {
         return data.map((r: any) => r.payload).filter(Boolean).reverse();
       }
     }
     const list = Object.values(getLocal().signals || {})
-      .filter((s: any) => !s.userId || s.userId === userId)
+      .filter((s: any) => s.userId === userId)
       .sort((a: any, b: any) => Number(a.t0 || 0) - Number(b.t0 || 0));
     return list.slice(-limit);
   },
 
-  async upsertSignals(userId = DEFAULT_USER_ID, signals: any[]): Promise<void> {
+  async upsertSignals(userId: string, signals: any[]): Promise<void> {
+    userId = assertUserId(userId);
     if (!Array.isArray(signals) || !signals.length) return;
     const nowIso = new Date().toISOString();
     const sb = getSupabaseAdmin();
@@ -1352,7 +1405,7 @@ export const repo = {
         }));
       if (rows.length) {
         const { error } = await sb.from('cx_signals').upsert(rows, { onConflict: 'id' });
-        if (error) console.error('[repo] upsertSignals supabase error:', error.message);
+        assertSupabaseOk('upsertSignals', error);
       }
     }
 
@@ -1375,15 +1428,17 @@ export const repo = {
     saveLocalStore(store);
   },
 
-  async clearSignals(userId = DEFAULT_USER_ID): Promise<void> {
+  async clearSignals(userId: string): Promise<void> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_signals').delete().eq('user_id', userId);
+      const { error } = await sb.from('cx_signals').delete().eq('user_id', userId);
+      assertSupabaseOk('clearSignals', error);
     }
     const store = getLocal();
     for (const k of Object.keys(store.signals || {})) {
       const item = store.signals[k];
-      if (!item?.userId || item.userId === userId) {
+      if (item?.userId === userId) {
         delete store.signals[k];
       }
     }
@@ -1402,28 +1457,29 @@ export const repo = {
           .eq('emergency_stopped', false),
         sb.from('cx_paper_trades').select('user_id').in('status', ['OPEN', 'PENDING']),
       ]);
-      if (!autoRes.error && autoRes.data) {
+      const okAuto = assertSupabaseOk('getAllActiveAutoUsers.settings', autoRes.error);
+      const okTrades = assertSupabaseOk('getAllActiveAutoUsers.trades', openTradesRes.error);
+      if (okAuto && autoRes.data) {
         for (const r of autoRes.data) ids.add(String(r.user_id));
       }
-      if (!openTradesRes.error && openTradesRes.data) {
+      if (okTrades && openTradesRes.data) {
         for (const r of openTradesRes.data) ids.add(String(r.user_id));
       }
-      if (!autoRes.error || !openTradesRes.error) {
-        return [...ids];
+      if (okAuto || okTrades) {
+        return [...ids].filter((uid) => uid !== SYSTEM_WORKER_USER_ID);
       }
     }
     const store = getLocal();
     for (const [uid, s] of Object.entries(store.settings)) {
-      if (s.autoTradeEnabled && !s.emergencyStopped) ids.add(uid);
+      if (uid !== SYSTEM_WORKER_USER_ID && s.autoTradeEnabled && !s.emergencyStopped) ids.add(uid);
     }
     for (const t of store.trades) {
-      if (t.status === 'OPEN' || t.status === 'PENDING') {
-        ids.add(t.userId || DEFAULT_USER_ID);
+      if ((t.status === 'OPEN' || t.status === 'PENDING') && t.userId && t.userId !== SYSTEM_WORKER_USER_ID) {
+        ids.add(t.userId);
       }
     }
     if (ids.size === 0) {
-      const localIds = Object.keys(store.settings);
-      return localIds.length ? localIds : [DEFAULT_USER_ID];
+      return Object.keys(store.settings).filter((uid) => uid !== SYSTEM_WORKER_USER_ID);
     }
     return [...ids];
   },
@@ -1798,7 +1854,8 @@ export const repo = {
   },
 
   // ---------- Worker State & Heartbeat Persistence ----------
-  async getEngineState(userId = DEFAULT_USER_ID): Promise<WorkerStatusRecord> {
+  async getEngineState(userId: string): Promise<WorkerStatusRecord> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -1806,7 +1863,7 @@ export const repo = {
         .select('*')
         .eq('user_id', userId)
         .maybeSingle();
-      if (!error && data) {
+      if (assertSupabaseOk('getEngineState', error) && data) {
         const started = data.started_at ? new Date(data.started_at).getTime() : 0;
         const lastHb = data.last_heartbeat_at ? new Date(data.last_heartbeat_at).getTime() : 0;
         const freshHb = lastHb > 0 && Date.now() - lastHb < 90_000;
@@ -1849,11 +1906,12 @@ export const repo = {
   },
 
   async saveEngineState(st: WorkerStatusRecord): Promise<void> {
+    assertUserId(st.userId);
     const nowIso = new Date().toISOString();
     st.updatedAt = nowIso;
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_engine_state').upsert({
+      const { error } = await sb.from('cx_engine_state').upsert({
         user_id: st.userId,
         worker_id: st.workerId,
         worker_status: st.workerStatus,
@@ -1873,6 +1931,7 @@ export const repo = {
         consecutive_errors: st.consecutiveErrors,
         updated_at: nowIso,
       });
+      assertSupabaseOk('saveEngineState', error);
     }
     const store = getLocal();
     store.engineState[st.userId] = st;
@@ -1881,6 +1940,7 @@ export const repo = {
 
   // ---------- Backend Decision & Diagnostic Logs ----------
   async appendEngineLog(entry: Omit<EngineLogEntry, 'id' | 'createdAt'>): Promise<EngineLogEntry> {
+    assertUserId(entry.userId);
     const item: EngineLogEntry = {
       id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       createdAt: new Date().toISOString(),
@@ -1888,7 +1948,7 @@ export const repo = {
     };
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_engine_logs').insert({
+      const { error } = await sb.from('cx_engine_logs').insert({
         id: item.id,
         user_id: item.userId,
         level: item.level,
@@ -1898,6 +1958,7 @@ export const repo = {
         details_json: item.details || {},
         created_at: item.createdAt,
       });
+      assertSupabaseOk('appendEngineLog', error);
     }
     const store = getLocal();
     store.engineLogs.unshift(item);
@@ -1906,7 +1967,8 @@ export const repo = {
     return item;
   },
 
-  async getEngineLogs(userId = DEFAULT_USER_ID, limit = 80): Promise<EngineLogEntry[]> {
+  async getEngineLogs(userId: string, limit = 80): Promise<EngineLogEntry[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -1915,7 +1977,7 @@ export const repo = {
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(limit);
-      if (!error && data) {
+      if (assertSupabaseOk('getEngineLogs', error) && data) {
         return data.map((r: any) => ({
           id: r.id,
           userId: r.user_id,
@@ -1933,9 +1995,10 @@ export const repo = {
 
   // ---------- Signal Analytics & Adaptive Strategy Weights ----------
   async upsertSignalAnalytics(rec: SignalTelemetryRecord): Promise<void> {
+    assertUserId(rec.userId);
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_signal_analytics').upsert({
+      const { error } = await sb.from('cx_signal_analytics').upsert({
         id: rec.id,
         user_id: rec.userId,
         symbol: rec.symbol,
@@ -1974,6 +2037,7 @@ export const repo = {
         created_at: rec.createdAt,
         closed_at: rec.closedAt ?? null,
       });
+      assertSupabaseOk('upsertSignalAnalytics', error);
     }
     const store = getLocal();
     const idx = store.signalAnalytics.findIndex((x) => x.id === rec.id || (rec.positionId && x.positionId === rec.positionId));
@@ -1983,7 +2047,8 @@ export const repo = {
     saveLocalStore(store);
   },
 
-  async getSignalAnalytics(userId = DEFAULT_USER_ID, limit = 400): Promise<SignalTelemetryRecord[]> {
+  async getSignalAnalytics(userId: string, limit = 400): Promise<SignalTelemetryRecord[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -1992,7 +2057,7 @@ export const repo = {
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(limit);
-      if (!error && data) {
+      if (assertSupabaseOk('getSignalAnalytics', error) && data) {
         return data.map((r: any) => ({
           id: r.id,
           userId: r.user_id,
@@ -2037,7 +2102,8 @@ export const repo = {
     return getLocal().signalAnalytics.filter((x) => x.userId === userId).slice(0, limit);
   },
 
-  async getStrategyWeightHistory(userId = DEFAULT_USER_ID): Promise<StrategyWeightSnapshot[]> {
+  async getStrategyWeightHistory(userId: string): Promise<StrategyWeightSnapshot[]> {
+    userId = assertUserId(userId);
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -2046,7 +2112,7 @@ export const repo = {
         .eq('user_id', userId)
         .order('version', { ascending: false })
         .limit(30);
-      if (!error && data && data.length > 0) {
+      if (assertSupabaseOk('getStrategyWeightHistory', error) && data && data.length > 0) {
         return data.map((r: any) => ({
           id: r.id,
           userId: r.user_id,
@@ -2088,6 +2154,7 @@ export const repo = {
     proposalId?: string | null;
     metricsSummary?: Record<string, any>;
   }): Promise<StrategyWeightSnapshot> {
+    assertUserId(params.userId);
     const hist = await this.getStrategyWeightHistory(params.userId);
     const nextVersion = hist.length > 0 ? Math.max(...hist.map((h) => h.version)) + 1 : 2;
     const snap: StrategyWeightSnapshot = {
@@ -2105,8 +2172,12 @@ export const repo = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('cx_strategy_weights').update({ is_active: false }).eq('user_id', params.userId);
-      await sb.from('cx_strategy_weights').insert({
+      const { error: updErr } = await sb
+        .from('cx_strategy_weights')
+        .update({ is_active: false })
+        .eq('user_id', params.userId);
+      assertSupabaseOk('saveStrategyWeightSnapshot.deactivate', updErr);
+      const { error: insErr } = await sb.from('cx_strategy_weights').insert({
         id: snap.id,
         user_id: snap.userId,
         version: snap.version,
@@ -2118,6 +2189,7 @@ export const repo = {
         is_active: true,
         created_at: snap.createdAt,
       });
+      assertSupabaseOk('saveStrategyWeightSnapshot.insert', insErr);
     }
 
     const store = getLocal();

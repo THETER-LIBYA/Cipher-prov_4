@@ -43,8 +43,20 @@ interface PlatformLocalStore {
   auditLogs: AuditLogEntry[];
 }
 
-const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_DIR =
+  process.env.VERCEL === '1'
+    ? path.join('/tmp', '.cipher-data')
+    : path.join(process.cwd(), '.data');
 const PLATFORM_FILE = path.join(DATA_DIR, 'cipher-platform.json');
+
+function assertPlatformDbOk(
+  op: string,
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return true;
+  if (String(error.message || '') === 'non_lock_table_stub') return false;
+  throw new Error(`[platform-db:${op}] ${error.message || error.code || 'WRITE_FAILED'}`);
+}
 
 export function defaultLiveSettings(userId: string): LiveTradingSettings {
   return {
@@ -161,7 +173,14 @@ export function createDefaultSeedPlans(): SubscriptionPlan[] {
   ];
 }
 
+let customPlatformSupabaseForTests: SupabaseClient | null | undefined;
+export function __setPlatformSupabaseForTests(client: SupabaseClient | null | undefined) {
+  customPlatformSupabaseForTests = client;
+  v4SchemaCheckCache = null;
+}
+
 function getSupabaseAdmin(): SupabaseClient | null {
+  if (customPlatformSupabaseForTests !== undefined) return customPlatformSupabaseForTests;
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!url || !key || url.includes('YOUR_PROJECT_ID') || key.includes('YOUR_SUPABASE_SERVICE_ROLE_KEY')) {
@@ -176,6 +195,9 @@ export function __resetPlatformSupabaseCacheForTests() {
 }
 
 async function canUseSupabaseV4(): Promise<SupabaseClient | null> {
+  if (customPlatformSupabaseForTests !== undefined) {
+    return customPlatformSupabaseForTests;
+  }
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const sb = getSupabaseAdmin();
   if (!sb) return null;
@@ -187,10 +209,15 @@ async function canUseSupabaseV4(): Promise<SupabaseClient | null> {
   ) {
     return v4SchemaCheckCache.ok ? sb : null;
   }
-  const { error } = await sb.from('cx_profiles').select('user_id', { head: true, count: 'exact' });
-  const ok = !error;
-  v4SchemaCheckCache = { url, ok, checkedAt: now };
-  return ok ? sb : null;
+  try {
+    const { error, status } = await sb.from('cx_profiles').select('user_id').limit(1);
+    const ok = !error && status >= 200 && status < 300;
+    v4SchemaCheckCache = { url, ok, checkedAt: now };
+    return ok ? sb : null;
+  } catch {
+    v4SchemaCheckCache = { url, ok: false, checkedAt: now };
+    return null;
+  }
 }
 
 function loadLocalPlatform(): PlatformLocalStore {
@@ -500,7 +527,12 @@ export const platformRepo = {
     const adminSeed = initialAdminIds();
 
     if (sb) {
-      const { data } = await sb.from('cx_profiles').select('*').eq('user_id', userId).maybeSingle();
+      const { data, error: selErr } = await sb
+        .from('cx_profiles')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle();
+      assertPlatformDbOk('getOrCreateProfile.select', selErr);
       if (data) {
         const mapped = mapProfileRow(data);
         let dirty = false;
@@ -522,7 +554,7 @@ export const platformRepo = {
         }
         if (dirty) {
           mapped.updatedAt = now;
-          await sb
+          const { error: updErr } = await sb
             .from('cx_profiles')
             .update({
               email: mapped.email,
@@ -532,6 +564,7 @@ export const platformRepo = {
               updated_at: now,
             })
             .eq('user_id', userId);
+          assertPlatformDbOk('getOrCreateProfile.update', updErr);
         }
         store.profiles[userId] = mapped;
         saveLocalPlatform(store);
@@ -539,8 +572,10 @@ export const platformRepo = {
       }
     }
 
-    let prof = store.profiles[userId];
-    if (!prof) {
+    const existingLocal = store.profiles[userId];
+    let prof: UserProfile;
+    let shouldPersistLocal = false;
+    if (!existingLocal) {
       prof = {
         userId,
         email: hints?.email ?? null,
@@ -554,35 +589,32 @@ export const platformRepo = {
         createdAt: now,
         updatedAt: now,
       };
-      store.profiles[userId] = prof;
-      saveLocalPlatform(store);
+      shouldPersistLocal = true;
     } else {
-      let dirty = false;
+      prof = { ...existingLocal, devices: [...existingLocal.devices] };
       if (hints?.email && !prof.email) {
         prof.email = hints.email;
-        dirty = true;
+        shouldPersistLocal = true;
       }
       if (hints?.displayName && !prof.displayName) {
         prof.displayName = hints.displayName;
-        dirty = true;
+        shouldPersistLocal = true;
       }
       if (hints?.deviceId && !prof.devices.includes(hints.deviceId)) {
         prof.devices = [...prof.devices, hints.deviceId].slice(-10);
-        dirty = true;
+        shouldPersistLocal = true;
       }
       if (adminSeed.has(userId) && prof.role !== 'admin') {
         prof.role = 'admin';
-        dirty = true;
+        shouldPersistLocal = true;
       }
-      if (dirty) {
+      if (shouldPersistLocal) {
         prof.updatedAt = now;
-        store.profiles[userId] = prof;
-        saveLocalPlatform(store);
       }
     }
 
     if (sb) {
-      await sb.from('cx_profiles').upsert({
+      const { error: upsertErr } = await sb.from('cx_profiles').upsert({
         user_id: prof.userId,
         email: prof.email ?? null,
         display_name: prof.displayName ?? null,
@@ -595,6 +627,13 @@ export const platformRepo = {
         created_at: prof.createdAt,
         updated_at: prof.updatedAt,
       });
+      assertPlatformDbOk('getOrCreateProfile.upsert', upsertErr);
+      shouldPersistLocal = true;
+    }
+
+    if (shouldPersistLocal) {
+      store.profiles[userId] = prof;
+      saveLocalPlatform(store);
     }
 
     return prof;
@@ -602,12 +641,9 @@ export const platformRepo = {
 
   async saveProfile(prof: UserProfile): Promise<UserProfile> {
     const next = { ...prof, updatedAt: new Date().toISOString() };
-    const store = getLocal();
-    store.profiles[next.userId] = next;
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_profiles').upsert({
+      const { error } = await sb.from('cx_profiles').upsert({
         user_id: next.userId,
         email: next.email ?? null,
         display_name: next.displayName ?? null,
@@ -620,7 +656,11 @@ export const platformRepo = {
         created_at: next.createdAt,
         updated_at: next.updatedAt,
       });
+      assertPlatformDbOk('saveProfile', error);
     }
+    const store = getLocal();
+    store.profiles[next.userId] = next;
+    saveLocalPlatform(store);
     return next;
   },
 
@@ -676,14 +716,9 @@ export const platformRepo = {
 
   async savePlan(plan: SubscriptionPlan): Promise<SubscriptionPlan> {
     const next = { ...plan, updatedAt: new Date().toISOString() };
-    const store = getLocal();
-    const idx = store.plans.findIndex((p) => p.id === next.id);
-    if (idx >= 0) store.plans[idx] = next;
-    else store.plans.push(next);
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_subscription_plans').upsert({
+      const { error } = await sb.from('cx_subscription_plans').upsert({
         id: next.id,
         code: next.code,
         name: next.name,
@@ -703,7 +738,13 @@ export const platformRepo = {
         created_at: next.createdAt,
         updated_at: next.updatedAt,
       });
+      assertPlatformDbOk('savePlan', error);
     }
+    const store = getLocal();
+    const idx = store.plans.findIndex((p) => p.id === next.id);
+    if (idx >= 0) store.plans[idx] = next;
+    else store.plans.push(next);
+    saveLocalPlatform(store);
     return next;
   },
 
@@ -752,14 +793,9 @@ export const platformRepo = {
   },
 
   async saveCode(code: ActivationCodeRecord): Promise<ActivationCodeRecord> {
-    const store = getLocal();
-    const idx = store.codes.findIndex((c) => c.id === code.id);
-    if (idx >= 0) store.codes[idx] = code;
-    else store.codes.unshift(code);
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_activation_codes').upsert({
+      const { error } = await sb.from('cx_activation_codes').upsert({
         id: code.id,
         code_hash: code.codeHash,
         code_prefix: code.codePrefix,
@@ -781,20 +817,29 @@ export const platformRepo = {
         created_by: code.createdBy,
         created_at: code.createdAt,
       });
+      assertPlatformDbOk('saveCode', error);
     }
+    const store = getLocal();
+    const idx = store.codes.findIndex((c) => c.id === code.id);
+    if (idx >= 0) store.codes[idx] = code;
+    else store.codes.unshift(code);
+    saveLocalPlatform(store);
     return code;
   },
 
   async deleteCode(codeId: string): Promise<boolean> {
+    const sb = await canUseSupabaseV4();
+    let dbDeleted = false;
+    if (sb) {
+      const { error } = await sb.from('cx_activation_codes').delete().eq('id', codeId);
+      assertPlatformDbOk('deleteCode', error);
+      dbDeleted = true;
+    }
     const store = getLocal();
     const before = store.codes.length;
     store.codes = store.codes.filter((c) => c.id !== codeId);
     saveLocalPlatform(store);
-    const sb = await canUseSupabaseV4();
-    if (sb) {
-      await sb.from('cx_activation_codes').delete().eq('id', codeId);
-    }
-    return store.codes.length < before;
+    return dbDeleted || store.codes.length < before;
   },
 
   // ---------------- Subscriptions ----------------
@@ -813,14 +858,9 @@ export const platformRepo = {
 
   async saveSubscription(sub: SubscriptionRecord): Promise<SubscriptionRecord> {
     const next = { ...sub, updatedAt: new Date().toISOString() };
-    const store = getLocal();
-    const idx = store.subscriptions.findIndex((s) => s.id === next.id);
-    if (idx >= 0) store.subscriptions[idx] = next;
-    else store.subscriptions.unshift(next);
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_subscriptions').upsert({
+      const { error } = await sb.from('cx_subscriptions').upsert({
         id: next.id,
         user_id: next.userId,
         plan_id: next.planId,
@@ -834,18 +874,20 @@ export const platformRepo = {
         created_at: next.createdAt,
         updated_at: next.updatedAt,
       });
+      assertPlatformDbOk('saveSubscription', error);
     }
+    const store = getLocal();
+    const idx = store.subscriptions.findIndex((s) => s.id === next.id);
+    if (idx >= 0) store.subscriptions[idx] = next;
+    else store.subscriptions.unshift(next);
+    saveLocalPlatform(store);
     return next;
   },
 
   async appendActivationEvent(ev: ActivationEvent): Promise<void> {
-    const store = getLocal();
-    store.activationEvents.unshift(ev);
-    if (store.activationEvents.length > 500) store.activationEvents.length = 500;
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_activation_events').insert({
+      const { error } = await sb.from('cx_activation_events').insert({
         id: ev.id,
         user_id: ev.userId,
         code_id: ev.codeId ?? null,
@@ -855,7 +897,12 @@ export const platformRepo = {
         note: ev.note,
         created_at: ev.createdAt,
       });
+      assertPlatformDbOk('appendActivationEvent', error);
     }
+    const store = getLocal();
+    store.activationEvents.unshift(ev);
+    if (store.activationEvents.length > 500) store.activationEvents.length = 500;
+    saveLocalPlatform(store);
   },
 
   async listActivationEvents(userId?: string, limit = 100): Promise<ActivationEvent[]> {
@@ -945,19 +992,19 @@ export const platformRepo = {
     if (needsKeyRotationReencrypt(found.apiKeyEnc) || needsKeyRotationReencrypt(found.apiSecretEnc)) {
       const nextKeyEnc = encryptSecret(apiKey);
       const nextSecEnc = encryptSecret(apiSecret);
+      if (sb) {
+        const { error: rotErr } = await sb
+          .from('cx_exchange_connections')
+          .update({ api_key_enc: nextKeyEnc, api_secret_enc: nextSecEnc, updated_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('id', connectionId);
+        assertPlatformDbOk('getConnectionWithDecryptedSecrets.rotate', rotErr);
+      }
       const store = getLocal();
       const idx = store.connections.findIndex((c) => c.id === found!.id);
       if (idx >= 0) {
         store.connections[idx] = { ...store.connections[idx], apiKeyEnc: nextKeyEnc, apiSecretEnc: nextSecEnc };
         saveLocalPlatform(store);
-      }
-      if (sb) {
-        await sb
-          .from('cx_exchange_connections')
-          .update({ api_key_enc: nextKeyEnc, api_secret_enc: nextSecEnc, updated_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .eq('id', connectionId)
-          .then(() => undefined, () => undefined);
       }
     }
 
@@ -1012,14 +1059,9 @@ export const platformRepo = {
       updatedAt: now,
     };
 
-    const idx = store.connections.findIndex((c) => c.id === record.id);
-    if (idx >= 0) store.connections[idx] = record;
-    else store.connections.unshift(record);
-    saveLocalPlatform(store);
-
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_exchange_connections').upsert({
+      const { error } = await sb.from('cx_exchange_connections').upsert({
         id: record.id,
         user_id: record.userId,
         exchange: record.exchange,
@@ -1037,7 +1079,13 @@ export const platformRepo = {
         created_at: record.createdAt,
         updated_at: record.updatedAt,
       });
+      assertPlatformDbOk('upsertConnection', error);
     }
+
+    const idx = store.connections.findIndex((c) => c.id === record.id);
+    if (idx >= 0) store.connections[idx] = record;
+    else store.connections.unshift(record);
+    saveLocalPlatform(store);
 
     return stripConnectionSecrets(record);
   },
@@ -1054,12 +1102,13 @@ export const platformRepo = {
     let current: ExchangeConnectionStored | null = idx >= 0 ? store.connections[idx] : null;
     const sb = await canUseSupabaseV4();
     if (!current && sb) {
-      const { data } = await sb
+      const { data, error: selErr } = await sb
         .from('cx_exchange_connections')
         .select('*')
         .eq('user_id', userId)
         .eq('id', connectionId)
         .maybeSingle();
+      assertPlatformDbOk('updateConnectionStatus.select', selErr);
       if (data) current = mapConnRow(data);
     }
     if (!current) return null;
@@ -1069,12 +1118,9 @@ export const platformRepo = {
       ...patch,
       updatedAt: new Date().toISOString(),
     };
-    if (idx >= 0) store.connections[idx] = updated;
-    else store.connections.unshift(updated);
-    saveLocalPlatform(store);
 
     if (sb) {
-      await sb
+      const { error } = await sb
         .from('cx_exchange_connections')
         .update({
           status: updated.status,
@@ -1086,21 +1132,33 @@ export const platformRepo = {
         })
         .eq('user_id', userId)
         .eq('id', connectionId);
+      assertPlatformDbOk('updateConnectionStatus.update', error);
     }
+
+    if (idx >= 0) store.connections[idx] = updated;
+    else store.connections.unshift(updated);
+    saveLocalPlatform(store);
 
     return stripConnectionSecrets(updated);
   },
 
   async deleteConnection(userId: string, connectionId: string): Promise<boolean> {
+    const sb = await canUseSupabaseV4();
+    let dbDeleted = false;
+    if (sb) {
+      const { error } = await sb
+        .from('cx_exchange_connections')
+        .delete()
+        .eq('user_id', userId)
+        .eq('id', connectionId);
+      assertPlatformDbOk('deleteConnection', error);
+      dbDeleted = true;
+    }
     const store = getLocal();
     const before = store.connections.length;
     store.connections = store.connections.filter((c) => !(c.userId === userId && c.id === connectionId));
     saveLocalPlatform(store);
-    const sb = await canUseSupabaseV4();
-    if (sb) {
-      await sb.from('cx_exchange_connections').delete().eq('user_id', userId).eq('id', connectionId);
-    }
-    return store.connections.length < before;
+    return dbDeleted || store.connections.length < before;
   },
 
   // ---------------- Live Trading Settings ----------------
@@ -1130,12 +1188,9 @@ export const platformRepo = {
 
   async saveLiveSettings(settings: LiveTradingSettings): Promise<LiveTradingSettings> {
     const next = { ...settings, updatedAt: new Date().toISOString() };
-    const store = getLocal();
-    store.liveSettings[next.userId] = next;
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_live_settings').upsert({
+      const { error } = await sb.from('cx_live_settings').upsert({
         user_id: next.userId,
         trading_mode: next.tradingMode,
         active_connection_id: next.activeConnectionId ?? null,
@@ -1161,7 +1216,11 @@ export const platformRepo = {
         allowed_symbols_json: next.allowedSymbols,
         updated_at: next.updatedAt,
       });
+      assertPlatformDbOk('saveLiveSettings', error);
     }
+    const store = getLocal();
+    store.liveSettings[next.userId] = next;
+    saveLocalPlatform(store);
     return next;
   },
 
@@ -1221,12 +1280,9 @@ export const platformRepo = {
 
   // ---------------- Live Snapshots, Positions, Orders ----------------
   async saveLiveSnapshot(snap: LiveAccountSnapshot): Promise<LiveAccountSnapshot> {
-    const store = getLocal();
-    store.liveSnapshots[`${snap.userId}:${snap.connectionId}`] = snap;
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_live_account_snapshots').upsert({
+      const { error } = await sb.from('cx_live_account_snapshots').upsert({
         id: snap.id,
         user_id: snap.userId,
         connection_id: snap.connectionId,
@@ -1242,7 +1298,11 @@ export const platformRepo = {
         account_status: snap.accountStatus,
         last_sync_at: snap.lastSyncAt,
       });
+      assertPlatformDbOk('saveLiveSnapshot', error);
     }
+    const store = getLocal();
+    store.liveSnapshots[`${snap.userId}:${snap.connectionId}`] = snap;
+    saveLocalPlatform(store);
     return snap;
   },
 
@@ -1280,11 +1340,6 @@ export const platformRepo = {
   },
 
   async saveLivePosition(pos: LivePositionRecord): Promise<LivePositionRecord> {
-    const store = getLocal();
-    const idx = store.livePositions.findIndex((p) => p.id === pos.id);
-    if (idx >= 0) store.livePositions[idx] = pos;
-    else store.livePositions.unshift(pos);
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
       const metaJson = {
@@ -1336,7 +1391,7 @@ export const platformRepo = {
         closed_at: pos.closedAt ?? null,
         meta_json: metaJson,
       };
-      const { error } = await sb.from('cx_live_positions').upsert(row);
+      let { error } = await sb.from('cx_live_positions').upsert(row);
       if (error && /column|schema cache|PGRST204|check constraint|23514/i.test(error.message || '')) {
         const legacyRow: Record<string, any> = { ...row };
         delete legacyRow.protected_qty;
@@ -1351,17 +1406,23 @@ export const platformRepo = {
               ? 'LIQUIDATED'
               : 'CLOSED';
         }
-        const { error: err2 } = await sb.from('cx_live_positions').upsert(legacyRow);
-        if (err2 && /column|schema cache|PGRST204/i.test(err2.message || '')) {
+        ({ error } = await sb.from('cx_live_positions').upsert(legacyRow));
+        if (error && /column|schema cache|PGRST204/i.test(error.message || '')) {
           delete legacyRow.fee_unknown;
           delete legacyRow.protection_status;
           delete legacyRow.sl_order_id;
           delete legacyRow.tp_order_id;
           delete legacyRow.price_source;
-          await sb.from('cx_live_positions').upsert(legacyRow);
+          ({ error } = await sb.from('cx_live_positions').upsert(legacyRow));
         }
       }
+      assertPlatformDbOk('saveLivePosition', error);
     }
+    const store = getLocal();
+    const idx = store.livePositions.findIndex((p) => p.id === pos.id);
+    if (idx >= 0) store.livePositions[idx] = pos;
+    else store.livePositions.unshift(pos);
+    saveLocalPlatform(store);
     return pos;
   },
 
@@ -1484,13 +1545,6 @@ export const platformRepo = {
 
   async saveLiveOrder(order: LiveOrderRecord): Promise<LiveOrderRecord> {
     const next = { ...order, updatedAt: new Date().toISOString() };
-    const store = getLocal();
-    const idx = store.liveOrders.findIndex((o) => o.id === next.id || o.clientOrderId === next.clientOrderId);
-    if (idx >= 0) store.liveOrders[idx] = next;
-    else store.liveOrders.unshift(next);
-    if (store.liveOrders.length > 600) store.liveOrders.length = 600;
-    saveLocalPlatform(store);
-
     const sb = await canUseSupabaseV4();
     if (sb) {
       const row = {
@@ -1520,7 +1574,7 @@ export const platformRepo = {
         created_at: next.createdAt,
         updated_at: next.updatedAt,
       };
-      const { error } = await sb.from('cx_live_orders').upsert(row);
+      let { error } = await sb.from('cx_live_orders').upsert(row);
       if (error && /column|schema cache|PGRST204/i.test(error.message || '')) {
         const {
           filled_avg_price: _fav,
@@ -1528,9 +1582,17 @@ export const platformRepo = {
           expires_at: _exp,
           ...legacyRow
         } = row;
-        await sb.from('cx_live_orders').upsert(legacyRow);
+        ({ error } = await sb.from('cx_live_orders').upsert(legacyRow));
       }
+      assertPlatformDbOk('saveLiveOrder', error);
     }
+
+    const store = getLocal();
+    const idx = store.liveOrders.findIndex((o) => o.id === next.id || o.clientOrderId === next.clientOrderId);
+    if (idx >= 0) store.liveOrders[idx] = next;
+    else store.liveOrders.unshift(next);
+    if (store.liveOrders.length > 600) store.liveOrders.length = 600;
+    saveLocalPlatform(store);
     return next;
   },
 
@@ -1566,14 +1628,9 @@ export const platformRepo = {
   },
 
   async savePayment(rec: PaymentRecord): Promise<PaymentRecord> {
-    const store = getLocal();
-    const idx = store.payments.findIndex((p) => p.id === rec.id);
-    if (idx >= 0) store.payments[idx] = rec;
-    else store.payments.unshift(rec);
-    saveLocalPlatform(store);
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_payment_records').upsert({
+      const { error } = await sb.from('cx_payment_records').upsert({
         id: rec.id,
         user_id: rec.userId,
         subscription_id: rec.subscriptionId ?? null,
@@ -1588,7 +1645,13 @@ export const platformRepo = {
         recorded_by: rec.recordedBy,
         created_at: rec.createdAt,
       });
+      assertPlatformDbOk('savePayment', error);
     }
+    const store = getLocal();
+    const idx = store.payments.findIndex((p) => p.id === rec.id);
+    if (idx >= 0) store.payments[idx] = rec;
+    else store.payments.unshift(rec);
+    saveLocalPlatform(store);
     return rec;
   },
 
@@ -1599,14 +1662,10 @@ export const platformRepo = {
       ...entry,
       createdAt: new Date().toISOString(),
     };
-    const store = getLocal();
-    store.auditLogs.unshift(full);
-    if (store.auditLogs.length > 1000) store.auditLogs.length = 1000;
-    saveLocalPlatform(store);
 
     const sb = await canUseSupabaseV4();
     if (sb) {
-      await sb.from('cx_audit_logs').insert({
+      const { error } = await sb.from('cx_audit_logs').insert({
         id: full.id,
         actor_user_id: full.actorUserId,
         actor_role: full.actorRole,
@@ -1619,7 +1678,13 @@ export const platformRepo = {
         meta_json: full.meta || {},
         created_at: full.createdAt,
       });
+      assertPlatformDbOk('appendAuditLog', error);
     }
+
+    const store = getLocal();
+    store.auditLogs.unshift(full);
+    if (store.auditLogs.length > 1000) store.auditLogs.length = 1000;
+    saveLocalPlatform(store);
     return full;
   },
 

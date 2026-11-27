@@ -7,7 +7,7 @@
 import { binanceServer } from './server/binance-client';
 import { getBackgroundEngine } from './server/background-engine';
 import { assertVaultReady } from './server/crypto-vault';
-import { DEFAULT_USER_ID, repo } from './server/repository';
+import { repo, SYSTEM_WORKER_USER_ID } from './server/repository';
 
 async function main() {
   console.log('[CIPHER-WORKER] Booting standalone 24/7 trading worker...');
@@ -28,7 +28,7 @@ async function main() {
     try {
       await engine.shutdown();
       await repo.appendEngineLog({
-        userId: DEFAULT_USER_ID,
+        userId: SYSTEM_WORKER_USER_ID,
         level: 'WARN',
         category: 'WORKER',
         symbol: null,

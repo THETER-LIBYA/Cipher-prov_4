@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ADMIN_COOKIE_NAME,
+  buildSessionCookieOptions,
   changeAdminPasscode,
   checkAdminAuthRateLimit,
   claimFirstAdminPasscode,
@@ -87,13 +88,7 @@ export async function POST(req: NextRequest) {
         message: 'تم تحديث كلمة مرور الإدارة بنجاح',
         adminToken: freshAdminToken,
       });
-      response.cookies.set(ADMIN_COOKIE_NAME, freshAdminToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        path: '/',
-        maxAge: 60 * 60 * 12,
-      });
+      response.cookies.set(ADMIN_COOKIE_NAME, freshAdminToken, buildSessionCookieOptions(req, 60 * 60 * 12));
       return response;
     }
 
@@ -134,13 +129,7 @@ export async function POST(req: NextRequest) {
       clearAdminAuthFailures(req);
       const adminToken = signAdminToken(adminUserId);
       const response = NextResponse.json({ ok: true, authenticated: true, userId: adminUserId, adminToken });
-      response.cookies.set(ADMIN_COOKIE_NAME, adminToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        path: '/',
-        maxAge: 60 * 60 * 12,
-      });
+      response.cookies.set(ADMIN_COOKIE_NAME, adminToken, buildSessionCookieOptions(req, 60 * 60 * 12));
       return response;
     }
 
@@ -177,13 +166,7 @@ export async function POST(req: NextRequest) {
         sourceHint: getRequestSourceHint(req),
       });
       const response = NextResponse.json({ ok: true, authenticated: true, userId: adminUserId, adminToken });
-      response.cookies.set(ADMIN_COOKIE_NAME, adminToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        path: '/',
-        maxAge: 60 * 60 * 12,
-      });
+      response.cookies.set(ADMIN_COOKIE_NAME, adminToken, buildSessionCookieOptions(req, 60 * 60 * 12));
       return response;
     }
 

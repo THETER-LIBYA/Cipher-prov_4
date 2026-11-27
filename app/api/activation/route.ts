@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  buildSessionCookieOptions,
+  checkSessionIssueRateLimit,
   generateNewUserId,
   isSameOriginRequest,
   resolveAuthenticatedUser,
@@ -57,6 +59,13 @@ export async function POST(req: NextRequest) {
       }
       userId = auth.userId;
     } else {
+      const rl = checkSessionIssueRateLimit(req);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { ok: false, error: `تم تجاوز الحد الأقصى للمحاولات — أعد المحاولة بعد ${rl.retryAfterSec} ثانية` },
+          { status: 429, headers: rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : undefined }
+        );
+      }
       userId = generateNewUserId();
     }
 
@@ -79,13 +88,7 @@ export async function POST(req: NextRequest) {
       access: res.access,
       subscription: res.subscription,
     });
-    response.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    response.cookies.set(SESSION_COOKIE_NAME, token, buildSessionCookieOptions(req, 60 * 60 * 24 * 30));
     return response;
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });

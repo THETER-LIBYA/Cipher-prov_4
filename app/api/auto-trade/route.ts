@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'run_cycle') {
-      const cycleResult = await engine.scanLoop(true);
+      const cycleResult = await engine.scanLoop(true, userId);
       await engine.monitorLoop();
       const [wallet, trades, ledger, settings, workerState, engineLogs] = await Promise.all([
         repo.getWallet(userId),

@@ -20,9 +20,16 @@ import type {
 } from '../../shared/cx-engine/types';
 import { binanceServer } from './binance-client';
 import { emitAlert } from './push-service';
-import { DEFAULT_USER_ID, repo } from './repository';
+import { repo } from './repository';
 
 const F = (p: number, tick?: number) => util.fmtP(p, tick);
+
+function requireUserId(userId: string | undefined): string {
+  if (!userId || typeof userId !== 'string' || !userId.trim() || userId.length > 128) {
+    throw new Error('INVALID_USER_ID');
+  }
+  return userId.trim();
+}
 
 export function computeEqualAllocationPlan(params: {
   wallet: Pick<PaperWallet, 'balanceUsdt' | 'lockedMarginUsdt'>;
@@ -105,7 +112,7 @@ export interface OpenTradeInput {
 export async function openPaperTrade(
   input: OpenTradeInput
 ): Promise<{ ok: boolean; reason?: string; position?: PaperPosition }> {
-  const userId = input.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(input.userId);
   const settings = await repo.getBotSettings(userId);
   const wallet = await repo.getWallet(userId);
   const allTrades = await repo.getTrades(userId);
@@ -495,7 +502,7 @@ export async function closePaperPosition(params: {
   reasonLabel: string;
   isLiquidation?: boolean;
 }) {
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(params.userId);
   const settings = await repo.getBotSettings(userId);
   const pos = params.position;
   if (pos.status === 'CLOSED' || pos.status === 'CANCELLED' || pos.status === 'LIQUIDATED') {
@@ -637,7 +644,7 @@ export async function settleFundingForPosition(params: {
   markPrice: number;
 }) {
   const { pos, fundingRate, markPrice } = params;
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(params.userId);
   if (pos.status !== 'OPEN' || !isN(fundingRate) || !(markPrice > 0)) return pos;
 
   const EPOCH_MS = 8 * 3600e3;
@@ -763,7 +770,7 @@ export async function reconcilePositionIntrabar(params: {
 }) {
   const { pos, candles1m } = params;
   if (!candles1m.length || (pos.status !== 'OPEN' && pos.status !== 'PENDING')) return pos;
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(params.userId);
   const settings = await repo.getBotSettings(userId);
   const activeSinceMs = new Date(pos.filledAt || pos.openedAt).getTime();
   const openedMs = new Date(pos.openedAt).getTime();
@@ -862,7 +869,7 @@ export async function monitorPositionWithMarket(params: {
   nextFundingTime?: number;
 }) {
   const { pos, markPrice, lastPrice, fundingRate, nextFundingTime } = params;
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(params.userId);
   if (pos.status !== 'OPEN' && pos.status !== 'PENDING') return pos;
 
   const long = pos.side === 'LONG';
@@ -1141,7 +1148,7 @@ export async function executePartialSmartTakeProfit(params: {
   reasonLabel: string;
 }) {
   const { pos, closePct, exitPrice, curFavR, reasons, reasonLabel } = params;
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(params.userId);
   if (pos.status !== 'OPEN' || pos.remainingQty <= 1e-8) return pos;
 
   const settings = await repo.getBotSettings(userId);
@@ -1244,7 +1251,7 @@ export async function evaluateSmartProfitShieldExit(params: {
   book?: OrderBookAnalysis | null;
 }) {
   const { pos, livePrice, microCandles1m, microCandles5m, book = null } = params;
-  const userId = params.userId || DEFAULT_USER_ID;
+  const userId = requireUserId(params.userId);
   if (pos.status !== 'OPEN' || pos.remainingQty <= 1e-8 || !isN(livePrice) || !(livePrice > 0)) {
     return pos;
   }
@@ -1381,7 +1388,8 @@ export async function evaluateSmartProfitShieldExit(params: {
   return pos;
 }
 
-export async function triggerEmergencyStop(userId = DEFAULT_USER_ID, reason = 'تم تفعيل زر الإيقاف الطارئ') {
+export async function triggerEmergencyStop(userId: string, reason = 'تم تفعيل زر الإيقاف الطارئ') {
+  userId = requireUserId(userId);
   const settings = await repo.getBotSettings(userId);
   settings.autoTradeEnabled = false;
   settings.emergencyStopped = true;

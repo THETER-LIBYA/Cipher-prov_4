@@ -21,7 +21,6 @@ export default function nextConfig(phase: string): NextConfig {
         },
       ],
     },
-    output: 'standalone',
     transpilePackages: ['motion'],
     webpack: (config, { dev }) => {
       if (dev && process.env.DISABLE_HMR === 'true') {

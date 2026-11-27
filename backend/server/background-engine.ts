@@ -22,7 +22,7 @@ import {
   reconcilePositionIntrabar,
 } from './portfolio-guard';
 import { emitAlert } from './push-service';
-import { DEFAULT_USER_ID, repo, type WorkerLockLease } from './repository';
+import { repo, SYSTEM_WORKER_USER_ID, type WorkerLockLease } from './repository';
 import { checkPaperOperationAllowed, getUserAccessState } from './subscription-service';
 
 const RANK: Record<string, number> = { NONE: 0, WATCH: 1, GOOD: 2, STRONG: 3 };
@@ -162,7 +162,7 @@ export class BackgroundTradingEngine {
       this.status.lastError = msg;
       repo
         .appendEngineLog({
-          userId: DEFAULT_USER_ID,
+          userId: SYSTEM_WORKER_USER_ID,
           level: 'ERROR',
           category: 'WORKER',
           symbol: null,
@@ -180,7 +180,7 @@ export class BackgroundTradingEngine {
     // Crash/Restart recovery log
     repo
       .appendEngineLog({
-        userId: DEFAULT_USER_ID,
+        userId: SYSTEM_WORKER_USER_ID,
         level: 'INFO',
         category: 'WORKER',
         symbol: null,
@@ -291,7 +291,7 @@ export class BackgroundTradingEngine {
             leaseLost = true;
             await repo
               .appendEngineLog({
-                userId: DEFAULT_USER_ID,
+                userId: SYSTEM_WORKER_USER_ID,
                 level: 'ERROR',
                 category: 'WORKER',
                 symbol: null,
@@ -338,7 +338,6 @@ export class BackgroundTradingEngine {
       }, monitorRenewEvery);
 
       const userIds = await repo.getAllActiveAutoUsers();
-      if (userIds.length === 0) userIds.push(DEFAULT_USER_ID);
 
       let anyOpen = false;
       const openByUser: Record<string, Awaited<ReturnType<typeof repo.getTrades>>> = {};
@@ -473,6 +472,13 @@ export class BackgroundTradingEngine {
         if (leaseLost) return;
         await this.persistHeartbeat(uid);
       }
+      if (userIds.length === 0 && !leaseLost) {
+        this.status.lastHeartbeatAt = new Date().toISOString();
+        this.status.consecutiveErrors = 0;
+        this.status.lastError = null;
+        this.nextAllowedRunAt = 0;
+        await this.persistHeartbeat(SYSTEM_WORKER_USER_ID);
+      }
 
       // Reconcile pending live orders & monitor open LIVE positions separately with strict exchange isolation
       const liveUserIds = await platformRepo.listUsersWithOpenLiveState();
@@ -540,7 +546,7 @@ export class BackgroundTradingEngine {
     }
   }
 
-  async scanLoop(forceNow = false) {
+  async scanLoop(forceNow = false, targetUserId?: string) {
     if (this.runningCycle) return { skipped: true };
     if (!forceNow && Date.now() < this.nextAllowedRunAt) {
       return { skipped: true, reason: 'backoff' };
@@ -574,7 +580,7 @@ export class BackgroundTradingEngine {
             leaseLost = true;
             await repo
               .appendEngineLog({
-                userId: DEFAULT_USER_ID,
+                userId: SYSTEM_WORKER_USER_ID,
                 level: 'ERROR',
                 category: 'WORKER',
                 symbol: null,
@@ -622,7 +628,9 @@ export class BackgroundTradingEngine {
       }, scanRenewEvery);
 
       const userIds = await repo.getAllActiveAutoUsers();
-      if (!userIds.includes(DEFAULT_USER_ID)) userIds.push(DEFAULT_USER_ID);
+      if (targetUserId && !userIds.includes(targetUserId)) {
+        userIds.push(targetUserId);
+      }
 
       const liveAutoUserIds = await platformRepo.listAllLiveAutoUsers();
       for (const lUid of liveAutoUserIds) {
@@ -647,14 +655,14 @@ export class BackgroundTradingEngine {
         }
       }
 
-      if (!activeConfigs.length && !forceNow) {
+      if (!activeConfigs.length && !(forceNow && targetUserId)) {
         if (!(await verifyScanLease('idle_heartbeat', true))) {
           return { skipped: true, reason: 'lease_lost', abortedTrades: true };
         }
         this.status.lastHeartbeatAt = new Date().toISOString();
         this.status.lastError = null;
         this.nextAllowedRunAt = 0;
-        await this.persistHeartbeat(DEFAULT_USER_ID);
+        await this.persistHeartbeat(targetUserId || SYSTEM_WORKER_USER_ID);
         return { skipped: true, reason: 'manual_or_paused' };
       }
 
@@ -664,7 +672,9 @@ export class BackgroundTradingEngine {
 
       const targetConfigs = activeConfigs.length
         ? activeConfigs
-        : [await repo.getBotSettings(DEFAULT_USER_ID)];
+        : targetUserId
+          ? [await repo.getBotSettings(targetUserId)]
+          : [];
 
       const allSymbols = new Set<string>();
       for (const cfg of targetConfigs) {
@@ -1124,7 +1134,7 @@ export class BackgroundTradingEngine {
       this.status.consecutiveErrors = 0;
       this.status.lastError = null;
       this.nextAllowedRunAt = 0;
-      await this.persistHeartbeat(DEFAULT_USER_ID, true);
+      await this.persistHeartbeat(targetUserId || SYSTEM_WORKER_USER_ID, true);
 
       return { skipped: false, cyclesCompleted: this.status.cyclesCompleted };
     } catch (err: any) {
@@ -1146,8 +1156,8 @@ export class BackgroundTradingEngine {
   async shutdown() {
     try {
       this.status.started = false;
-      const userIds = await repo.getAllActiveAutoUsers().catch(() => [DEFAULT_USER_ID]);
-      if (!userIds.includes(DEFAULT_USER_ID)) userIds.push(DEFAULT_USER_ID);
+      const userIds = await repo.getAllActiveAutoUsers().catch(() => [SYSTEM_WORKER_USER_ID]);
+      if (!userIds.includes(SYSTEM_WORKER_USER_ID)) userIds.push(SYSTEM_WORKER_USER_ID);
       for (const uid of userIds) {
         const cur = await repo.getEngineState(uid).catch(() => null);
         if (cur) {
@@ -1195,7 +1205,7 @@ export class BackgroundTradingEngine {
     console.error(`[bg-engine] error (backoff ${Math.round(backoffMs / 1000)}s):`, msg);
     repo
       .appendEngineLog({
-        userId: DEFAULT_USER_ID,
+        userId: SYSTEM_WORKER_USER_ID,
         level: 'ERROR',
         category: 'WORKER',
         symbol: null,
@@ -1206,7 +1216,7 @@ export class BackgroundTradingEngine {
     if (this.status.consecutiveErrors >= 3 && Date.now() - this.lastErrorAlertAt > 15 * 60_000) {
       this.lastErrorAlertAt = Date.now();
       emitAlert({
-        userId: DEFAULT_USER_ID,
+        userId: SYSTEM_WORKER_USER_ID,
         eventType: 'ENGINE_ERROR',
         severity: 'danger',
         title: 'تعطل مؤقت في محرك التداول الخلفي',

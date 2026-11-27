@@ -1,8 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Activity, ArrowDownUp, CheckCircle2, Filter, RefreshCw, ShieldAlert, SlidersHorizontal } from 'lucide-react';
-import { isN } from '@/shared/cx-engine/indicators';
+import {
+  Activity,
+  ArrowDownUp,
+  CheckCircle2,
+  Droplets,
+  RefreshCw,
+  ShieldAlert,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { computeOrderFlowSnapshot } from '@/shared/cx-engine/orderflow';
 import type { MicroBarFlow, OrderFlowSnapshot } from '@/shared/cx-engine/types';
 import { clsPnL, fmtAgo, fmtClock, fmtUsd, scoreColor, shortSym } from '@/frontend/client/formatters';
@@ -21,13 +28,43 @@ interface LiquidityRadarProps {
 
 const VERDICT_META: Record<
   OrderFlowSnapshot['verdict'],
-  { label: string; cls: string; short: string }
+  { label: string; cls: string; pillCls: string; dotCls: string; short: string }
 > = {
-  CONFIRMED: { label: 'مؤكد بالسيولة والتدفق', cls: 'b-open', short: 'مؤكد' },
-  ABSORPTION: { label: 'امتصاص سيولة مؤسسي', cls: 'b-strong', short: 'امتصاص' },
-  NEUTRAL: { label: 'تدفق متوازن (قيد المراقبة)', cls: 'b-watch', short: 'متوازن' },
-  COUNTER_FLOW: { label: 'تدفق صغرى معاكس للإشارة', cls: 'b-short', short: 'معاكس' },
-  ILLIQUID: { label: 'لم يجتز فلتر السيولة', cls: 'b-pend', short: 'سيولة ضعيفة' },
+  CONFIRMED: {
+    label: 'مؤكد بالسيولة والتدفق',
+    cls: 'b-open',
+    pillCls: 'ok',
+    dotCls: 'ok',
+    short: 'مؤكد',
+  },
+  ABSORPTION: {
+    label: 'امتصاص سيولة مؤسسي',
+    cls: 'b-strong',
+    pillCls: 'gold',
+    dotCls: 'ok',
+    short: 'امتصاص',
+  },
+  NEUTRAL: {
+    label: 'تدفق متوازن (قيد المراقبة)',
+    cls: 'b-watch',
+    pillCls: 'ok',
+    dotCls: 'ok',
+    short: 'متوازن',
+  },
+  COUNTER_FLOW: {
+    label: 'تدفق صغرى معاكس للإشارة',
+    cls: 'b-short',
+    pillCls: 'bad',
+    dotCls: 'bad',
+    short: 'معاكس',
+  },
+  ILLIQUID: {
+    label: 'لم يجتز فلتر السيولة',
+    cls: 'b-pend',
+    pillCls: 'warn',
+    dotCls: 'warn',
+    short: 'سيولة ضعيفة',
+  },
 };
 
 export default function LiquidityRadar({
@@ -101,51 +138,49 @@ export default function LiquidityRadar({
     const passedCount = rows.filter((x) => x.flow?.liquidity.liquidityPass && x.flow.verdict !== 'COUNTER_FLOW').length;
 
     return (
-      <div className="card">
+      <div className="card cx-card-cyan">
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row" style={{ gap: 8 }}>
-            <Activity size={16} color="var(--cyan)" />
+            <Activity size={17} color="#00e5ff" />
             <h3 style={{ margin: 0 }}>رادار سيولة الفريمات الصغرى (Order Flow)</h3>
           </div>
+          <Droplets size={18} color="#00e5ff" />
+        </div>
+
+        {/* Filter Pills Strip matching screenshot */}
+        <div className="row sb wrap" style={{ gap: 6, marginBottom: 10 }}>
           <div className="row wrap" style={{ gap: 6 }}>
-            <span className="hint num">
-              فلتر السيولة: ≥{cfg.minVolM}M$ · ≤{cfg.maxSpreadBps}bps · اجتاز {passedCount}/{rows.length}
-            </span>
             {onToggleFilterConfirmed && (
-              <div className="seg" style={{ flex: 'none' }}>
-                <button
-                  type="button"
-                  className={!filterOnlyConfirmed ? 'on' : ''}
-                  onClick={() => onToggleFilterConfirmed(false)}
-                >
-                  كل الإشارات
-                </button>
-                <button
-                  type="button"
-                  className={filterOnlyConfirmed ? 'on' : ''}
-                  onClick={() => onToggleFilterConfirmed(true)}
-                >
-                  المؤكدة بالسيولة فقط
-                </button>
-              </div>
+              <button
+                type="button"
+                className={`cx-verdict-pill ${filterOnlyConfirmed ? 'ok' : ''}`}
+                style={
+                  !filterOnlyConfirmed
+                    ? {
+                        background: 'rgba(0, 128, 70, 0.25)',
+                        border: '1px solid rgba(0, 255, 136, 0.5)',
+                        color: '#b9ffdb',
+                      }
+                    : undefined
+                }
+                onClick={() => onToggleFilterConfirmed(!filterOnlyConfirmed)}
+              >
+                <CheckCircle2 size={13} color="#00ff88" />
+                <span>{filterOnlyConfirmed ? 'المؤكدة بالسيولة فقط' : 'كل الإشارات المؤكدة بالسيولة'}</span>
+              </button>
             )}
-            <button
-              type="button"
-              className={`btn sm ${cfg.liquidityRadarGate ? 'green' : ''}`}
-              onClick={() => {
-                const nextGate = !cfg.liquidityRadarGate;
-                updateLiquiditySettings({ liquidityRadarGate: nextGate });
-                onToast?.(
-                  nextGate
-                    ? 'تم دمج بوابة رادار السيولة في إصدار الإشارات ✔'
-                    : 'تم تحويل رادار السيولة إلى وضع المراقبة الاستشاري',
-                  'info'
-                );
-              }}
+            <span className="chip num" style={{ fontSize: 11 }}>
+              ≥{cfg.minVolM}M$
+            </span>
+            <span className="chip num" style={{ fontSize: 11 }}>
+              ≤{cfg.maxSpreadBps}bps
+            </span>
+            <span
+              className="cx-verdict-pill ok num"
+              style={{ padding: '4px 10px', fontSize: 11 }}
             >
-              <Filter size={12} />
-              <span>{cfg.liquidityRadarGate ? 'بوابة الدقة: مفعّلة' : 'بوابة الدقة: استشاري'}</span>
-            </button>
+              اجتاز {passedCount}/{rows.length}
+            </span>
           </div>
         </div>
 
@@ -163,7 +198,7 @@ export default function LiquidityRadar({
                   <th>تدفق السيولة</th>
                   <th>الامتصاص</th>
                   <th>سيولة 24س / السبريد</th>
-                  <th>حالة الفلتر المدمج</th>
+                  <th>حالة الفلتر</th>
                 </tr>
               </thead>
               <tbody>
@@ -185,7 +220,13 @@ export default function LiquidityRadar({
                       </td>
                       <td>
                         {rep!.dir ? (
-                          <span className={`b ${rep!.dir > 0 ? 'b-long' : 'b-short'}`}>
+                          <span
+                            className="num"
+                            style={{
+                              fontWeight: 800,
+                              color: rep!.dir > 0 ? '#00ff88' : '#ff4d6d',
+                            }}
+                          >
                             {rep!.dir > 0 ? 'L' : 'S'} · {rep!.score}
                           </span>
                         ) : (
@@ -200,7 +241,7 @@ export default function LiquidityRadar({
                           {(flow!.netBias * 100).toFixed(0)}%
                         </span>
                         {fMicro && (
-                          <span className="dim" style={{ marginInlineStart: 6, fontSize: 11 }}>
+                          <span className={clsPnL(fMicro.netDeltaUsd)} style={{ marginInlineStart: 5, fontSize: 11 }}>
                             ({fMicro.netDeltaUsd >= 0 ? '+' : '-'}
                             {fmtUsd(Math.abs(fMicro.netDeltaUsd))})
                           </span>
@@ -225,7 +266,10 @@ export default function LiquidityRadar({
                         </span>
                       </td>
                       <td>
-                        <span className={`b ${vm.cls}`}>{vm.short}</span>
+                        <span className={`cx-verdict-pill ${vm.pillCls}`}>
+                          <span>{vm.short}</span>
+                          <span className={`dot ${vm.dotCls}`} />
+                        </span>
                       </td>
                     </tr>
                   );
@@ -271,7 +315,7 @@ export default function LiquidityRadar({
 
   if (!flow) {
     return (
-      <div className="card">
+      <div className="card cx-card-cyan">
         <h3>
           <Activity size={15} /> رادار السيولة (Order Flow)
         </h3>
@@ -290,15 +334,12 @@ export default function LiquidityRadar({
 
   const vm = VERDICT_META[flow.verdict];
   const recentBars = chosenFrame?.recentBars || [];
-  const maxBarDelta = Math.max(
-    1,
-    ...recentBars.map((b) => Math.abs(b.deltaUsd))
-  );
+  const maxBarDelta = Math.max(1, ...recentBars.map((b) => Math.abs(b.deltaUsd)));
   const buyPct = chosenFrame ? Math.round(chosenFrame.buyRatio * 100) : 50;
   const sellPct = 100 - buyPct;
 
   return (
-    <div className="card">
+    <div className="card cx-card-cyan">
       <div className="row sb wrap" style={{ marginBottom: 8 }}>
         <div className="row" style={{ gap: 7 }}>
           <Activity size={16} color="var(--cyan)" />
@@ -363,9 +404,9 @@ export default function LiquidityRadar({
           marginBottom: 10,
           borderColor:
             flow.verdict === 'CONFIRMED' || flow.verdict === 'ABSORPTION'
-              ? 'rgba(0, 255, 136, 0.32)'
+              ? 'rgba(0, 255, 136, 0.35)'
               : flow.verdict === 'COUNTER_FLOW' || flow.verdict === 'ILLIQUID'
-                ? 'rgba(255, 45, 85, 0.35)'
+                ? 'rgba(255, 45, 85, 0.38)'
                 : 'var(--bd)',
         }}
       >
@@ -518,7 +559,6 @@ export default function LiquidityRadar({
             </div>
           </div>
 
-          {/* Interactive Bar-by-Bar Delta Sparkchart */}
           {recentBars.length > 0 && (
             <div style={{ marginTop: 6 }}>
               <div className="row sb hint" style={{ marginBottom: 4 }}>

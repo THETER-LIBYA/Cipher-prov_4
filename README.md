@@ -19,9 +19,9 @@
   - جلب الشموع، الأسعار، دفتر الأوامر، أحجام 24 ساعة، ومعدلات التمويل حصرياً من المنصة النشطة دون أي Fallback صامت إلى منصة أخرى.
   - بيئة `Testnet` مدعومة رسمياً عبر **Binance Futures / Spot Testnet**؛ بينما تعمل `MEXC` عند تفعيل `isTestnet` بوضع **`read-only-public-feed`** لقراءة السوق العام فقط مع حظر الطلبات الخاصة بصورة مغلقة.
 - **قفل موزع ذري للعامل الخلفي (Distributed Fencing Lock):**
-  - إدارة تنسيق العامل الخلفي في PostgreSQL عبر 4 دوال `SECURITY DEFINER` مزودة بـ `fencing_token` لمنع تضارب العمليات بين أكثر من حاوية أو خادم.
+  - إدارة تنسيق العامل الخلفي في PostgreSQL عبر 5 دوال `SECURITY DEFINER` مزودة بـ `fencing_token` لمنع تضارب العمليات بين أكثر من حاوية أو خادم.
 - **تشفير مفاتيح المنصات وتدوير المفاتيح:**
-  - تشفير `AES-256-GCM` باستخدام `EXCHANGE_SECRETS_KEY` (إلزامي في الإنتاج) مع دعم `EXCHANGE_SECRETS_KEY_VERSION` و`EXCHANGE_SECRETS_PREVIOUS_KEY` لإعادة التشفير التلقائي دون انقطاع.
+  - تشفير `AES-256-GCM` باستخدام `EXCHANGE_SECRETS_KEY` (إلزامي عند تشغيل التداول الحقيقي في الإنتاج) مع دعم `EXCHANGE_SECRETS_KEY_VERSION` و`EXCHANGE_SECRETS_PREVIOUS_KEY` لإعادة التشفير التلقائي دون انقطاع.
 
 ---
 
@@ -58,12 +58,13 @@ npm install
 
 | المتغير | الوصف | الحالة في الإنتاج |
 | --- | --- | --- |
-| `APP_URL` | عنوان التطبيق المنشور | موصى به |
+| `APP_URL` | عنوان التطبيق المنشور (`https://...`) | موصى به |
 | `NEXT_PUBLIC_SUPABASE_URL` | رابط مشروع Supabase | إلزامي للتخزين المركزي |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | مفتاح Supabase العام (`anon`) | إلزامي مع Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | مفتاح الخدمة (`service_role`) | **إلزامي في الإنتاج** |
+| `REQUIRE_DISTRIBUTED_LOCK` | فرض القفل الموزع لـ Supabase (`true`/`false`) | مفعّل تلقائياً في الإنتاج |
 | `SESSION_SECRET` | مفتاح توقيع جلسات المستخدمين والإدارة (`HMAC-SHA256`) | **إلزامي في الإنتاج** |
-| `EXCHANGE_SECRETS_KEY` | مفتاح تشفير مفاتيح API (`32+` حرف أو Hex-64) | **إلزامي في الإنتاج** |
+| `EXCHANGE_SECRETS_KEY` | مفتاح تشفير مفاتيح API (`32+` حرف أو Hex-64) — مطلوب قبل تفعيل LIVE | مطلوب للتداول الحقيقي |
 | `EXCHANGE_SECRETS_KEY_VERSION` | رقم نسخة مفتاح التشفير الحالية (افتراضي `"1"`) | اختياري |
 | `EXCHANGE_SECRETS_PREVIOUS_KEY` | مفاتيح التشفير السابقة مفصولة بفاصلة أثناء التدوير | اختياري |
 | `ADMIN_PASSCODE` | كلمة مرور ثابتة للوحة الإدارة (أو اتركه فارغاً للتهيئة عبر واجهة `/admin`) | موصى به |
@@ -95,19 +96,17 @@ npm install
 
 ---
 
-### 4. تشغيل الخادم والعامل الخلفي
+### 4. التشغيل والنشر على خادم واحد (Next.js / Vercel)
+
+يعمل التطبيق بالكامل على **خادم واحد موحّد** (`app/` + `app/api/*` + الواجهة)، بحيث يمكنك نشره مباشرة على **Vercel** أو تشغيله محلياً عبر Node.js دون فصل الواجهة عن الخلفية:
 
 ```bash
-npm run dev       # تشغيل خادم Next.js على المنفذ 3000
-npm run worker    # تشغيل العامل الخلفي المستقل للمراقبة والمسح 24/7
+npm run dev       # تشغيل خادم Next.js الموحّد على المنفذ 3000
+npm run build     # بناء الإنتاج الموحّد
+npm run start     # تشغيل خادم الإنتاج على المنفذ 3000
 ```
 
-أو للبناء الإنتاجي:
-
-```bash
-npm run build
-npm run start
-```
+> **ملاحظة اختيارية للعامل الخلفي المستقل والاختبارات:** يتطلب تشغيل `npm run worker` أو `bun test` وجود [Bun](https://bun.sh) مثبتاً على النظام (بينما لا يحتاج خادم Next.js الرئيسي أو النشر على Vercel إلى Bun).
 
 ---
 
