@@ -8,13 +8,16 @@ import {
   Bot,
   CheckCircle2,
   Copy,
+  Cpu,
   Database,
   Download,
   Filter,
+  Radio,
   RefreshCw,
   RotateCcw,
   Shield,
   Sliders,
+  Smartphone,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -36,6 +39,7 @@ import {
   type ClientSettings,
 } from '@/frontend/client/market-engine';
 import { subscribeWebPush, unsubscribeWebPush, usePWAInstall } from '@/frontend/client/use-pwa';
+import NeonModal from './NeonModal';
 
 interface SettingsTabProps {
   engine: CipherClientEngine;
@@ -389,7 +393,7 @@ export default function SettingsTab({
   return (
     <div>
       {/* Control Center Header + Sync State + Section Filter */}
-      <div className="card">
+      <div className="card cx-card-cyan">
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row">
             <Sliders size={17} color="var(--cyan)" />
@@ -431,17 +435,16 @@ export default function SettingsTab({
 
         {access && (
           <div
+            className={`card ${tradingMode === 'LIVE' ? 'cx-card-red' : 'cx-card-green'}`}
             style={{
               marginTop: 12,
+              marginBottom: 0,
               padding: '10px 12px',
-              borderRadius: 10,
-              background: 'rgba(0,245,255,0.05)',
-              border: '1px solid var(--bd)',
             }}
           >
             <div className="row sb wrap" style={{ gap: 8 }}>
               <div className="row" style={{ gap: 6 }}>
-                <Shield size={15} color="var(--cyan)" />
+                <Shield size={15} color={tradingMode === 'LIVE' ? 'var(--red)' : 'var(--green)'} />
                 <strong>الاشتراك والوضع الحالي</strong>
               </div>
               <div className="row" style={{ gap: 6 }}>
@@ -470,47 +473,12 @@ export default function SettingsTab({
             </div>
           </div>
         )}
-
-        {pendingSensitiveRisk && (
-          <div className="warn" style={{ marginTop: 10 }}>
-            <div className="row" style={{ gap: 6, marginBottom: 6 }}>
-              <AlertTriangle size={15} />
-              <b>تنبيه تعديل مخاطر حساس:</b>
-            </div>
-            <div style={{ marginBottom: 8 }}>{pendingSensitiveRisk.reason}</div>
-            <div className="row wrap" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="btn sm red"
-                onClick={() => {
-                  const target = pendingSensitiveRisk.patch;
-                  setPendingSensitiveRisk(null);
-                  commitUpdate(target, true);
-                  onToast('تم حفظ تعديل المخاطر بناءً على تأكيدك ✔', 'info');
-                }}
-              >
-                تأكيد وحفظ التعديل
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  setPendingSensitiveRisk(null);
-                  setS({ ...engine.getSettings() });
-                  setSyncBadge('saved');
-                }}
-              >
-                تراجع
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* SECTION A: Trading Settings + Strategy Mode */}
       {showSection('A') && (
         <>
-          <div className="card">
+          <div className="card cx-card-cyan">
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <TrendingUp size={16} color="var(--cyan)" />
@@ -537,32 +505,6 @@ export default function SettingsTab({
                 </button>
               ))}
             </div>
-
-            {confirmMode && (
-              <div className="warn row sb wrap" style={{ marginTop: 8 }}>
-                <span>
-                  تغيير النمط إلى {MODES[confirmMode].label} يعيد تحميل الشموع للأطر الجديدة.
-                </span>
-                <div className="row" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn sm pri"
-                    onClick={() => {
-                      const target = confirmMode;
-                      setConfirmMode(null);
-                      commitUpdate({ mode: target });
-                      onModeChanged();
-                      engine.reboot();
-                    }}
-                  >
-                    متابعة
-                  </button>
-                  <button type="button" className="btn sm" onClick={() => setConfirmMode(null)}>
-                    إلغاء
-                  </button>
-                </div>
-              </div>
-            )}
 
             {s.mode === 'early' && (
               <div className="tile" style={{ marginTop: 10 }}>
@@ -769,10 +711,10 @@ export default function SettingsTab({
 
       {/* SECTION B: Capital & Risk Management */}
       {showSection('B') && (
-        <div className="card">
+        <div className="card cx-card-green">
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
             <div className="row">
-              <Wallet size={16} color="var(--cyan)" />
+              <Wallet size={16} color="var(--green)" />
               <h3 style={{ margin: 0 }}>B. إدارة رأس المال وتوزيعه بالتساوي</h3>
             </div>
             <button type="button" className="btn sm" onClick={() => resetSection('B')}>
@@ -924,10 +866,10 @@ export default function SettingsTab({
 
       {/* SECTION C: Trade Management */}
       {showSection('C') && (
-        <div className="card">
+        <div className="card cx-card-gold">
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
             <div className="row">
-              <Shield size={16} color="var(--cyan)" />
+              <Shield size={16} color="var(--gold)" />
               <h3 style={{ margin: 0 }}>C. إدارة الصفقة والأهداف والحماية الذكية</h3>
             </div>
             <button type="button" className="btn sm" onClick={() => resetSection('C')}>
@@ -1091,10 +1033,10 @@ export default function SettingsTab({
 
       {/* SECTION D: Market Filters */}
       {showSection('D') && (
-        <div className="card">
+        <div className="card cx-card-purple">
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
             <div className="row">
-              <Filter size={16} color="var(--cyan)" />
+              <Filter size={16} color="var(--purple)" />
               <h3 style={{ margin: 0 }}>D. فلاتر السوق والسيولة والهيكل</h3>
             </div>
             <button type="button" className="btn sm" onClick={() => resetSection('D')}>
@@ -1199,7 +1141,7 @@ export default function SettingsTab({
       {/* SECTION E: Automated Engine & Backend Persistence */}
       {showSection('E') && (
         <>
-          <div className="card">
+          <div className="card cx-card-cyan">
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <Bot size={16} color="var(--cyan)" />
@@ -1237,10 +1179,11 @@ export default function SettingsTab({
             </div>
           </div>
 
-          <div className="card">
-            <h3>
-              <Database size={15} /> قاعدة بيانات Supabase والتخزين الخلفي
-            </h3>
+          <div className={`card ${supaInfo?.status?.connected ? 'cx-card-green' : 'cx-card-gold'}`}>
+            <div className="row" style={{ marginBottom: 10 }}>
+              <Database size={16} color={supaInfo?.status?.connected ? 'var(--green)' : 'var(--gold)'} />
+              <h3 style={{ margin: 0 }}>قاعدة بيانات Supabase والتخزين الخلفي</h3>
+            </div>
             <div className="kv">
               <span>الحالة الحالية</span>
               <span className={`num ${supaInfo?.status?.connected ? 'pos' : 'gold'}`}>
@@ -1310,10 +1253,10 @@ export default function SettingsTab({
       {/* SECTION F: Notifications & Telegram */}
       {showSection('F') && (
         <>
-          <div className="card">
+          <div className="card cx-card-purple">
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
-                <Bell size={16} color="var(--cyan)" />
+                <Bell size={16} color="var(--purple)" />
                 <h3 style={{ margin: 0 }}>F. الإشعارات و Web Push وتيليجرام</h3>
               </div>
               <button type="button" className="btn sm" onClick={() => resetSection('F')}>
@@ -1387,8 +1330,11 @@ export default function SettingsTab({
             </div>
           </div>
 
-          <div className="card">
-            <h3>تيليجرام</h3>
+          <div className="card cx-card-cyan">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <Radio size={16} color="var(--cyan)" />
+              <h3 style={{ margin: 0 }}>تيليجرام</h3>
+            </div>
             {toggleSwitch('tgOn', 'إرسال الإشارات والأحداث إلى تيليجرام')}
             <label className="f">Bot Token (من @BotFather)</label>
             <input
@@ -1422,8 +1368,11 @@ export default function SettingsTab({
       {/* PWA, Advanced, Diagnostics & Risk Warning (always accessible at bottom when ALL or E/F) */}
       {(activeSection === 'ALL' || activeSection === 'E' || activeSection === 'F') && (
         <>
-          <div className="card">
-            <h3>التطبيق المثبت (PWA) والعمل دون اتصال</h3>
+          <div className="card cx-card-cyan">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <Smartphone size={16} color="var(--cyan)" />
+              <h3 style={{ margin: 0 }}>التطبيق المثبت (PWA) والعمل دون اتصال</h3>
+            </div>
             <div className="kv">
               <span>حالة التثبيت</span>
               <span>
@@ -1450,8 +1399,11 @@ export default function SettingsTab({
             )}
           </div>
 
-          <div className="card">
-            <h3>متقدم وتشخيص الاتصال</h3>
+          <div className="card cx-card-purple">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <Cpu size={16} color="var(--purple)" />
+              <h3 style={{ margin: 0 }}>متقدم وتشخيص الاتصال</h3>
+            </div>
             <label className="f">REST Base</label>
             <input
               style={{ direction: 'ltr' }}
@@ -1475,31 +1427,10 @@ export default function SettingsTab({
               >
                 حفظ وإعادة الاتصال
               </button>
-              {confirmReset ? (
-                <div className="row" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn sm red"
-                    onClick={() => {
-                      engine.resetSettings();
-                      const next = { ...engine.getSettings() };
-                      setS(next);
-                      pushToServerNow(next, true);
-                      setConfirmReset(false);
-                      onToast('تمت استعادة كافة الإعدادات الافتراضية ✔', 'info');
-                    }}
-                  >
-                    تأكيد الاستعادة الشاملة
-                  </button>
-                  <button type="button" className="btn sm" onClick={() => setConfirmReset(false)}>
-                    إلغاء
-                  </button>
-                </div>
-              ) : (
-                <button type="button" className="btn sm red" onClick={() => setConfirmReset(true)}>
-                  استعادة كافة الافتراضيات
-                </button>
-              )}
+              <button type="button" className="btn sm red" onClick={() => setConfirmReset(true)}>
+                <RotateCcw size={13} />
+                <span>استعادة كافة الافتراضيات</span>
+              </button>
             </div>
 
             <div className="kv">
@@ -1544,8 +1475,11 @@ export default function SettingsTab({
             </div>
           </div>
 
-          <div className="card">
-            <h3>تنبيه المخاطر</h3>
+          <div className="card cx-card-gold">
+            <div className="row" style={{ marginBottom: 8 }}>
+              <AlertTriangle size={16} color="var(--gold)" />
+              <h3 style={{ margin: 0 }}>تنبيه المخاطر</h3>
+            </div>
             <div className="hint" style={{ lineHeight: 1.9 }}>
               هذه أداة تحليل وتداول تجريبي (Paper Trading) بدون أي أموال حقيقية أو أوامر فعلية على
               Binance. التداول بالرافعة في عقود Futures عالي المخاطر؛ اختبر دائماً على صفحة «الأداء»
@@ -1554,6 +1488,123 @@ export default function SettingsTab({
           </div>
         </>
       )}
+
+      {/* Neon Modals */}
+      <NeonModal
+        open={Boolean(confirmMode)}
+        onClose={() => setConfirmMode(null)}
+        title="تغيير نمط التداول والأطر الزمنية"
+        subtitle={confirmMode ? MODES[confirmMode].label : ''}
+        tone="cyan"
+        icon={<TrendingUp size={18} />}
+        footer={
+          <>
+            <button type="button" className="btn sm" onClick={() => setConfirmMode(null)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn sm pri"
+              onClick={() => {
+                if (!confirmMode) return;
+                const target = confirmMode;
+                setConfirmMode(null);
+                commitUpdate({ mode: target });
+                onModeChanged();
+                engine.reboot();
+              }}
+            >
+              متابعة وإعادة التحميل
+            </button>
+          </>
+        }
+      >
+        <div className="hint" style={{ lineHeight: 1.8 }}>
+          تغيير نمط التداول إلى{' '}
+          <b className="cy">{confirmMode ? MODES[confirmMode].label : ''}</b> سيعيد تحميل الشموع
+          وإعادة حساب التحليلات على الأطر الزمنية الجديدة.
+        </div>
+      </NeonModal>
+
+      <NeonModal
+        open={Boolean(pendingSensitiveRisk)}
+        onClose={() => {
+          setPendingSensitiveRisk(null);
+          setS({ ...engine.getSettings() });
+          setSyncBadge('saved');
+        }}
+        title="تنبيه تعديل مخاطر حساس"
+        subtitle="يتطلب تأكيدك قبل حفظ حدود المخاطرة العالية"
+        tone="gold"
+        icon={<AlertTriangle size={18} />}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                setPendingSensitiveRisk(null);
+                setS({ ...engine.getSettings() });
+                setSyncBadge('saved');
+              }}
+            >
+              تراجع
+            </button>
+            <button
+              type="button"
+              className="btn sm red"
+              onClick={() => {
+                if (!pendingSensitiveRisk) return;
+                const target = pendingSensitiveRisk.patch;
+                setPendingSensitiveRisk(null);
+                commitUpdate(target, true);
+                onToast('تم حفظ تعديل المخاطر بناءً على تأكيدك ✔', 'info');
+              }}
+            >
+              تأكيد وحفظ التعديل
+            </button>
+          </>
+        }
+      >
+        <div className="warn" style={{ marginTop: 0, lineHeight: 1.8 }}>
+          {pendingSensitiveRisk?.reason}
+        </div>
+      </NeonModal>
+
+      <NeonModal
+        open={confirmReset}
+        onClose={() => setConfirmReset(false)}
+        title="تأكيد الاستعادة الشاملة للإعدادات"
+        subtitle="ستتم إعادة كافة إعدادات التداول والفلاتر للوضع الافتراضي"
+        tone="red"
+        icon={<RotateCcw size={18} />}
+        footer={
+          <>
+            <button type="button" className="btn sm" onClick={() => setConfirmReset(false)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn sm red"
+              onClick={() => {
+                engine.resetSettings();
+                const next = { ...engine.getSettings() };
+                setS(next);
+                pushToServerNow(next, true);
+                setConfirmReset(false);
+                onToast('تمت استعادة كافة الإعدادات الافتراضية ✔', 'info');
+              }}
+            >
+              تأكيد الاستعادة الشاملة
+            </button>
+          </>
+        }
+      >
+        <div className="hint" style={{ lineHeight: 1.8 }}>
+          هل أنت متأكد من استعادة كافة الإعدادات الافتراضية ومزامنتها مع الخادم؟ لن يؤثر ذلك على
+          سجل الصفقات المغلقة.
+        </div>
+      </NeonModal>
     </div>
   );
 }

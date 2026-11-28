@@ -86,13 +86,13 @@ export default function CandlestickChart({ data }: { data: ChartOverlayData | nu
     const c = {
       up: '#00ff88',
       dn: '#ff2d55',
-      tx: '#7a9bbf',
-      grid: 'rgba(122,155,191,.09)',
-      cy: '#00f5ff',
+      tx: '#8aa8cc',
+      grid: 'rgba(0, 229, 255, 0.075)',
+      cy: '#00e5ff',
       gold: '#ffd700',
-      pu: '#bf00ff',
-      bl: '#0080ff',
-      or: '#ff6b00',
+      pu: '#bf3bff',
+      bl: '#0088ff',
+      or: '#ff8c00',
     };
 
     g.setTransform(dpr, 0, 0, dpr, 0, 0);

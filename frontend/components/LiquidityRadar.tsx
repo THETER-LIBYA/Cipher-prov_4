@@ -189,94 +189,166 @@ export default function LiquidityRadar({
             جارٍ تجميع بيانات تدفق السيولة والأوامر من Binance…
           </div>
         ) : (
-          <div className="tblw">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>العملة</th>
-                  <th>الاتجاه / الدرجة</th>
-                  <th>تدفق السيولة</th>
-                  <th>الامتصاص</th>
-                  <th>سيولة 24س / السبريد</th>
-                  <th>حالة الفلتر</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ rec, rep, flow }) => {
-                  const vm = VERDICT_META[flow!.verdict];
-                  const spread = flow!.liquidity.spreadBps;
-                  const fMicro = flow!.frames[flow!.primaryTf];
-                  return (
-                    <tr
-                      key={rec.sym}
-                      className="click"
-                      onClick={() => onOpenChart?.(rec.sym)}
-                    >
-                      <td>
-                        <span className="sym">{shortSym(rec.sym)}</span>{' '}
-                        <span className="dim" style={{ fontSize: 10.5 }}>
-                          ({flow!.primaryTf})
+          <>
+            <div className="cx-mobile-list md:hidden">
+              {rows.map(({ rec, rep, flow }) => {
+                const vm = VERDICT_META[flow!.verdict];
+                const spread = flow!.liquidity.spreadBps;
+                const fMicro = flow!.frames[flow!.primaryTf];
+                return (
+                  <div
+                    key={rec.sym}
+                    className="cx-mobile-row"
+                    onClick={() => onOpenChart?.(rec.sym)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <div className="row sb" style={{ marginBottom: 5 }}>
+                      <div className="row" style={{ gap: 6 }}>
+                        <span className="sym" style={{ fontSize: 14.5 }}>
+                          {shortSym(rec.sym)}
                         </span>
-                      </td>
-                      <td>
+                        <span className="dim num" style={{ fontSize: 10.5 }}>
+                          {flow!.primaryTf}
+                        </span>
                         {rep!.dir ? (
                           <span
-                            className="num"
-                            style={{
-                              fontWeight: 800,
-                              color: rep!.dir > 0 ? '#00ff88' : '#ff4d6d',
-                            }}
+                            className={`b ${rep!.dir > 0 ? 'b-long' : 'b-short'}`}
+                            style={{ fontSize: 10.5 }}
                           >
                             {rep!.dir > 0 ? 'L' : 'S'} · {rep!.score}
                           </span>
                         ) : (
-                          <span className="num" style={{ color: scoreColor(rep!.score) }}>
+                          <span className="num" style={{ color: scoreColor(rep!.score), fontWeight: 700, fontSize: 12 }}>
                             {rep!.score}
                           </span>
                         )}
-                      </td>
-                      <td className="num">
-                        <span className={clsPnL(flow!.netBias)}>
+                      </div>
+                      <span className={`cx-verdict-pill ${vm.pillCls}`} style={{ fontSize: 10.5, padding: '3px 9px' }}>
+                        <span>{vm.short}</span>
+                        <span className={`dot ${vm.dotCls}`} />
+                      </span>
+                    </div>
+
+                    <div className="row sb wrap hint num" style={{ fontSize: 11.5, gap: 6 }}>
+                      <span>
+                        تدفق:{' '}
+                        <b className={clsPnL(flow!.netBias)}>
                           {flow!.netBias >= 0 ? '+' : ''}
                           {(flow!.netBias * 100).toFixed(0)}%
-                        </span>
+                        </b>
                         {fMicro && (
-                          <span className={clsPnL(fMicro.netDeltaUsd)} style={{ marginInlineStart: 5, fontSize: 11 }}>
+                          <span className={clsPnL(fMicro.netDeltaUsd)} style={{ marginInlineStart: 4 }}>
                             ({fMicro.netDeltaUsd >= 0 ? '+' : '-'}
                             {fmtUsd(Math.abs(fMicro.netDeltaUsd))})
                           </span>
                         )}
-                      </td>
-                      <td>
+                      </span>
+                      <span>
                         {flow!.absorption === 'BULL' ? (
-                          <span className="pos">امتصاص شرائي</span>
+                          <b className="pos">امتصاص شرائي</b>
                         ) : flow!.absorption === 'BEAR' ? (
-                          <span className="neg">امتصاص بيعي</span>
+                          <b className="neg">امتصاص بيعي</b>
                         ) : (
-                          <span className="dim">—</span>
+                          <span className={flow!.liquidity.volPass ? '' : 'neg'}>
+                            {fmtUsd(rec.vol)} · {spread != null ? `${spread.toFixed(1)}bp` : '—'}
+                          </span>
                         )}
-                      </td>
-                      <td className="num">
-                        <span className={flow!.liquidity.volPass ? '' : 'neg'}>
-                          {fmtUsd(rec.vol)}
-                        </span>
-                        <span className="dim">
-                          {' '}
-                          / {spread != null ? `${spread.toFixed(1)}bp` : '—'}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`cx-verdict-pill ${vm.pillCls}`}>
-                          <span>{vm.short}</span>
-                          <span className={`dot ${vm.dotCls}`} />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="tblw hidden md:block">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>العملة</th>
+                    <th>الاتجاه / الدرجة</th>
+                    <th>تدفق السيولة</th>
+                    <th>الامتصاص</th>
+                    <th>سيولة 24س / السبريد</th>
+                    <th>حالة الفلتر</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(({ rec, rep, flow }) => {
+                    const vm = VERDICT_META[flow!.verdict];
+                    const spread = flow!.liquidity.spreadBps;
+                    const fMicro = flow!.frames[flow!.primaryTf];
+                    return (
+                      <tr
+                        key={rec.sym}
+                        className="click"
+                        onClick={() => onOpenChart?.(rec.sym)}
+                      >
+                        <td>
+                          <span className="sym">{shortSym(rec.sym)}</span>{' '}
+                          <span className="dim" style={{ fontSize: 10.5 }}>
+                            ({flow!.primaryTf})
+                          </span>
+                        </td>
+                        <td>
+                          {rep!.dir ? (
+                            <span
+                              className="num"
+                              style={{
+                                fontWeight: 800,
+                                color: rep!.dir > 0 ? '#00ff88' : '#ff4d6d',
+                              }}
+                            >
+                              {rep!.dir > 0 ? 'L' : 'S'} · {rep!.score}
+                            </span>
+                          ) : (
+                            <span className="num" style={{ color: scoreColor(rep!.score) }}>
+                              {rep!.score}
+                            </span>
+                          )}
+                        </td>
+                        <td className="num">
+                          <span className={clsPnL(flow!.netBias)}>
+                            {flow!.netBias >= 0 ? '+' : ''}
+                            {(flow!.netBias * 100).toFixed(0)}%
+                          </span>
+                          {fMicro && (
+                            <span className={clsPnL(fMicro.netDeltaUsd)} style={{ marginInlineStart: 5, fontSize: 11 }}>
+                              ({fMicro.netDeltaUsd >= 0 ? '+' : '-'}
+                              {fmtUsd(Math.abs(fMicro.netDeltaUsd))})
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {flow!.absorption === 'BULL' ? (
+                            <span className="pos">امتصاص شرائي</span>
+                          ) : flow!.absorption === 'BEAR' ? (
+                            <span className="neg">امتصاص بيعي</span>
+                          ) : (
+                            <span className="dim">—</span>
+                          )}
+                        </td>
+                        <td className="num">
+                          <span className={flow!.liquidity.volPass ? '' : 'neg'}>
+                            {fmtUsd(rec.vol)}
+                          </span>
+                          <span className="dim">
+                            {' '}
+                            / {spread != null ? `${spread.toFixed(1)}bp` : '—'}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`cx-verdict-pill ${vm.pillCls}`}>
+                            <span>{vm.short}</span>
+                            <span className={`dot ${vm.dotCls}`} />
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     );

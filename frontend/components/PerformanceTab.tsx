@@ -1,7 +1,18 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Brain, Download, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  BarChart3,
+  Brain,
+  Download,
+  FlaskConical,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
 import { stats as calcBtStats } from '@/shared/cx-engine/backtest';
 import { isN } from '@/shared/cx-engine/indicators';
 import type {
@@ -13,6 +24,7 @@ import type {
 import { downloadCsv, downloadJson } from '@/frontend/client/export';
 import { clsPnL, fmtDt, OUT_MAP, REG_MAP, shortSym } from '@/frontend/client/formatters';
 import type { CipherClientEngine } from '@/frontend/client/market-engine';
+import NeonModal from './NeonModal';
 
 interface PerformanceTabProps {
   engine: CipherClientEngine;
@@ -84,26 +96,30 @@ function EquityCurveSvg({ curve }: { curve: { t: number | null; v: number }[] })
         viewBox={`0 0 ${W} ${H}`}
         style={{
           width: '100%',
-          height: 164,
-          background: '#04101c',
-          border: '1px solid var(--bd)',
-          borderRadius: 10,
+          height: 168,
+          background: '#03091a',
+          border: '1.5px solid rgba(0, 229, 255, 0.28)',
+          borderRadius: 14,
+          boxShadow: 'inset 0 0 28px rgba(0, 120, 255, 0.08)',
         }}
         onMouseLeave={() => setSelectedIdx(null)}
       >
+        <defs>
+          <linearGradient id="cx-eq-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={col} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={col} stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
         <line
           x1={pad}
           x2={W - pad}
           y1={y0}
           y2={y0}
-          stroke="rgba(122,155,191,.35)"
+          stroke="rgba(0, 229, 255, 0.28)"
           strokeDasharray="4 4"
         />
-        <polygon
-          points={areaPts}
-          fill={last >= 0 ? 'rgba(0, 255, 136, 0.08)' : 'rgba(255, 45, 85, 0.08)'}
-        />
-        <polyline points={pts} fill="none" stroke={col} strokeWidth={2} />
+        <polygon points={areaPts} fill="url(#cx-eq-fill)" />
+        <polyline points={pts} fill="none" stroke={col} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
         {curve.map((c, i) => (
           <circle
             key={i}
@@ -111,7 +127,7 @@ function EquityCurveSvg({ curve }: { curve: { t: number | null; v: number }[] })
             cy={sy(c.v)}
             r={selectedIdx === i ? 4.5 : 2.5}
             fill={selectedIdx === i ? '#fff' : col}
-            opacity={selectedIdx === i || curve.length <= 35 ? 0.9 : 0}
+            opacity={selectedIdx === i || curve.length <= 35 ? 0.95 : 0}
             style={{ cursor: 'pointer' }}
             onMouseEnter={() => setSelectedIdx(i)}
             onClick={() => setSelectedIdx(i)}
@@ -124,6 +140,7 @@ function EquityCurveSvg({ curve }: { curve: { t: number | null; v: number }[] })
           fill={col}
           fontFamily="IBM Plex Mono"
           fontSize="12"
+          fontWeight="700"
         >
           {last >= 0 ? '+' : ''}
           {last.toFixed(1)}R
@@ -367,10 +384,27 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         {Object.keys(s.byRegime || {}).length > 0 && (
           <>
             <div className="sep" />
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
               تفصيل الأداء حسب نظام السوق (Market Regime)
             </div>
-            <div className="tblw">
+            <div className="cx-mobile-list md:hidden">
+              {Object.entries(s.byRegime).map(([reg, rs]) => (
+                <div key={reg} className="cx-mobile-row">
+                  <div className="row sb">
+                    <b>{REG_MAP[reg] || reg}</b>
+                    <span className={`num ${clsPnL(rs.sumR)}`} style={{ fontWeight: 700 }}>
+                      {rs.sumR >= 0 ? '+' : ''}
+                      {rs.sumR.toFixed(2)}R
+                    </span>
+                  </div>
+                  <div className="row sb hint num" style={{ marginTop: 4 }}>
+                    <span>{rs.n} صفقة · فوز {rs.winRate.toFixed(0)}%</span>
+                    <span>متوسط {rs.avgR >= 0 ? '+' : ''}{rs.avgR.toFixed(2)}R</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="tblw hidden md:block">
               <table className="tbl">
                 <thead>
                   <tr>
@@ -400,10 +434,26 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         {s.buckets.length > 0 && (
           <>
             <div className="sep" />
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
               معايرة الدرجة: هل الدرجة الأعلى أفضل فعلاً؟
             </div>
-            <div className="tblw">
+            <div className="cx-mobile-list md:hidden">
+              {s.buckets.map((b) => (
+                <div key={b.name} className="cx-mobile-row">
+                  <div className="row sb">
+                    <b>{b.name}</b>
+                    <span className={`num ${clsPnL(b.avgR)}`} style={{ fontWeight: 700 }}>
+                      {b.avgR >= 0 ? '+' : ''}
+                      {b.avgR.toFixed(2)}R
+                    </span>
+                  </div>
+                  <div className="hint num" style={{ marginTop: 3 }}>
+                    {b.n} صفقة · نسبة الفوز {b.winRate.toFixed(0)}%
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="tblw hidden md:block">
               <table className="tbl">
                 <thead>
                   <tr>
@@ -485,46 +535,73 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             لا توجد صفقات مطابقة للفلتر.
           </div>
         ) : (
-          <div className="tblw">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>الوقت</th>
-                  {!singleSym && <th>الرمز</th>}
-                  <th></th>
-                  <th>الدرجة</th>
-                  <th>الدخول</th>
-                  <th>النظام</th>
-                  <th>R الصافي</th>
-                  <th>النتيجة</th>
-                </tr>
-              </thead>
-              <tbody>
-                {done.map((t) => (
-                  <tr key={t.id}>
-                    <td className="dim">{fmtDt(t.tFill || t.t0)}</td>
-                    {!singleSym && (
-                      <td>
-                        <span className="sym">{shortSym(t.sym)}</span>
-                      </td>
-                    )}
-                    <td>
+          <>
+            <div className="cx-mobile-list md:hidden">
+              {done.map((t) => (
+                <div key={t.id} className="cx-mobile-row">
+                  <div className="row sb">
+                    <div className="row" style={{ gap: 6 }}>
+                      {!singleSym && <span className="sym">{shortSym(t.sym)}</span>}
                       <span className={`b ${t.dir > 0 ? 'b-long' : 'b-short'}`}>
                         {t.dir > 0 ? 'LONG' : 'SHORT'}
                       </span>
-                    </td>
-                    <td className="num">{t.score}</td>
-                    <td className="num">{t.type === 'MARKET' ? 'سوقي' : 'Limit'}</td>
-                    <td>{t.regime ? REG_MAP[t.regime] || t.regime : '—'}</td>
-                    <td className={`num ${clsPnL(t.R)}`}>
-                      {isN(t.R) ? `${(t.R as number) >= 0 ? '+' : ''}${(t.R as number).toFixed(2)}` : '—'}
-                    </td>
-                    <td className="out">{OUT_MAP[t.outcome || ''] || t.outcome}</td>
+                      <span className="b b-good num">{t.score}</span>
+                    </div>
+                    <span className={`num ${clsPnL(t.R)}`} style={{ fontWeight: 700 }}>
+                      {isN(t.R) ? `${(t.R as number) >= 0 ? '+' : ''}${(t.R as number).toFixed(2)}R` : '—'}
+                    </span>
+                  </div>
+                  <div className="row sb wrap hint" style={{ marginTop: 4 }}>
+                    <span className="num">
+                      {fmtDt(t.tFill || t.t0)} · {t.type === 'MARKET' ? 'سوقي' : 'Limit'}
+                    </span>
+                    <span className="out">{OUT_MAP[t.outcome || ''] || t.outcome}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="tblw hidden md:block">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>الوقت</th>
+                    {!singleSym && <th>الرمز</th>}
+                    <th></th>
+                    <th>الدرجة</th>
+                    <th>الدخول</th>
+                    <th>النظام</th>
+                    <th>R الصافي</th>
+                    <th>النتيجة</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {done.map((t) => (
+                    <tr key={t.id}>
+                      <td className="dim">{fmtDt(t.tFill || t.t0)}</td>
+                      {!singleSym && (
+                        <td>
+                          <span className="sym">{shortSym(t.sym)}</span>
+                        </td>
+                      )}
+                      <td>
+                        <span className={`b ${t.dir > 0 ? 'b-long' : 'b-short'}`}>
+                          {t.dir > 0 ? 'LONG' : 'SHORT'}
+                        </span>
+                      </td>
+                      <td className="num">{t.score}</td>
+                      <td className="num">{t.type === 'MARKET' ? 'سوقي' : 'Limit'}</td>
+                      <td>{t.regime ? REG_MAP[t.regime] || t.regime : '—'}</td>
+                      <td className={`num ${clsPnL(t.R)}`}>
+                        {isN(t.R) ? `${(t.R as number) >= 0 ? '+' : ''}${(t.R as number).toFixed(2)}` : '—'}
+                      </td>
+                      <td className="out">{OUT_MAP[t.outcome || ''] || t.outcome}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     );
@@ -608,7 +685,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
 
       {tab === 'analytics' ? (
         <div>
-          <div className="card">
+          <div className="card cx-card-cyan">
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <Brain size={17} color="var(--cyan)" />
@@ -682,9 +759,15 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 </div>
                 <div className="grid g2" style={{ gap: 10 }}>
                   {[anReport.earlyVsConfirmed.early, anReport.earlyVsConfirmed.confirmed].map((b) => (
-                    <div key={b.key} className="tile">
+                    <div
+                      key={b.key}
+                      className={`card ${b.key === 'EARLY_ENTRY' ? 'cx-card-gold' : 'cx-card-green'}`}
+                      style={{ marginBottom: 0, padding: 12 }}
+                    >
                       <div className="row sb" style={{ marginBottom: 6 }}>
-                        <b className="cy">{b.key === 'EARLY_ENTRY' ? '⚡ EARLY ENTRY' : '✔ CONFIRMED ENTRY'}</b>
+                        <b className={b.key === 'EARLY_ENTRY' ? 'gold' : 'pos'}>
+                          {b.key === 'EARLY_ENTRY' ? '⚡ EARLY ENTRY' : '✔ CONFIRMED ENTRY'}
+                        </b>
                         <span className="num hint">{b.closedCount} مغلقة / {b.count} إشارة</span>
                       </div>
                       <div className="kv">
@@ -712,10 +795,33 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 {anReport.byStrategy.length > 0 && (
                   <>
                     <div className="sep" />
-                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
                       الأداء حسب الاستراتيجية
                     </div>
-                    <div className="tblw">
+                    <div className="cx-mobile-list md:hidden">
+                      {anReport.byStrategy.map((row) => (
+                        <div key={row.key} className="cx-mobile-row">
+                          <div className="row sb">
+                            <b>{row.label}</b>
+                            <span className={`num ${clsPnL(row.totalPnlUsdt)}`} style={{ fontWeight: 700 }}>
+                              {row.totalPnlUsdt >= 0 ? '+' : ''}
+                              {row.totalPnlUsdt.toFixed(2)}$
+                            </span>
+                          </div>
+                          <div className="row sb hint num" style={{ marginTop: 4 }}>
+                            <span>
+                              {row.count}/{row.closedCount} · فوز {row.winRate.toFixed(1)}%
+                            </span>
+                            <span>
+                              PF {Number.isFinite(row.profitFactor) ? row.profitFactor.toFixed(2) : '∞'} ·{' '}
+                              {row.avgNetR >= 0 ? '+' : ''}
+                              {row.avgNetR.toFixed(2)}R
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="tblw hidden md:block">
                       <table className="tbl">
                         <thead>
                           <tr>
@@ -764,9 +870,12 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           </div>
 
           {/* Adaptive Weight Tuning Card */}
-          <div className="card">
+          <div className="card cx-card-purple">
             <div className="row sb wrap" style={{ marginBottom: 8 }}>
-              <h3 style={{ margin: 0 }}>محرك تحسين أوزان الدخول المبكر (Safe Walk-Forward Tuning)</h3>
+              <div className="row">
+                <Award size={17} color="var(--purple)" />
+                <h3 style={{ margin: 0 }}>محرك تحسين أوزان الدخول المبكر (Safe Walk-Forward Tuning)</h3>
+              </div>
               {anReport?.proposal && (
                 <span className={`b ${anReport.proposal.walkForwardPassed ? 'b-open' : 'b-watch'}`}>
                   {anReport.proposal.sufficientSample
@@ -898,12 +1007,15 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           </div>
         </div>
       ) : tab === 'live' ? (
-        <div className="card">
+        <div className="card cx-card-cyan">
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
-            <h3 style={{ margin: 0 }}>
-              أداء الإشارات الفعلية
-              <span className="sub">بشموع 1د وبترتيب متحفظ بدون إعادة رسم</span>
-            </h3>
+            <div className="row">
+              <TrendingUp size={17} color="var(--cyan)" />
+              <h3 style={{ margin: 0 }}>
+                أداء الإشارات الفعلية
+                <span className="sub">بشموع 1د وبترتيب متحفظ بدون إعادة رسم</span>
+              </h3>
+            </div>
             {allSignals.some((t) => t.status === 'CLOSED') && (
               <div className="row" style={{ gap: 6 }}>
                 <button
@@ -928,41 +1040,26 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           {renderStatsBlock(allSignals, '')}
           {renderTradesTable(allSignals)}
           <div className="row" style={{ marginTop: 12 }}>
-            {confirmClear ? (
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn sm red"
-                  onClick={() => {
-                    engine.clearSignals();
-                    setConfirmClear(false);
-                    onToast('تم مسح سجل الإشارات', 'info');
-                  }}
-                >
-                  تأكيد المسح الكامل
-                </button>
-                <button type="button" className="btn sm" onClick={() => setConfirmClear(false)}>
-                  إلغاء
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn sm red"
-                onClick={() => setConfirmClear(true)}
-              >
-                مسح السجل
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn sm red"
+              onClick={() => setConfirmClear(true)}
+            >
+              <Trash2 size={13} />
+              <span>مسح السجل</span>
+            </button>
           </div>
         </div>
       ) : (
         <>
-          <div className="card">
-            <h3>
-              باكتيست حقيقي + Walk-Forward Out-of-Sample
-              <span className="sub">دخول افتتاح الشمعة التالية · تمويل تاريخي · بدون بيانات مستقبلية</span>
-            </h3>
+          <div className="card cx-card-cyan">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <FlaskConical size={17} color="var(--cyan)" />
+              <h3 style={{ margin: 0 }}>
+                باكتيست حقيقي + Walk-Forward Out-of-Sample
+                <span className="sub">دخول افتتاح الشمعة التالية · تمويل تاريخي · بدون بيانات مستقبلية</span>
+              </h3>
+            </div>
             <div className="row wrap">
               <select
                 value={btSym}
@@ -992,7 +1089,8 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 disabled={btRunning}
                 onClick={handleRunBt}
               >
-                {btRunning ? 'جارٍ الاختبار…' : 'تشغيل الباكتيست'}
+                <BarChart3 size={14} />
+                <span>{btRunning ? 'جارٍ الاختبار…' : 'تشغيل الباكتيست'}</span>
               </button>
             </div>
 
@@ -1031,7 +1129,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           {btRes ? (
             <>
               {btRes.res.walkForward && (
-                <div className="card">
+                <div className={`card ${btRes.res.walkForward.degraded ? 'cx-card-gold' : 'cx-card-green'}`}>
                   <div className="row sb wrap" style={{ marginBottom: 8 }}>
                     <h3 style={{ margin: 0 }}>اختبار الخروج من العينة (Walk-Forward 65% / 35%)</h3>
                     <span className={`b ${btRes.res.walkForward.degraded ? 'b-pend' : 'b-open'}`}>
@@ -1081,7 +1179,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 </div>
               )}
 
-              <div className="card">
+              <div className="card cx-card-cyan">
                 <div className="row sb wrap" style={{ marginBottom: 10 }}>
                   <h3 style={{ margin: 0 }}>
                     نتيجة {shortSym(btRes.sym)} — {btRes.days} يوماً
@@ -1116,13 +1214,46 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               </div>
             </>
           ) : (
-            <div className="card empty">
+            <div className="card cx-card-purple empty">
               اختر رمزاً وفترة ثم شغّل الاختبار لترى كيف كان المحرك سيتصرف على بيانات حقيقية، بما
               فيها الخسائر والرسوم والتمويل التاريخي واختبار الخروج من العينة (OOS).
             </div>
           )}
         </>
       )}
+
+      <NeonModal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="تأكيد مسح سجل الإشارات"
+        subtitle="سيتم حذف سجل الإشارات المخزن محلياً بشكل نهائي"
+        tone="red"
+        icon={<AlertTriangle size={18} />}
+        footer={
+          <>
+            <button type="button" className="btn sm" onClick={() => setConfirmClear(false)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn sm red"
+              onClick={() => {
+                engine.clearSignals();
+                setConfirmClear(false);
+                onToast('تم مسح سجل الإشارات', 'info');
+              }}
+            >
+              <Trash2 size={13} />
+              <span>تأكيد المسح الكامل</span>
+            </button>
+          </>
+        }
+      >
+        <div className="hint" style={{ lineHeight: 1.8 }}>
+          هل أنت متأكد من مسح جميع الإشارات التاريخية المحفوظة في المتصفح؟ لا يمكن التراجع عن هذه
+          الخطوة بعد تأكيدها.
+        </div>
+      </NeonModal>
     </div>
   );
 }

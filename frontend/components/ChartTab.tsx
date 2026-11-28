@@ -1,13 +1,26 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { PlayCircle, Search, Wallet } from 'lucide-react';
+import {
+  Activity,
+  BookOpen,
+  Crosshair,
+  Flame,
+  Gauge,
+  Layers,
+  PlayCircle,
+  Search,
+  ShieldAlert,
+  Target,
+  Wallet,
+} from 'lucide-react';
 import { f2 } from '@/shared/cx-engine/analyzer';
 import { isN, TF_MS } from '@/shared/cx-engine/indicators';
 import { headline } from '@/shared/cx-engine/planner';
 import type { ModeConfig, PaperPosition, TradingMode } from '@/shared/cx-engine/types';
 import CandlestickChart, { type ChartOverlayData } from '@/frontend/components/CandlestickChart';
 import LiquidityRadar from '@/frontend/components/LiquidityRadar';
+import NeonModal from '@/frontend/components/NeonModal';
 import {
   clsPnL,
   fmtAgo,
@@ -202,75 +215,78 @@ export default function ChartTab({
 
   return (
     <div>
-      <div className="row wrap" style={{ marginBottom: 10 }}>
-        <select
-          value={sym}
-          onChange={(e) => engine.setActive(e.target.value)}
-          style={{ maxWidth: 165 }}
-        >
-          {symOptions.map((s) => (
-            <option key={s} value={s}>
-              {shortSym(s)}/USDT
-            </option>
-          ))}
-        </select>
-        <div className="row" style={{ gap: 4, flex: '1 1 180px', maxWidth: 230 }}>
-          <input
-            placeholder="رمز آخر مثل PEPE"
-            value={customSym}
-            onChange={(e) => setCustomSym(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submitCustomSymbol();
-            }}
-          />
-          <button
-            type="button"
-            className="btn sm"
-            onClick={submitCustomSymbol}
-            title="فتح الرمز"
+      {/* Terminal Chart & Symbol Selector Card */}
+      <div className="card cx-card-cyan">
+        <div className="row wrap" style={{ marginBottom: 12, gap: 8 }}>
+          <select
+            value={sym}
+            onChange={(e) => engine.setActive(e.target.value)}
+            style={{ maxWidth: 165 }}
           >
-            <Search size={13} />
-            <span>عرض</span>
-          </button>
-        </div>
-        <div className="seg" style={{ flex: 1, minWidth: 200 }}>
-          {(['trigger', 'setup', 'trend', 'htf'] as const)
-            .filter((k) => Boolean(tfs[k as keyof ModeConfig]))
-            .map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={role === k ? 'on' : ''}
-                onClick={() => setRole(k)}
-              >
-                {tfs[k]} <small className="dim">{TFL[k]}</small>
-              </button>
+            {symOptions.map((s) => (
+              <option key={s} value={s}>
+                {shortSym(s)}/USDT
+              </option>
             ))}
+          </select>
+          <div className="row" style={{ gap: 6, flex: '1 1 180px', maxWidth: 250 }}>
+            <input
+              placeholder="رمز آخر مثل PEPE"
+              value={customSym}
+              onChange={(e) => setCustomSym(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitCustomSymbol();
+              }}
+            />
+            <button
+              type="button"
+              className="btn sm pri"
+              onClick={submitCustomSymbol}
+              title="فتح الرمز"
+            >
+              <Search size={13} />
+              <span>عرض</span>
+            </button>
+          </div>
+          <div className="seg" style={{ flex: 1, minWidth: 220 }}>
+            {(['trigger', 'setup', 'trend', 'htf'] as const)
+              .filter((k) => Boolean(tfs[k as keyof ModeConfig]))
+              .map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={role === k ? 'on' : ''}
+                  onClick={() => setRole(k)}
+                >
+                  {tfs[k]} <small style={{ opacity: 0.75 }}>{TFL[k]}</small>
+                </button>
+              ))}
+          </div>
         </div>
-      </div>
 
-      <div className="pricehead">
-        <div>
-          <div className="hint">{shortSym(sym)}/USDT PERP</div>
-          <div className="px">{fmtP(r.price, tick)}</div>
+        <div className="pricehead">
+          <div>
+            <div className="hint" style={{ color: 'var(--cyan)', fontWeight: 700 }}>
+              {shortSym(sym)}/USDT PERP · {tf}
+            </div>
+            <div className="px">{fmtP(r.price, tick)}</div>
+          </div>
+          <div className={`num ${clsPnL(r.chg)}`} style={{ fontSize: 16, fontWeight: 700 }}>
+            {fmtPct(r.chg)} <span className="hint">24س</span>
+          </div>
+          <div className="hint num">
+            H {fmtP(r.hi, tick)} · L {fmtP(r.lo, tick)} · Vol {fmtUsd(r.vol)}
+          </div>
         </div>
-        <div className={`num ${clsPnL(r.chg)}`} style={{ fontSize: 15 }}>
-          {fmtPct(r.chg)} <span className="hint">24س</span>
-        </div>
-        <div className="hint num">
-          H {fmtP(r.hi, tick)} · L {fmtP(r.lo, tick)} · Vol {fmtUsd(r.vol)}
-        </div>
-      </div>
 
-      <CandlestickChart data={overlay} />
+        <CandlestickChart data={overlay} />
+      </div>
 
       {activePaper && (
         <div
-          className="card"
+          className={`card ${activePaper.side === 'LONG' ? 'cx-card-green' : 'cx-card-red'}`}
           style={{
-            marginTop: 8,
-            borderColor: 'rgba(0, 245, 255, 0.35)',
-            padding: '10px 12px',
+            padding: '12px 14px',
           }}
         >
           <div className="row sb wrap">
@@ -323,9 +339,10 @@ export default function ChartTab({
       <div className="two">
         <div>
           {/* Report Card */}
-          <div className="card">
+          <div className="card cx-card-cyan">
             <h3>
-              تقرير التحليل
+              <Activity size={16} color="var(--cyan)" />
+              <span>تقرير التحليل</span>
               <span className="sub">شموع مغلقة فقط — لا إعادة رسم</span>
             </h3>
             {!R ? (
@@ -478,9 +495,18 @@ export default function ChartTab({
           </div>
 
           {/* Plan Card */}
-          <div className="card">
+          <div
+            className={`card ${
+              R?.plan?.ok
+                ? R.dir > 0
+                  ? 'cx-card-green'
+                  : 'cx-card-red'
+                : 'cx-card-purple'
+            }`}
+          >
             <h3>
-              خطة الصفقة{' '}
+              <Target size={16} color="var(--gold)" />
+              <span>خطة الصفقة</span>
               {liveSig ? (
                 <span className="b b-open">إشارة مفعّلة</span>
               ) : R?.plan?.ok ? (
@@ -576,40 +602,15 @@ export default function ChartTab({
                           : sz.note}
                       </div>
                       {tradingMode === 'LIVE' && onExecuteLive ? (
-                        confirmLive ? (
-                          <div className="row" style={{ gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn sm red"
-                              disabled={!sz.ok || !sz.safetyOk || executing}
-                              onClick={async () => {
-                                setExecuting(true);
-                                try {
-                                  await onExecuteLive(sym, R);
-                                  setConfirmLive(false);
-                                } finally {
-                                  setExecuting(false);
-                                }
-                              }}
-                            >
-                              <PlayCircle size={13} />
-                              <span>{executing ? 'جارٍ الإرسال…' : 'تأكيد تنفيذ حقيقي (LIVE)'}</span>
-                            </button>
-                            <button type="button" className="btn sm" onClick={() => setConfirmLive(false)}>
-                              إلغاء
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn sm red"
-                            disabled={!sz.ok || !sz.safetyOk || executing}
-                            onClick={() => setConfirmLive(true)}
-                          >
-                            <PlayCircle size={13} />
-                            <span>تنفيذ حقيقي (LIVE)</span>
-                          </button>
-                        )
+                        <button
+                          type="button"
+                          className="btn sm red"
+                          disabled={!sz.ok || !sz.safetyOk || executing}
+                          onClick={() => setConfirmLive(true)}
+                        >
+                          <PlayCircle size={13} />
+                          <span>تنفيذ حقيقي (LIVE)</span>
+                        </button>
                       ) : activePaper ? (
                         <button
                           type="button"
@@ -646,8 +647,11 @@ export default function ChartTab({
 
           {/* MTF Card */}
           {R && (
-            <div className="card">
-              <h3>الأطر الزمنية</h3>
+            <div className="card cx-card-cyan">
+              <h3>
+                <Layers size={16} color="var(--cyan)" />
+                <span>الأطر الزمنية المتعددة (MTF)</span>
+              </h3>
               <div className="tblw">
                 <table className="tbl">
                   <thead>
@@ -706,8 +710,11 @@ export default function ChartTab({
 
           {/* Levels & Liquidity */}
           {R && (
-            <div className="card">
-              <h3>المستويات والسيولة</h3>
+            <div className="card cx-card-purple">
+              <h3>
+                <Crosshair size={16} color="var(--purple)" />
+                <span>المستويات والسيولة</span>
+              </h3>
               <div style={{ fontSize: 12, color: 'var(--red)', fontWeight: 700 }}>مقاومات</div>
               {R.levels
                 .filter((L: any) => L.p > R.price)
@@ -818,9 +825,10 @@ export default function ChartTab({
           />
 
           {/* Derivatives */}
-          <div className="card">
+          <div className="card cx-card-cyan">
             <h3>
-              المشتقات (Binance Futures)
+              <Gauge size={16} color="var(--cyan)" />
+              <span>المشتقات (Binance Futures)</span>
               <span className="sub">بيانات حقيقية</span>
             </h3>
             <div className="kv">
@@ -916,9 +924,10 @@ export default function ChartTab({
           </div>
 
           {/* Orderbook */}
-          <div className="card">
+          <div className="card cx-card-cyan">
             <h3>
-              دفتر الأوامر الحقيقي
+              <BookOpen size={16} color="var(--cyan)" />
+              <span>دفتر الأوامر الحقيقي</span>
               {B && <span className="sub">{fmtAgo(B.t)}</span>}
             </h3>
             {!B ? (
@@ -987,9 +996,10 @@ export default function ChartTab({
           </div>
 
           {/* Live Liquidations */}
-          <div className="card">
+          <div className="card cx-card-gold">
             <h3>
-              تصفيات السوق الحية
+              <Flame size={16} color="var(--gold)" />
+              <span>تصفيات السوق الحية</span>
               <span className="sub">!forceOrder@arr</span>
             </h3>
             {liqs.length ? (
@@ -1033,6 +1043,65 @@ export default function ChartTab({
           </div>
         </div>
       </div>
+
+      {/* LIVE Trade Confirmation Modal */}
+      <NeonModal
+        open={confirmLive && Boolean(R?.plan?.ok)}
+        onClose={() => setConfirmLive(false)}
+        title="تأكيد تنفيذ صفقة حقيقية (LIVE)"
+        subtitle={`${shortSym(sym)}/USDT · ${R?.dir && R.dir > 0 ? 'LONG' : 'SHORT'}`}
+        icon={<ShieldAlert size={19} />}
+        tone="red"
+        maxWidth={450}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setConfirmLive(false)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn red"
+              disabled={!R?.plan?.size?.ok || !R?.plan?.size?.safetyOk || executing}
+              onClick={async () => {
+                if (!onExecuteLive || !R) return;
+                setExecuting(true);
+                try {
+                  await onExecuteLive(sym, R);
+                  setConfirmLive(false);
+                } finally {
+                  setExecuting(false);
+                }
+              }}
+            >
+              <PlayCircle size={15} />
+              <span>{executing ? 'جارٍ الإرسال للمنصة…' : 'تأكيد تنفيذ LIVE الآن'}</span>
+            </button>
+          </>
+        }
+      >
+        {R?.plan?.ok && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
+              <div className="hint" style={{ color: '#ffd5de' }}>
+                سيتم إرسال أمر حقيقي فعلي على المنصة المربوطة برأس مال حقيقي، مع وقف خسارة عند{' '}
+                <strong className="num">{fmtP(R.plan.stop, tick)}</strong>.
+              </div>
+            </div>
+            <div className="grid g2" style={{ gap: 8 }}>
+              <div className="tile">
+                <div className="l">سعر الدخول</div>
+                <div className="v num">{fmtP(R.plan.entry, tick)}</div>
+              </div>
+              <div className="tile">
+                <div className="l">المخاطرة / الرافعة</div>
+                <div className="v num">
+                  {R.plan.size?.effRiskUsd.toFixed(2)}$ · {R.plan.size?.lev}x
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </NeonModal>
     </div>
   );
 }

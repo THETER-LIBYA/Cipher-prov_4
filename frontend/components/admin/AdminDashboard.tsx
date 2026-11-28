@@ -34,6 +34,46 @@ import type {
 } from '@/shared/cx-engine/types';
 import { downloadCsv } from '@/frontend/client/export';
 import { fmtDt } from '@/frontend/client/formatters';
+import NeonModal from '../NeonModal';
+
+function AdminBrandLockup({ sub = 'ADMIN CONSOLE' }: { sub?: string }) {
+  return (
+    <div className="cx-brand-lockup" style={{ justifyContent: 'flex-start' }}>
+      <svg width="30" height="30" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="cx-adm-c" x1="0" y1="0" x2="40" y2="40">
+            <stop offset="0%" stopColor="#00e5ff" />
+            <stop offset="100%" stopColor="#0088ff" />
+          </linearGradient>
+          <linearGradient id="cx-adm-g" x1="40" y1="0" x2="0" y2="40">
+            <stop offset="0%" stopColor="#ffd700" />
+            <stop offset="100%" stopColor="#ff8c00" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M7 9L20 20L7 31"
+          stroke="url(#cx-adm-c)"
+          strokeWidth="5.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M33 9L20 20L33 31"
+          stroke="url(#cx-adm-g)"
+          strokeWidth="5.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <div className="cx-brand-text">
+        <div className="brand" style={{ fontSize: 16 }}>
+          CIPHER <span className="x-gold">X</span> PRO
+        </div>
+        <div className="cx-brand-sub">{sub}</div>
+      </div>
+    </div>
+  );
+}
 
 type AdminSection = 'overview' | 'users' | 'plans' | 'codes' | 'analytics' | 'finance' | 'audit' | 'security';
 
@@ -553,10 +593,10 @@ export default function AdminDashboard() {
 
   if (checkingAuth) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg-void)' }}>
-        <div className="card" style={{ maxWidth: 400, width: '100%', textAlign: 'center', padding: 24 }}>
-          <div className="brand" style={{ justifyContent: 'center', marginBottom: 8 }}>
-            CIPHER X<small>ADMIN</small>
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="card cx-card-cyan" style={{ maxWidth: 420, width: '100%', textAlign: 'center', padding: 26 }}>
+          <div className="row" style={{ justifyContent: 'center', marginBottom: 12 }}>
+            <AdminBrandLockup sub="ADMIN CONSOLE" />
           </div>
           <div className="mut">جارٍ التحقق من صلاحيات لوحة الإدارة...</div>
         </div>
@@ -571,14 +611,12 @@ export default function AdminDashboard() {
         className="min-h-screen flex items-center justify-center p-4"
         style={{
           background:
-            'radial-gradient(900px 500px at 80% 0%, rgba(255, 209, 102, 0.10), transparent 60%), var(--bg-void)',
+            'radial-gradient(900px 500px at 80% 0%, rgba(255, 215, 0, 0.12), transparent 60%), radial-gradient(760px 460px at 12% 85%, rgba(0, 229, 255, 0.10), transparent 60%), var(--bg-void)',
         }}
       >
-        <div className="card w-full max-w-md" style={{ padding: 24, borderColor: 'var(--bd2)' }}>
-          <div className="row sb" style={{ marginBottom: 14 }}>
-            <div className="brand">
-              CIPHER X<small>ADMIN</small>
-            </div>
+        <div className="card cx-card-gold w-full max-w-md" style={{ padding: 24 }}>
+          <div className="row sb" style={{ marginBottom: 16 }}>
+            <AdminBrandLockup sub="CENTRAL ADMIN" />
             <div className="row" style={{ gap: 6 }}>
               <button type="button" className="btn sm" onClick={() => setLang(isEn ? 'ar' : 'en')}>
                 <Languages size={13} />
@@ -587,19 +625,9 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <div className="row" style={{ gap: 10, marginBottom: 12 }}>
-            <div
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 10,
-                background: 'rgba(255,209,102,0.12)',
-                border: '1px solid rgba(255,209,102,0.3)',
-                display: 'grid',
-                placeItems: 'center',
-              }}
-            >
-              {setupRequired ? <ShieldCheck size={20} color="var(--gold)" /> : <Lock size={20} color="var(--gold)" />}
+          <div className="row" style={{ gap: 10, marginBottom: 14 }}>
+            <div className="cx-modal-icon cx-modal-icon-gold">
+              {setupRequired ? <ShieldCheck size={20} /> : <Lock size={20} />}
             </div>
             <div>
               <h1 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
@@ -705,26 +733,29 @@ export default function AdminDashboard() {
   const analytics = overview?.analytics || {};
 
   return (
-    <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen" style={{ background: 'var(--bg-void)', color: 'var(--tx)' }}>
+    <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen" style={{ color: 'var(--tx)' }}>
       {/* Top Bar */}
-      <header className="top" style={{ paddingInline: 16 }}>
-        <div className="brand">
-          CIPHER X<small>ADMIN CONSOLE</small>
+      <header className="top" style={{ margin: 0, paddingInline: 16 }}>
+        <div className="row sb wrap" style={{ maxWidth: 1440, margin: '0 auto', gap: 10 }}>
+          <div className="row" style={{ gap: 10 }}>
+            <AdminBrandLockup sub="ADMIN CONSOLE" />
+            <span className="b b-open">{adminUserId || 'admin'}</span>
+          </div>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button type="button" className="btn sm" onClick={loadAllAdminData} disabled={busy}>
+              <RefreshCw size={13} />
+              <span>{isEn ? 'Refresh' : 'تحديث'}</span>
+            </button>
+            <button type="button" className="btn sm" onClick={() => setLang(isEn ? 'ar' : 'en')}>
+              <Languages size={13} />
+              <span>{isEn ? 'عربي' : 'EN'}</span>
+            </button>
+            <button type="button" className="btn sm red" onClick={handleLogout}>
+              <LogOut size={13} />
+              <span>{isEn ? 'Logout' : 'خروج'}</span>
+            </button>
+          </div>
         </div>
-        <span className="b b-open">{adminUserId || 'admin'}</span>
-        <div className="sp" />
-        <button type="button" className="btn sm" onClick={loadAllAdminData} disabled={busy}>
-          <RefreshCw size={13} />
-          <span>{isEn ? 'Refresh' : 'تحديث'}</span>
-        </button>
-        <button type="button" className="btn sm" onClick={() => setLang(isEn ? 'ar' : 'en')}>
-          <Languages size={13} />
-          <span>{isEn ? 'عربي' : 'EN'}</span>
-        </button>
-        <button type="button" className="btn sm red" onClick={handleLogout}>
-          <LogOut size={13} />
-          <span>{isEn ? 'Logout' : 'خروج'}</span>
-        </button>
       </header>
 
       {/* Mobile Nav */}
@@ -750,35 +781,31 @@ export default function AdminDashboard() {
         <aside
           className="hidden lg:flex flex-col"
           style={{
-            width: 260,
+            width: 265,
             flexShrink: 0,
-            gap: 6,
+            gap: 10,
             position: 'sticky',
-            top: 66,
+            top: 74,
             alignSelf: 'flex-start',
           }}
         >
-          <div className="card" style={{ padding: 10 }}>
-            {navDefs.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => setSection(n.id)}
-                className={`btn ${section === n.id ? 'pri' : ''}`}
-                style={{
-                  width: '100%',
-                  justifyContent: 'flex-start',
-                  marginBottom: 6,
-                  background: section === n.id ? undefined : 'transparent',
-                  borderColor: section === n.id ? undefined : 'transparent',
-                }}
-              >
-                {n.icon}
-                <span>{isEn ? n.labelEn : n.labelAr}</span>
-              </button>
-            ))}
+          <div className="card cx-card-cyan" style={{ padding: 10, marginBottom: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {navDefs.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => setSection(n.id)}
+                  className={`cx-drawer-item ${section === n.id ? 'on' : ''}`}
+                  style={{ justifyContent: 'flex-start', gap: 9 }}
+                >
+                  {n.icon}
+                  <span>{isEn ? n.labelEn : n.labelAr}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="card" style={{ fontSize: 11 }}>
+          <div className="card cx-card-green" style={{ fontSize: 11.5, marginBottom: 0 }}>
             <div className="row" style={{ gap: 6, marginBottom: 4 }}>
               <ShieldCheck size={14} color="var(--green)" />
               <strong>{isEn ? 'RBAC Enforced' : 'حماية مشرف نشطة'}</strong>
@@ -810,10 +837,13 @@ export default function AdminDashboard() {
           {/* 1. OVERVIEW & SYSTEM MONITORING */}
           {section === 'overview' && (
             <>
-              <div className="card">
-                <h2 style={{ fontSize: 15, marginBottom: 12 }}>
-                  {isEn ? 'Platform Overview & KPIs' : 'النظرة العامة ومؤشرات المنصة الحقيقية'}
-                </h2>
+              <div className="card cx-card-cyan">
+                <div className="row" style={{ marginBottom: 12 }}>
+                  <Activity size={17} color="var(--cyan)" />
+                  <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                    {isEn ? 'Platform Overview & KPIs' : 'النظرة العامة ومؤشرات المنصة الحقيقية'}
+                  </h2>
+                </div>
                 <div className="grid g4" style={{ gap: 8 }}>
                   <div className="tile">
                     <div className="l">{isEn ? 'Total Users' : 'إجمالي المستخدمين'}</div>
@@ -874,9 +904,9 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              <div className="card">
+              <div className="card cx-card-purple">
                 <div className="row" style={{ gap: 8, marginBottom: 10 }}>
-                  <Server size={16} color="var(--cyan)" />
+                  <Server size={16} color="var(--purple)" />
                   <h3 style={{ margin: 0 }}>{isEn ? 'System & Worker Monitoring' : 'مراقبة الخادم الخلفي وقاعدة البيانات'}</h3>
                 </div>
                 <div className="grid g3" style={{ gap: 8, marginBottom: 12 }}>
@@ -947,9 +977,12 @@ export default function AdminDashboard() {
           {/* 2. USERS MANAGEMENT */}
           {section === 'users' && (
             <>
-              <div className="card">
+              <div className="card cx-card-cyan">
                 <div className="row sb wrap" style={{ marginBottom: 10 }}>
-                  <h2 style={{ fontSize: 15, margin: 0 }}>{isEn ? 'Users Management' : 'إدارة المستخدمين'}</h2>
+                  <div className="row">
+                    <Users size={17} color="var(--cyan)" />
+                    <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>{isEn ? 'Users Management' : 'إدارة المستخدمين'}</h2>
+                  </div>
                   <div className="row wrap" style={{ gap: 6 }}>
                     <div className="row" style={{ gap: 6 }}>
                       <Search size={14} color="var(--tx3)" />
@@ -983,7 +1016,47 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                <div style={{ overflowX: 'auto' }}>
+                <div className="cx-mobile-list md:hidden">
+                  {filteredUsers.map((u) => (
+                    <div key={u.profile.userId} className="cx-mobile-row">
+                      <div className="row sb" style={{ marginBottom: 4 }}>
+                        <div className="num" style={{ fontWeight: 700, color: '#fff' }}>{u.profile.userId}</div>
+                        <span className={`b ${u.tradingMode === 'LIVE' ? 'b-short' : 'b-open'}`}>
+                          {u.tradingMode}
+                        </span>
+                      </div>
+                      <div className="row sb wrap hint" style={{ marginBottom: 6 }}>
+                        <span>{u.plan?.nameAr || u.plan?.name || 'بدون باقة'}</span>
+                        <div className="row" style={{ gap: 4 }}>
+                          <span className={`b ${u.profile.role === 'admin' ? 'b-good' : 'b-pend'}`}>{u.profile.role}</span>
+                          <span className={`b ${u.profile.status === 'active' ? 'b-open' : 'b-short'}`}>{u.profile.status}</span>
+                        </div>
+                      </div>
+                      <div className="row sb wrap" style={{ gap: 6 }}>
+                        <span className="hint num">
+                          منصات: {u.connections?.length || 0} ·{' '}
+                          {u.liveSnapshotBalanceUsdt != null ? `$${Number(u.liveSnapshotBalanceUsdt).toFixed(2)}` : '—'}
+                        </span>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button type="button" className="btn sm pri" onClick={() => openUserDetail(u.profile.userId)}>
+                            تفاصيل
+                          </button>
+                          {u.profile.status !== 'active' ? (
+                            <button type="button" className="btn sm green" onClick={() => handleUserAction(u.profile.userId, 'activate')}>
+                              تفعيل
+                            </button>
+                          ) : (
+                            <button type="button" className="btn sm red" onClick={() => handleUserAction(u.profile.userId, 'suspend')}>
+                              تعليق
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="tblw hidden md:block">
                   <table className="tbl">
                     <thead>
                       <tr>
@@ -1051,16 +1124,22 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              {selectedUserDetail && (
-                <div className="card" style={{ borderColor: 'var(--cyan)' }}>
-                  <div className="row sb" style={{ marginBottom: 10 }}>
-                    <h3 style={{ margin: 0 }}>
-                      ملف المستخدم التفصيلي: <span className="num">{selectedUserDetail.profile?.userId}</span>
-                    </h3>
-                    <button type="button" className="btn sm" onClick={() => setSelectedUserDetail(null)}>
-                      <X size={14} />
-                    </button>
-                  </div>
+              <NeonModal
+                open={Boolean(selectedUserDetail)}
+                onClose={() => setSelectedUserDetail(null)}
+                title={
+                  selectedUserDetail
+                    ? `ملف المستخدم التفصيلي: ${selectedUserDetail.profile?.userId}`
+                    : 'ملف المستخدم'
+                }
+                subtitle={selectedUserDetail?.profile?.email || selectedUserDetail?.profile?.displayName || 'إدارة الصلاحيات والاشتراك والمنصات'}
+                tone="cyan"
+                maxWidth={860}
+                dir={isEn ? 'ltr' : 'rtl'}
+                icon={<Users size={18} />}
+              >
+                {selectedUserDetail && (
+                  <>
                   <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
                     <div className="row" style={{ gap: 6 }}>
                       <input
@@ -1299,18 +1378,22 @@ export default function AdminDashboard() {
                       )}
                     </div>
                   </div>
-                </div>
-              )}
+                  </>
+                )}
+              </NeonModal>
             </>
           )}
 
           {/* 3. SUBSCRIPTION PLANS */}
           {section === 'plans' && (
             <>
-              <div className="card">
-                <h2 style={{ fontSize: 15, marginBottom: 10 }}>
-                  {isEn ? 'Create / Update Subscription Plan' : 'إنشاء أو تعديل باقة اشتراك'}
-                </h2>
+              <div className="card cx-card-gold">
+                <div className="row" style={{ marginBottom: 10 }}>
+                  <Layers size={17} color="var(--gold)" />
+                  <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                    {isEn ? 'Create / Update Subscription Plan' : 'إنشاء أو تعديل باقة اشتراك'}
+                  </h2>
+                </div>
                 <form onSubmit={handleSavePlan}>
                   <div className="grid g3" style={{ gap: 8 }}>
                     <div>
@@ -1435,7 +1518,7 @@ export default function AdminDashboard() {
                 </form>
               </div>
 
-              <div className="card">
+              <div className="card cx-card-cyan">
                 <h3 style={{ marginBottom: 8 }}>الباقات المتاحة ({plans.length})</h3>
                 <div style={{ overflowX: 'auto' }}>
                   <table className="tbl">
@@ -1476,10 +1559,13 @@ export default function AdminDashboard() {
           {/* 4. ACTIVATION CODES */}
           {section === 'codes' && (
             <>
-              <div className="card">
-                <h2 style={{ fontSize: 15, marginBottom: 10 }}>
-                  {isEn ? 'Generate Single or Bulk Activation Codes' : 'توليد أكواد تفعيل (فردي أو جماعي)'}
-                </h2>
+              <div className="card cx-card-purple">
+                <div className="row" style={{ marginBottom: 10 }}>
+                  <KeyRound size={17} color="var(--purple)" />
+                  <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                    {isEn ? 'Generate Single or Bulk Activation Codes' : 'توليد أكواد تفعيل (فردي أو جماعي)'}
+                  </h2>
+                </div>
                 <form onSubmit={handleGenerateCodes}>
                   <div className="grid g4" style={{ gap: 8 }}>
                     <div>
@@ -1662,7 +1748,7 @@ export default function AdminDashboard() {
                 )}
               </div>
 
-              <div className="card">
+              <div className="card cx-card-cyan">
                 <div className="row sb wrap" style={{ marginBottom: 10 }}>
                   <h3 style={{ margin: 0 }}>سجل الأكواد ({filteredCodes.length})</h3>
                   <div className="row wrap" style={{ gap: 6 }}>
@@ -1778,10 +1864,13 @@ export default function AdminDashboard() {
 
           {/* 5. ANALYTICS */}
           {section === 'analytics' && (
-            <div className="card">
-              <h2 style={{ fontSize: 15, marginBottom: 10 }}>
-                {isEn ? 'Platform Analytics' : 'التحليلات وإحصاءات الباقات والأكواد'}
-              </h2>
+            <div className="card cx-card-cyan">
+              <div className="row" style={{ marginBottom: 10 }}>
+                <BarChart2 size={17} color="var(--cyan)" />
+                <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                  {isEn ? 'Platform Analytics' : 'التحليلات وإحصاءات الباقات والأكواد'}
+                </h2>
+              </div>
               <div className="grid g2" style={{ gap: 12 }}>
                 <div className="tile">
                   <div className="l" style={{ marginBottom: 6 }}>المشتركون حسب الباقة</div>
@@ -1820,10 +1909,13 @@ export default function AdminDashboard() {
           {/* 6. VERIFIED FINANCE */}
           {section === 'finance' && (
             <>
-              <div className="card">
-                <h2 style={{ fontSize: 15, marginBottom: 10 }}>
-                  {isEn ? 'Verified Revenue Only' : 'المالية والإيرادات الموثقة فقط'}
-                </h2>
+              <div className="card cx-card-green">
+                <div className="row" style={{ marginBottom: 10 }}>
+                  <CreditCard size={17} color="var(--green)" />
+                  <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                    {isEn ? 'Verified Revenue Only' : 'المالية والإيرادات الموثقة فقط'}
+                  </h2>
+                </div>
                 <div className="grid g4" style={{ gap: 8, marginBottom: 14 }}>
                   <div className="tile">
                     <div className="l">إيراد اليوم (Paid)</div>
@@ -1913,7 +2005,7 @@ export default function AdminDashboard() {
                 </form>
               </div>
 
-              <div className="card">
+              <div className="card cx-card-cyan">
                 <h3 style={{ marginBottom: 8 }}>سجل المدفوعات ({payments.length})</h3>
                 <div style={{ overflowX: 'auto' }}>
                   <table className="tbl">
@@ -1949,9 +2041,12 @@ export default function AdminDashboard() {
 
           {/* 7. AUDIT LOGS */}
           {section === 'audit' && (
-            <div className="card">
+            <div className="card cx-card-purple">
               <div className="row sb wrap" style={{ marginBottom: 10 }}>
-                <h2 style={{ fontSize: 15, margin: 0 }}>{isEn ? 'Immutable Security Audit Logs' : 'سجل التدقيق الأمني والتنفيذي'}</h2>
+                <div className="row">
+                  <ShieldAlert size={17} color="var(--purple)" />
+                  <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>{isEn ? 'Immutable Security Audit Logs' : 'سجل التدقيق الأمني والتنفيذي'}</h2>
+                </div>
                 <div className="row wrap" style={{ gap: 6 }}>
                   <input
                     value={auditUserFilter}
@@ -2007,10 +2102,13 @@ export default function AdminDashboard() {
 
           {/* 8. ADMIN SECURITY */}
           {section === 'security' && (
-            <div className="card">
-              <h2 style={{ fontSize: 15, marginBottom: 8 }}>
-                {isEn ? 'Admin Console Security & Passcode' : 'أمان لوحة الإدارة وتدوير كلمة المرور'}
-              </h2>
+            <div className="card cx-card-gold">
+              <div className="row" style={{ marginBottom: 8 }}>
+                <Lock size={17} color="var(--gold)" />
+                <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                  {isEn ? 'Admin Console Security & Passcode' : 'أمان لوحة الإدارة وتدوير كلمة المرور'}
+                </h2>
+              </div>
               <p className="hint" style={{ marginBottom: 14 }}>
                 {isEn
                   ? 'Admin authentication is completely isolated from trader accounts using dedicated HttpOnly sessions.'

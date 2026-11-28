@@ -25,6 +25,7 @@ import type { LivePreFlightReport } from '@/backend/server/live-execution-guard'
 import type { ResolvedAccessState } from '@/backend/server/subscription-service';
 import { clsPnL, fmtDt, fmtP } from '@/frontend/client/formatters';
 import ExchangeConnectionsCard from './ExchangeConnectionsCard';
+import NeonModal from './NeonModal';
 
 interface LiveTradingPanelProps {
   access: ResolvedAccessState | null;
@@ -151,15 +152,7 @@ export default function LiveTradingPanel({
   return (
     <div style={{ marginBottom: 14 }}>
       {/* Dual Mode Switcher Card (Strictly Separated PAPER / LIVE) */}
-      <div
-        className="card"
-        style={{
-          borderColor: isLive ? 'rgba(255,45,85,0.55)' : 'var(--bd2)',
-          background: isLive
-            ? 'linear-gradient(180deg, rgba(45,10,20,0.88), rgba(10,22,40,0.94))'
-            : undefined,
-        }}
-      >
+      <div className={`card ${isLive ? 'cx-card-red' : 'cx-card-green'}`}>
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row">
             <ShieldCheck size={18} color={isLive ? 'var(--red)' : 'var(--cyan)'} />
@@ -294,29 +287,43 @@ export default function LiveTradingPanel({
       </div>
 
       {/* 12-Step Pre-Flight Live Activation Modal */}
-      {showLiveConfirmModal && (
-        <div
-          className="card"
-          style={{
-            borderColor: 'var(--red)',
-            background: 'rgba(18, 10, 18, 0.96)',
-          }}
-        >
-          <div className="row sb wrap" style={{ marginBottom: 8 }}>
-            <h3 style={{ margin: 0, color: '#ff8ba0' }}>
-              <ShieldAlert size={16} />
-              فحص الأمان الإلزامي (12 خطوة) قبل التحويل إلى LIVE
-            </h3>
-            <button type="button" className="btn sm" onClick={() => setShowLiveConfirmModal(false)}>
-              إغلاق
+      <NeonModal
+        open={showLiveConfirmModal}
+        onClose={() => setShowLiveConfirmModal(false)}
+        title="فحص الأمان الإلزامي (12 خطوة) قبل التحويل إلى LIVE"
+        subtitle="التحويل إلى التداول الحقيقي يربط الإشارات والتنفيذ بحسابك الفعلي في المنصة"
+        icon={<ShieldAlert size={19} />}
+        tone="red"
+        maxWidth={680}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setShowLiveConfirmModal(false)}>
+              إلغاء
             </button>
-          </div>
-
-          <p className="hint" style={{ marginBottom: 10 }}>
-            التحويل إلى التداول الحقيقي يربط الإشارات والتنفيذ بحسابك الفعلي في المنصة. يجب اجتياز كافة الفحوصات التالية وتأكيد المخاطر يدوياً:
-          </p>
-
-          <div className="grid g2" style={{ gap: 6, marginBottom: 10 }}>
+            <button
+              type="button"
+              className="btn pri"
+              onClick={() => {
+                setShowLiveConfirmModal(false);
+                setSection('exchanges');
+              }}
+            >
+              إعداد / مزامنة المنصة أولاً
+            </button>
+            <button
+              type="button"
+              className="btn red"
+              disabled={busy || !preFlight?.ready}
+              onClick={handleConfirmSwitchToLive}
+            >
+              <CheckCircle2 size={15} />
+              <span>أوافق وأفهم مخاطر التداول الحقيقي — تفعيل LIVE</span>
+            </button>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="grid g2" style={{ gap: 8 }}>
             {(preFlight?.checks || []).map((chk) => (
               <div
                 key={chk.key}
@@ -325,11 +332,11 @@ export default function LiveTradingPanel({
                   borderColor: chk.ok
                     ? chk.severity === 'warning'
                       ? 'var(--gold)'
-                      : 'rgba(0,255,136,0.35)'
-                    : 'rgba(255,45,85,0.45)',
+                      : 'rgba(0,255,136,0.45)'
+                    : 'rgba(255,45,85,0.55)',
                 }}
               >
-                <div className="row sb" style={{ gap: 4 }}>
+                <div className="row sb" style={{ gap: 6 }}>
                   <span style={{ fontSize: 12, fontWeight: 700 }}>{chk.label}</span>
                   {chk.ok ? (
                     <CheckCircle2 size={14} color={chk.severity === 'warning' ? 'var(--gold)' : 'var(--green)'} />
@@ -343,98 +350,78 @@ export default function LiveTradingPanel({
               </div>
             ))}
           </div>
-
           {!preFlight?.ready && (
-            <div className="warn" style={{ marginBottom: 10 }}>
-              <b>التحويل مرفوض حالياً:</b> استكمل المتطلبات غير المكتملة (مثل ربط منصة صالحة ومزامنة الرصيد أو تفعيل باقة LIVE). يمكنك فتح تبويب «المنصات المربوطة» أدناه لإكمال الربط.
+            <div className="card cx-card-gold" style={{ marginBottom: 0, padding: 12, color: '#ffe885', fontSize: 12 }}>
+              <b>التحويل مرفوض حالياً:</b> استكمل المتطلبات غير المكتملة (مثل ربط منصة صالحة ومزامنة الرصيد أو تفعيل باقة LIVE) من تبويب «المنصات المربوطة».
             </div>
           )}
-
-          <div className="row wrap" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="btn sm red"
-              disabled={busy || !preFlight?.ready}
-              onClick={handleConfirmSwitchToLive}
-            >
-              <CheckCircle2 size={14} />
-              <span>أوافق وأفهم مخاطر التداول الحقيقي — تفعيل LIVE</span>
-            </button>
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => {
-                setShowLiveConfirmModal(false);
-                setSection('exchanges');
-              }}
-            >
-              إعداد / مزامنة المنصة أولاً
-            </button>
-          </div>
         </div>
-      )}
+      </NeonModal>
 
       {/* Safe LIVE -> PAPER Transition Modal when Open Live Positions Exist */}
-      {showPaperSwitchModal && (
-        <div className="card" style={{ borderColor: 'var(--gold)' }}>
-          <h3 style={{ color: 'var(--gold)' }}>
-            <AlertTriangle size={16} />
-            تحويل آمن من LIVE إلى PAPER مع وجود صفقات حقيقية مفتوحة ({openLivePositions.length})
-          </h3>
-          <p className="hint" style={{ marginBottom: 8 }}>
-            عند التحويل إلى PAPER، سيتوقف النظام فوراً عن فتح أي صفقات حقيقية جديدة ولن يخلط صفقات LIVE بمحفظة Paper. ماذا تفضل بشأن المراكز الحقيقية المفتوحة حالياً؟
-          </p>
-          <div className="tog">
-            <div>
-              <b>استمرار مراقبة SL / TP الخلفية للمراكز الحقيقية المفتوحة</b>
-              <div className="hint">تظل الصفقات محمية بوقف الخسارة وجني الربح حتى إغلاقها</div>
-            </div>
-            <div
-              className={`sw ${keepOpenManaged ? 'on' : ''}`}
-              onClick={() => setKeepOpenManaged((v) => !v)}
-            />
-          </div>
-          <div className="row wrap" style={{ marginTop: 10, gap: 8 }}>
-            <button type="button" className="btn sm pri" disabled={busy} onClick={handleConfirmSwitchToPaper}>
-              تأكيد التحويل إلى PAPER
-            </button>
-            <button type="button" className="btn sm" onClick={() => setShowPaperSwitchModal(false)}>
+      <NeonModal
+        open={showPaperSwitchModal}
+        onClose={() => setShowPaperSwitchModal(false)}
+        title={`تحويل آمن من LIVE إلى PAPER (${openLivePositions.length} صفقة مفتوحة)`}
+        subtitle="يتوقف النظام فوراً عن فتح أي صفقات حقيقية جديدة ولا يخلط البيانات أبداً"
+        icon={<AlertTriangle size={19} />}
+        tone="gold"
+        maxWidth={500}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setShowPaperSwitchModal(false)}>
               إلغاء
             </button>
+            <button type="button" className="btn green" disabled={busy} onClick={handleConfirmSwitchToPaper}>
+              تأكيد التحويل إلى PAPER
+            </button>
+          </>
+        }
+      >
+        <div className="tog" style={{ borderBottom: 0 }}>
+          <div>
+            <b>استمرار مراقبة SL / TP الخلفية للمراكز الحقيقية المفتوحة</b>
+            <div className="hint">تظل الصفقات محمية بوقف الخسارة وجني الربح حتى إغلاقها</div>
           </div>
+          <div
+            className={`sw ${keepOpenManaged ? 'on' : ''}`}
+            onClick={() => setKeepOpenManaged((v) => !v)}
+          />
         </div>
-      )}
+      </NeonModal>
 
       {/* LIVE Emergency Stop Confirmation */}
-      {showEmergencyModal && (
-        <div className="card" style={{ borderColor: 'var(--red)', background: 'rgba(35,8,15,0.95)' }}>
-          <h3 style={{ color: '#ff8ba0' }}>
-            <AlertOctagon size={16} />
-            تأكيد الإيقاف الطارئ الحقيقي (LIVE EMERGENCY STOP)
-          </h3>
-          <p className="hint" style={{ marginBottom: 8 }}>
-            سيوقف هذا الإجراء التداول الحقيقي فوراً ويلغي أوامر الدخول المعلقة على المنصة.
-          </p>
-          <div className="tog">
-            <div>
-              <b>إغلاق جميع المراكز الحقيقية المفتوحة فوراً بأمر سوق</b>
-              <div className="hint">اتركه معطلاً للإبقاء على المراكز المفتوحة دون تصفية قسرية</div>
-            </div>
-            <div
-              className={`sw ${closeOpenOnEmergency ? 'on' : ''}`}
-              onClick={() => setCloseOpenOnEmergency((v) => !v)}
-            />
-          </div>
-          <div className="row wrap" style={{ marginTop: 10, gap: 8 }}>
-            <button type="button" className="btn sm red" disabled={busy} onClick={handleEmergencyStop}>
-              تنفيذ LIVE EMERGENCY STOP
-            </button>
-            <button type="button" className="btn sm" onClick={() => setShowEmergencyModal(false)}>
+      <NeonModal
+        open={showEmergencyModal}
+        onClose={() => setShowEmergencyModal(false)}
+        title="تأكيد الإيقاف الطارئ الحقيقي (LIVE EMERGENCY STOP)"
+        subtitle="سيوقف التداول الحقيقي فوراً ويلغي أوامر الدخول المعلقة على المنصة"
+        icon={<AlertOctagon size={19} />}
+        tone="red"
+        maxWidth={480}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setShowEmergencyModal(false)}>
               تراجع
             </button>
+            <button type="button" className="btn red" disabled={busy} onClick={handleEmergencyStop}>
+              <AlertOctagon size={15} />
+              <span>تنفيذ LIVE EMERGENCY STOP</span>
+            </button>
+          </>
+        }
+      >
+        <div className="tog" style={{ borderBottom: 0 }}>
+          <div>
+            <b>إغلاق جميع المراكز الحقيقية المفتوحة فوراً بأمر سوق</b>
+            <div className="hint">اتركه معطلاً للإبقاء على المراكز المفتوحة دون تصفية قسرية</div>
           </div>
+          <div
+            className={`sw ${closeOpenOnEmergency ? 'on' : ''}`}
+            onClick={() => setCloseOpenOnEmergency((v) => !v)}
+          />
         </div>
-      )}
+      </NeonModal>
 
       {/* Section: Exchanges */}
       {section === 'exchanges' && (
@@ -454,10 +441,11 @@ export default function LiveTradingPanel({
 
       {/* Section: Live Wallet / Positions / Orders */}
       {section === 'overview' && (isLive || snapshot || livePositions.length > 0 || liveOrders.length > 0) && (
-        <div className="card" style={{ borderColor: isLive ? 'rgba(255,45,85,0.45)' : 'var(--bd)' }}>
+        <div className={`card ${isLive ? 'cx-card-red' : 'cx-card-cyan'}`}>
           <div className="row sb wrap" style={{ marginBottom: 8 }}>
             <h3 style={{ margin: 0 }}>
-              محفظة التداول الحقيقي (LIVE EXCHANGE WALLET)
+              <Wallet size={16} color={isLive ? 'var(--red)' : 'var(--cyan)'} />
+              <span>محفظة التداول الحقيقي (LIVE EXCHANGE WALLET)</span>
             </h3>
             {snapshot && (
               <span className="hint num" style={{ fontSize: 11 }}>
@@ -640,8 +628,11 @@ export default function LiveTradingPanel({
 
       {/* Section: Live Risk Settings */}
       {section === 'settings' && liveSettings && (
-        <div className="card">
-          <h3>إعدادات وحماية التداول الحقيقي (معزولة عن Paper)</h3>
+        <div className="card cx-card-gold">
+          <h3>
+            <ShieldAlert size={16} color="var(--gold)" />
+            <span>إعدادات وحماية التداول الحقيقي (معزولة عن Paper)</span>
+          </h3>
           <div className="grid g3" style={{ gap: 8 }}>
             <div>
               <label className="f">المخاطرة لكل صفقة (%)</label>

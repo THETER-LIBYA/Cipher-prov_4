@@ -16,6 +16,7 @@ import type {
   ExchangeMarketType,
 } from '@/shared/cx-engine/types';
 import { fmtDt } from '@/frontend/client/formatters';
+import NeonModal from './NeonModal';
 
 interface ExchangeConnectionsCardProps {
   connections: ExchangeConnectionPublic[];
@@ -147,7 +148,7 @@ export default function ExchangeConnectionsCard({
   };
 
   return (
-    <div className="card">
+    <div className="card cx-card-cyan">
       <div className="row sb wrap" style={{ marginBottom: 8 }}>
         <div className="row">
           <Link2 size={17} color="var(--cyan)" />
@@ -352,42 +353,53 @@ export default function ExchangeConnectionsCard({
                     <RefreshCw size={12} />
                     <span>RE-TEST</span>
                   </button>
-                  {confirmDeleteId === c.id ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn sm red"
-                        disabled={busy}
-                        onClick={() => handleDisconnect(c.id)}
-                      >
-                        <Trash2 size={12} />
-                        <span>تأكيد الفصل والحذف</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn sm"
-                        onClick={() => setConfirmDeleteId(null)}
-                      >
-                        إلغاء
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn sm red"
-                      disabled={busy}
-                      onClick={() => setConfirmDeleteId(c.id)}
-                    >
-                      <Unplug size={12} />
-                      <span>DISCONNECT</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn sm red"
+                    disabled={busy}
+                    onClick={() => setConfirmDeleteId(c.id)}
+                  >
+                    <Unplug size={12} />
+                    <span>DISCONNECT</span>
+                  </button>
                 </div>
               </div>
             );
           })}
         </div>
       )}
+
+      <NeonModal
+        open={Boolean(confirmDeleteId)}
+        onClose={() => setConfirmDeleteId(null)}
+        title="تأكيد فصل المنصة ومسح المفاتيح المشفرة"
+        subtitle="سيتم حذف API Key و Secret المشفرة نهائياً من الخادم"
+        icon={<ShieldAlert size={19} />}
+        tone="red"
+        maxWidth={420}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setConfirmDeleteId(null)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn red"
+              disabled={busy || !confirmDeleteId}
+              onClick={() => confirmDeleteId && handleDisconnect(confirmDeleteId)}
+            >
+              <Trash2 size={14} />
+              <span>تأكيد الفصل والحذف</span>
+            </button>
+          </>
+        }
+      >
+        <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
+          <div className="hint" style={{ color: '#ffd5de' }}>
+            بعد الفصل لن يتمكن النظام من إرسال أي أوامر جديدة لهذه المنصة حتى تقوم بإعادة ربطها.
+          </div>
+        </div>
+      </NeonModal>
     </div>
   );
 }

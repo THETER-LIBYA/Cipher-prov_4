@@ -7,6 +7,7 @@ import {
   KeyRound,
   Languages,
   Lock,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -78,57 +79,78 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
     }
   };
 
+  const cardTone =
+    reason === 'BANNED' || reason === 'SUSPENDED'
+      ? 'cx-card-red'
+      : reason === 'EXPIRED'
+        ? 'cx-card-gold'
+        : 'cx-card-cyan';
+
   return (
     <div
       dir={isEn ? 'ltr' : 'rtl'}
       className="min-h-screen flex items-center justify-center p-4"
       style={{
         background:
-          'radial-gradient(900px 500px at 80% 0%, rgba(0, 245, 255, 0.12), transparent 60%), radial-gradient(700px 500px at 0% 100%, rgba(191, 0, 255, 0.08), transparent 60%), var(--bg-void)',
+          'radial-gradient(960px 540px at 85% 0%, rgba(0, 229, 255, 0.16), transparent 60%), radial-gradient(760px 520px at 5% 95%, rgba(191, 59, 255, 0.14), transparent 60%), var(--bg-void)',
       }}
     >
       <motion.div
-        initial={{ opacity: 0, y: 10 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22 }}
-        className="w-full max-w-lg card"
-        style={{ padding: 24, borderColor: 'var(--bd2)' }}
+        className={`w-full max-w-lg card ${cardTone}`}
+        style={{ padding: 24 }}
       >
         <div className="row sb" style={{ marginBottom: 18 }}>
-          <div className="brand" style={{ fontSize: 18 }}>
-            CIPHER X<small>PRO</small>
-          </div>
-          <div className="row" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => setLang(isEn ? 'ar' : 'en')}
-              title="Language"
+          <div className="row" style={{ gap: 10 }}>
+            <svg
+              width="34"
+              height="34"
+              viewBox="0 0 40 40"
+              fill="none"
+              aria-hidden="true"
+              style={{ flexShrink: 0, filter: 'drop-shadow(0 0 10px rgba(0, 229, 255, 0.45))' }}
             >
-              <Languages size={14} />
-              <span>{isEn ? 'عربي' : 'EN'}</span>
-            </button>
+              <defs>
+                <linearGradient id="cx-gate-blue" x1="4" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#00f0ff" />
+                  <stop offset="100%" stopColor="#0066ff" />
+                </linearGradient>
+                <linearGradient id="cx-gate-gold" x1="34" y1="6" x2="6" y2="34" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#ffe14d" />
+                  <stop offset="100%" stopColor="#ff7b00" />
+                </linearGradient>
+              </defs>
+              <path d="M5 7L15.5 7L24 19.5L13.5 33H4.5L16.5 19.5L5 7Z" fill="url(#cx-gate-blue)" />
+              <path d="M35 7H26L14 21.5L23.5 33H35L23.5 19.5L35 7Z" fill="url(#cx-gate-gold)" />
+            </svg>
+            <div>
+              <div className="brand" style={{ fontSize: 18 }}>
+                CIPHER <span className="x-gold">X</span> PRO
+              </div>
+              <div className="cx-brand-sub">Advanced Trading AI</div>
+            </div>
           </div>
+
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => setLang(isEn ? 'ar' : 'en')}
+            title="Language"
+          >
+            <Languages size={14} />
+            <span>{isEn ? 'عربي' : 'EN'}</span>
+          </button>
         </div>
 
-        <div className="row" style={{ gap: 10, marginBottom: 10 }}>
-          <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 10,
-              background: 'rgba(0,245,255,0.1)',
-              border: '1px solid var(--bd2)',
-              display: 'grid',
-              placeItems: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <Lock size={20} color="var(--cyan)" />
+        <div className="row" style={{ gap: 12, marginBottom: 14 }}>
+          <div className={`cx-modal-icon ${reason === 'EXPIRED' ? 'cx-modal-icon-gold' : reason === 'BANNED' || reason === 'SUSPENDED' ? 'cx-modal-icon-red' : 'cx-modal-icon-cyan'}`}>
+            {reason === 'BANNED' || reason === 'SUSPENDED' ? <Lock size={20} /> : <ShieldCheck size={20} />}
           </div>
           <div>
-            <h1 style={{ fontSize: 17, fontWeight: 700, color: 'var(--tx)' }}>
-              {isEn ? 'CIPHER X PRO — ACTIVATE YOUR ACCESS' : 'CIPHER X PRO — تفعيل الوصول للمنصة'}
+            <h1 style={{ fontSize: 16.5, fontWeight: 800, color: '#f4f9ff', margin: 0 }}>
+              {isEn ? 'ACTIVATE YOUR ACCESS' : 'تفعيل الوصول إلى CIPHER X PRO'}
             </h1>
             <p className="hint" style={{ margin: 0 }}>
               {isEn
@@ -138,9 +160,6 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
           </div>
         </div>
 
-        <div className="sep" />
-
-        {/* Current Account / Subscription Status Summary */}
         <div className="grid g2" style={{ gap: 8, marginBottom: 14 }}>
           <div className="tile">
             <div className="l">{isEn ? 'Account Status' : 'حالة الحساب'}</div>
@@ -183,17 +202,17 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
         </div>
 
         {reason === 'EXPIRED' && (
-          <div className="warn" style={{ marginBottom: 12 }}>
-            <div className="row" style={{ gap: 6 }}>
-              <AlertTriangle size={15} />
-              <strong>
+          <div className="card cx-card-gold" style={{ marginBottom: 12, padding: 12 }}>
+            <div className="row" style={{ gap: 8, color: '#ffe58f' }}>
+              <AlertTriangle size={16} />
+              <strong style={{ fontSize: 12.5 }}>
                 {isEn
                   ? 'Your subscription has expired. Your data and settings are safely preserved.'
                   : 'انتهت صلاحية اشتراكك. بياناتك وإعداداتك محفوظة بالكامل.'}
               </strong>
             </div>
             {access && access.openLivePositionsCount > 0 && (
-              <div style={{ marginTop: 4, fontSize: 12 }}>
+              <div className="hint" style={{ marginTop: 4 }}>
                 {isEn
                   ? `Note: You have ${access.openLivePositionsCount} open live position(s) still protected by background SL/TP monitoring.`
                   : `ملاحظة: لديك ${access.openLivePositionsCount} صفقة حقيقية مفتوحة ما زالت محمية بمراقبة الخادم الخلفي.`}
@@ -203,15 +222,7 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
         )}
 
         {(reason === 'SUSPENDED' || reason === 'BANNED') && (
-          <div
-            className="warn"
-            style={{
-              marginBottom: 12,
-              borderColor: 'rgba(255,45,85,0.45)',
-              color: '#ff9eb0',
-              background: 'rgba(255,45,85,0.08)',
-            }}
-          >
+          <div className="card cx-card-red" style={{ marginBottom: 12, padding: 12, color: '#ffb3c0', fontSize: 12.5 }}>
             {isEn
               ? 'This account has been suspended or banned by platform administration. Please contact support.'
               : 'تم تعليق أو حظر هذا الحساب من قبل إدارة المنصة. يرجى مراجعة الإدارة.'}
@@ -222,15 +233,13 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
           <label className="f">
             {isEn ? 'Activation Code (Required)' : 'كود التفعيل (مطلوب)'}
           </label>
-          <div className="row" style={{ gap: 8 }}>
-            <input
-              value={code}
-              onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="CXP-XXXX-XXXX-XXXX"
-              disabled={busy || reason === 'BANNED' || reason === 'SUSPENDED'}
-              style={{ letterSpacing: 1.5, fontWeight: 600, fontSize: 15 }}
-            />
-          </div>
+          <input
+            value={code}
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            placeholder="CXP-XXXX-XXXX-XXXX"
+            disabled={busy || reason === 'BANNED' || reason === 'SUSPENDED'}
+            style={{ letterSpacing: 1.5, fontWeight: 700, fontSize: 15 }}
+          />
 
           <div className="grid g2" style={{ gap: 8, marginTop: 6 }}>
             <div>
@@ -254,29 +263,13 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
           </div>
 
           {error && (
-            <div
-              className="warn"
-              style={{
-                marginTop: 12,
-                borderColor: 'rgba(255,45,85,0.5)',
-                color: '#ff9eb0',
-                background: 'rgba(255,45,85,0.08)',
-              }}
-            >
+            <div className="card cx-card-red" style={{ marginTop: 12, marginBottom: 0, padding: 10, color: '#ffb3c0', fontSize: 12.5 }}>
               {error}
             </div>
           )}
 
           {successMsg && (
-            <div
-              className="warn"
-              style={{
-                marginTop: 12,
-                borderColor: 'rgba(0,255,136,0.45)',
-                color: 'var(--green)',
-                background: 'rgba(0,255,136,0.08)',
-              }}
-            >
+            <div className="card cx-card-green" style={{ marginTop: 12, marginBottom: 0, padding: 10, color: '#b7ffda', fontSize: 12.5 }}>
               <div className="row" style={{ gap: 6 }}>
                 <CheckCircle2 size={15} />
                 <span>{successMsg}</span>
@@ -288,7 +281,7 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
             type="submit"
             disabled={busy || reason === 'BANNED' || reason === 'SUSPENDED'}
             className="btn pri"
-            style={{ width: '100%', marginTop: 16, minHeight: 44 }}
+            style={{ width: '100%', marginTop: 16, minHeight: 46 }}
           >
             <KeyRound size={16} />
             <span>
@@ -306,7 +299,7 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
         <div className="sep" style={{ marginTop: 18 }} />
         <div className="row sb wrap" style={{ gap: 8 }}>
           <span className="hint" style={{ fontSize: 11 }}>
-            <Sparkles size={12} style={{ display: 'inline', marginInlineEnd: 4 }} />
+            <Sparkles size={12} style={{ display: 'inline', marginInlineEnd: 4, color: 'var(--gold)' }} />
             {isEn
               ? `Account ID: ${access?.userId || 'new-session'}`
               : `معرّف الحساب: ${access?.userId || 'جلسة جديدة'}`}

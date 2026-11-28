@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Bell, BellRing, CheckCheck, Send, X } from 'lucide-react';
+import { Bell, BellRing, CheckCheck, Send, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { AppNotification } from '@/shared/cx-engine/types';
 import { fmtAgo } from '@/frontend/client/formatters';
@@ -65,6 +65,8 @@ export default function NotificationsDrawer({
     }
   };
 
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
   return (
     <AnimatePresence>
       {open && (
@@ -73,53 +75,64 @@ export default function NotificationsDrawer({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 75,
-            background: 'rgba(2,4,8,.76)',
-            display: 'flex',
-            justifyContent: 'flex-end',
-          }}
+          className="cx-drawer-backdrop"
+          style={{ display: 'flex', justifyContent: 'flex-end' }}
           onClick={onClose}
         >
           <motion.div
-            initial={{ x: -30, opacity: 0 }}
+            initial={{ x: -34, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
-            exit={{ x: -30, opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            exit={{ x: -34, opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
             style={{
-              width: 'min(430px, 100vw)',
+              width: 'min(440px, 100vw)',
               height: '100%',
-              background: 'var(--bg-deep)',
-              borderInlineEnd: '1px solid var(--bd2)',
-              padding: 14,
+              background: 'linear-gradient(180deg, #06132b 0%, #020816 100%)',
+              borderInlineEnd: '1.5px solid rgba(0, 229, 255, 0.45)',
+              boxShadow: '0 0 42px rgba(0, 229, 255, 0.18)',
+              padding: 16,
               display: 'flex',
               flexDirection: 'column',
-              gap: 10,
+              gap: 12,
               overflowY: 'auto',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="row sb">
-              <div className="row" style={{ color: 'var(--cyan)', fontWeight: 700, fontSize: 15 }}>
-                <Bell size={18} />
-                <span>مركز الإشعارات والتنبيهات</span>
+            {/* Header */}
+            <div className="row sb" style={{ paddingBottom: 8, borderBottom: '1px solid rgba(0,229,255,0.16)' }}>
+              <div className="row" style={{ gap: 10 }}>
+                <div className="cx-modal-icon cx-modal-icon-cyan">
+                  <Bell size={18} />
+                </div>
+                <div>
+                  <div style={{ color: '#f4f9ff', fontWeight: 800, fontSize: 15 }}>
+                    مركز الإشعارات والتنبيهات
+                  </div>
+                  <div className="hint" style={{ margin: 0 }}>
+                    {unreadCount > 0 ? `${unreadCount} تنبيهات غير مقروءة` : 'جميع التنبيهات مقروءة'}
+                  </div>
+                </div>
               </div>
-              <button type="button" className="btn sm" onClick={onClose}>
-                <X size={15} />
+              <button type="button" className="cx-icon-btn" onClick={onClose} aria-label="إغلاق">
+                <X size={16} />
               </button>
             </div>
 
-            <div className="card" style={{ marginBottom: 0 }}>
-              <div className="row sb wrap">
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>إشعارات Push (تصل حتى عند إغلاق التطبيق)</div>
-                  <div className="hint">فتح/إغلاق الصفقة، الأهداف، الوقف، اقتراب التصفية، وعطل المحرك.</div>
+            {/* Web Push Control Card */}
+            <div className="card cx-card-cyan" style={{ marginBottom: 0 }}>
+              <div className="row sb wrap" style={{ gap: 10 }}>
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <div className="row" style={{ gap: 6, marginBottom: 3 }}>
+                    <Sparkles size={14} color="var(--cyan)" />
+                    <strong style={{ fontSize: 13 }}>إشعارات Push الفورية</strong>
+                  </div>
+                  <div className="hint">
+                    تصل حتى عند إغلاق التطبيق: فتح/إغلاق الصفقة، الأهداف، الوقف، والتنبيهات الحرجة.
+                  </div>
                 </div>
                 <button
                   type="button"
-                  className={`btn sm ${pushSubscribed ? 'red' : 'pri'}`}
+                  className={`btn sm ${pushSubscribed ? 'red' : 'green'}`}
                   disabled={busy}
                   onClick={handleTogglePush}
                 >
@@ -127,52 +140,83 @@ export default function NotificationsDrawer({
                   <span>{pushSubscribed ? 'إيقاف Push' : 'تفعيل Push'}</span>
                 </button>
               </div>
-              <div className="row wrap" style={{ marginTop: 8 }}>
-                <button type="button" className="btn sm" onClick={onTestPush}>
+              <div className="row wrap" style={{ marginTop: 10, gap: 8 }}>
+                <button type="button" className="btn sm pri" onClick={onTestPush} style={{ flex: 1 }}>
                   <Send size={13} />
-                  <span>إرسال إشعار تجريبي</span>
+                  <span>إشعار تجريبي</span>
                 </button>
-                <button type="button" className="btn sm" onClick={onMarkAllRead}>
+                <button type="button" className="btn sm" onClick={onMarkAllRead} style={{ flex: 1 }}>
                   <CheckCheck size={13} />
                   <span>تحديد الكل كمقروء</span>
                 </button>
               </div>
-              {msg && <div className="hint" style={{ color: 'var(--cyan)', marginTop: 6 }}>{msg}</div>}
+              {msg && (
+                <div
+                  className="hint"
+                  style={{
+                    color: 'var(--cyan)',
+                    marginTop: 8,
+                    padding: '6px 10px',
+                    borderRadius: 10,
+                    background: 'rgba(0,229,255,0.08)',
+                    border: '1px solid rgba(0,229,255,0.24)',
+                  }}
+                >
+                  {msg}
+                </div>
+              )}
             </div>
 
+            {/* Notifications List */}
             {notifications.length === 0 ? (
-              <div className="card empty">لا توجد إشعارات مسجلة بعد.</div>
+              <div className="card cx-card-purple empty" style={{ marginBottom: 0 }}>
+                <ShieldAlert size={22} color="var(--purple)" style={{ margin: '0 auto 8px' }} />
+                <div>لا توجد إشعارات مسجلة بعد.</div>
+              </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className="card"
-                    style={{
-                      marginBottom: 0,
-                      padding: 11,
-                      borderInlineStart: `3px solid ${
-                        n.severity === 'danger'
-                          ? 'var(--red)'
-                          : n.severity === 'warning'
-                            ? 'var(--orange)'
-                            : n.severity === 'success'
-                              ? 'var(--green)'
-                              : 'var(--cyan)'
-                      }`,
-                      opacity: n.isRead ? 0.78 : 1,
-                    }}
-                  >
-                    <div className="row sb">
-                      <span className="b b-watch">{EVENT_LABELS[n.eventType] || n.eventType}</span>
-                      <span className="hint">{fmtAgo(n.createdAt)}</span>
+                {notifications.map((n) => {
+                  const toneCls =
+                    n.severity === 'danger'
+                      ? 'cx-card-red'
+                      : n.severity === 'success'
+                        ? 'cx-card-green'
+                        : n.severity === 'warning'
+                          ? 'cx-card-gold'
+                          : 'cx-card-cyan';
+                  const badgeCls =
+                    n.severity === 'danger'
+                      ? 'b-short'
+                      : n.severity === 'success'
+                        ? 'b-open'
+                        : n.severity === 'warning'
+                          ? 'b-pend'
+                          : 'b-good';
+                  return (
+                    <div
+                      key={n.id}
+                      className={`card ${toneCls}`}
+                      style={{
+                        marginBottom: 0,
+                        padding: 12,
+                        opacity: n.isRead ? 0.72 : 1,
+                      }}
+                    >
+                      <div className="row sb">
+                        <span className={`b ${badgeCls}`}>
+                          {EVENT_LABELS[n.eventType] || n.eventType}
+                        </span>
+                        <span className="hint num">{fmtAgo(n.createdAt)}</span>
+                      </div>
+                      <div style={{ fontWeight: 700, marginTop: 6, fontSize: 13.5, color: '#f4f9ff' }}>
+                        {n.title}
+                      </div>
+                      <div className="hint" style={{ color: 'var(--tx2)', marginTop: 3 }}>
+                        {n.body}
+                      </div>
                     </div>
-                    <div style={{ fontWeight: 700, marginTop: 4 }}>{n.title}</div>
-                    <div className="hint" style={{ color: 'var(--tx2)', marginTop: 2 }}>
-                      {n.body}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </motion.div>

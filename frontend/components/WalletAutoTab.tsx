@@ -4,16 +4,23 @@ import React, { useState } from 'react';
 import {
   Activity,
   AlertOctagon,
+  AlertTriangle,
+  BookOpen,
+  Cpu,
   Download,
+  History,
+  Layers,
   PauseCircle,
   PlayCircle,
   RefreshCw,
   RotateCcw,
   Server,
   ShieldCheck,
+  Sliders,
   Wallet,
 } from 'lucide-react';
 import { isN } from '@/shared/cx-engine/indicators';
+import NeonModal from './NeonModal';
 import type {
   BotSettings,
   EngineLogEntry,
@@ -377,10 +384,10 @@ export default function WalletAutoTab({
       />
 
       {/* Portfolio Summary Header Card */}
-      <div className="card">
+      <div className="card cx-card-green">
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row">
-            <Wallet size={18} color="var(--cyan)" />
+            <Wallet size={18} color="var(--green)" />
             <h3 style={{ margin: 0 }}>المحفظة التجريبية والحماية (Paper Trading)</h3>
           </div>
           <div className="row wrap">
@@ -546,36 +553,16 @@ export default function WalletAutoTab({
               </button>
             )}
 
-            {confirmEmergency ? (
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn sm red"
-                  disabled={saving}
-                  onClick={handleEmergencyStop}
-                >
-                  تأكيد الإيقاف الطارئ وإغلاق الكل
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => setConfirmEmergency(false)}
-                >
-                  إلغاء
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn sm red"
-                disabled={saving}
-                onClick={() => setConfirmEmergency(true)}
-                title="يوقف المحرك ويغلق جميع المراكز والأوامر فوراً"
-              >
-                <AlertOctagon size={14} />
-                <span>إيقاف طارئ (Emergency Stop)</span>
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn sm red"
+              disabled={saving}
+              onClick={() => setConfirmEmergency(true)}
+              title="يوقف المحرك ويغلق جميع المراكز والأوامر فوراً"
+            >
+              <AlertOctagon size={14} />
+              <span>إيقاف طارئ (Emergency Stop)</span>
+            </button>
           </div>
         </div>
 
@@ -596,9 +583,12 @@ export default function WalletAutoTab({
       </div>
 
       {/* Equal Capital Allocation & Virtual Capital Control Card */}
-      <div className="card">
+      <div className="card cx-card-cyan">
         <div className="row sb wrap" style={{ marginBottom: 8 }}>
-          <h3 style={{ margin: 0 }}>توزيع رأس المال بالتساوي وإدارة رأس المال الافتراضي</h3>
+          <div className="row">
+            <Layers size={16} color="var(--cyan)" />
+            <h3 style={{ margin: 0 }}>توزيع رأس المال بالتساوي وإدارة رأس المال الافتراضي</h3>
+          </div>
           <span className={`b ${allocation?.equalAllocationEnabled !== false ? 'b-open' : 'b-watch'}`}>
             {allocation?.equalAllocationEnabled !== false ? 'توزيع متساوٍ نشط' : 'حجم ديناميكي'}
           </span>
@@ -651,45 +641,15 @@ export default function WalletAutoTab({
             <PlayCircle size={14} />
             <span>حفظ رأس المال (دون مسح السجل)</span>
           </button>
-          {confirmResetTop ? (
-            <div className="row wrap" style={{ gap: 6 }}>
-              <label className="row" style={{ gap: 4, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  style={{ width: 'auto' }}
-                  checked={archiveOnReset}
-                  onChange={(e) => setArchiveOnReset(e.target.checked)}
-                />
-                <span>أرشفة السجل السابق</span>
-              </label>
-              <button
-                type="button"
-                className="btn sm red"
-                disabled={saving}
-                onClick={() =>
-                  handleResetWallet(
-                    archiveOnReset,
-                    capitalDraft && Number(capitalDraft) >= 10 ? Number(capitalDraft) : undefined
-                  )
-                }
-              >
-                تأكيد إعادة ضبط المحاكاة
-              </button>
-              <button type="button" className="btn sm" onClick={() => setConfirmResetTop(false)}>
-                إلغاء
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="btn sm red"
-              disabled={saving}
-              onClick={() => setConfirmResetTop(true)}
-            >
-              <RotateCcw size={13} />
-              <span>إعادة ضبط المحاكاة</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn sm red"
+            disabled={saving}
+            onClick={() => setConfirmResetTop(true)}
+          >
+            <RotateCcw size={13} />
+            <span>إعادة ضبط المحاكاة</span>
+          </button>
         </div>
       </div>
 
@@ -729,7 +689,7 @@ export default function WalletAutoTab({
       {subTab === 'positions' && (
         <div>
           {openPositions.length === 0 ? (
-            <div className="card empty">
+            <div className="card cx-card-purple empty">
               لا توجد مراكز تجريبية مفتوحة حالياً. يمكنك فتح صفقة تجريبية من بطاقة أي إشارة أو
               تفعيل «التداول الآلي 24/7» أعلاه.
             </div>
@@ -754,7 +714,7 @@ export default function WalletAutoTab({
                 return (
                   <div
                     key={pos.id}
-                    className={`card sig ${long ? 'long' : 'short'}`}
+                    className={`card sig ${long ? 'long cx-card-green' : 'short cx-card-red'}`}
                   >
                     <div className="head">
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -865,41 +825,14 @@ export default function WalletAutoTab({
                       >
                         عرض الشارت
                       </button>
-                      {confirmCloseId === pos.id ? (
-                        <div className="row" style={{ gap: 6 }}>
-                          <button
-                            type="button"
-                            className="btn sm red"
-                            disabled={closingId === pos.id}
-                            onClick={async () => {
-                              await handleClosePos(pos);
-                              setConfirmCloseId(null);
-                            }}
-                          >
-                            {closingId === pos.id
-                              ? 'جارٍ التنفيذ…'
-                              : pos.status === 'PENDING'
-                                ? 'تأكيد إلغاء الأمر'
-                                : 'تأكيد الإغلاق عند Mark'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn sm"
-                            onClick={() => setConfirmCloseId(null)}
-                          >
-                            تراجع
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn sm red"
-                          disabled={closingId === pos.id}
-                          onClick={() => setConfirmCloseId(pos.id)}
-                        >
-                          {pos.status === 'PENDING' ? 'إلغاء الأمر المعلق' : 'إغلاق عند Mark'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="btn sm red"
+                        disabled={closingId === pos.id}
+                        onClick={() => setConfirmCloseId(pos.id)}
+                      >
+                        {pos.status === 'PENDING' ? 'إلغاء الأمر المعلق' : 'إغلاق عند Mark'}
+                      </button>
                     </div>
                   </div>
                 );
@@ -911,8 +844,11 @@ export default function WalletAutoTab({
 
       {/* Auto-Trade Settings */}
       {subTab === 'auto' && (
-        <div className="card">
-          <h3>إعدادات التداول الآلي وحماية رأس المال</h3>
+        <div className="card cx-card-cyan">
+          <div className="row" style={{ marginBottom: 10 }}>
+            <Sliders size={17} color="var(--cyan)" />
+            <h3 style={{ margin: 0 }}>إعدادات التداول الآلي وحماية رأس المال</h3>
+          </div>
           <div className="grid g2">
             <div>
               <label className="f">المخاطرة لكل صفقة (%)</label>
@@ -1181,34 +1117,14 @@ export default function WalletAutoTab({
               {saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات التداول الآلي'}
             </button>
 
-            {confirmResetSettings ? (
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn sm red"
-                  disabled={saving}
-                  onClick={() => handleResetWallet(true)}
-                >
-                  تأكيد إعادة الضبط مع الأرشفة
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => setConfirmResetSettings(false)}
-                >
-                  إلغاء
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn sm red"
-                onClick={() => setConfirmResetSettings(true)}
-              >
-                <RotateCcw size={13} />
-                <span>إعادة ضبط المحفظة التجريبية</span>
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn sm red"
+              onClick={() => setConfirmResetSettings(true)}
+            >
+              <RotateCcw size={13} />
+              <span>إعادة ضبط المحفظة التجريبية</span>
+            </button>
           </div>
         </div>
       )}
@@ -1220,10 +1136,10 @@ export default function WalletAutoTab({
         const execMode = ws?.executionMode || activeExecMode;
         return (
           <div>
-            <div className="card">
+            <div className="card cx-card-purple">
               <div className="row sb wrap" style={{ marginBottom: 10 }}>
                 <div className="row">
-                  <Server size={16} color="var(--cyan)" />
+                  <Server size={16} color="var(--purple)" />
                   <h3 style={{ margin: 0 }}>حالة الخادم الخلفي والمحرك المستمر (Worker Monitor)</h3>
                 </div>
                 <span className={`b ${st === 'RUNNING' ? 'b-open' : st === 'ERROR' ? 'b-short' : 'b-watch'}`}>
@@ -1321,29 +1237,22 @@ export default function WalletAutoTab({
               </div>
             </div>
 
-            <div className="card">
-              <h3>سجل قرارات المحرك الخلفي (Engine Decision Logs)</h3>
+            <div className="card cx-card-cyan">
+              <div className="row" style={{ marginBottom: 10 }}>
+                <Cpu size={16} color="var(--cyan)" />
+                <h3 style={{ margin: 0 }}>سجل قرارات المحرك الخلفي (Engine Decision Logs)</h3>
+              </div>
               {engineLogs.length === 0 ? (
                 <div className="empty" style={{ padding: 14 }}>
                   لا توجد سجلات محرك بعد — اضغط «فحص فوري وتحديث النبض» لتسجيل دورة حية.
                 </div>
               ) : (
-                <div className="tblw">
-                  <table className="tbl">
-                    <thead>
-                      <tr>
-                        <th>الوقت</th>
-                        <th>المستوى</th>
-                        <th>التصنيف</th>
-                        <th>الرمز</th>
-                        <th>الرسالة</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {engineLogs.map((log) => (
-                        <tr key={log.id}>
-                          <td className="dim">{fmtDt(log.createdAt)}</td>
-                          <td>
+                <>
+                  <div className="cx-mobile-list md:hidden">
+                    {engineLogs.slice(0, 30).map((log) => (
+                      <div key={log.id} className="cx-mobile-row">
+                        <div className="row sb" style={{ marginBottom: 4 }}>
+                          <div className="row" style={{ gap: 6 }}>
                             <span
                               className={`b ${
                                 log.level === 'ERROR'
@@ -1357,15 +1266,54 @@ export default function WalletAutoTab({
                             >
                               {log.level}
                             </span>
-                          </td>
-                          <td className="num">{log.category}</td>
-                          <td>{log.symbol ? <span className="sym">{shortSym(log.symbol)}</span> : '—'}</td>
-                          <td className="out" style={{ minWidth: 220 }}>{log.message}</td>
+                            {log.symbol && <span className="sym">{shortSym(log.symbol)}</span>}
+                            <span className="dim num" style={{ fontSize: 11 }}>{log.category}</span>
+                          </div>
+                          <span className="dim num" style={{ fontSize: 10.5 }}>{fmtDt(log.createdAt)}</span>
+                        </div>
+                        <div className="hint" style={{ color: 'var(--tx)' }}>{log.message}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="tblw hidden md:block">
+                    <table className="tbl">
+                      <thead>
+                        <tr>
+                          <th>الوقت</th>
+                          <th>المستوى</th>
+                          <th>التصنيف</th>
+                          <th>الرمز</th>
+                          <th>الرسالة</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {engineLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td className="dim">{fmtDt(log.createdAt)}</td>
+                            <td>
+                              <span
+                                className={`b ${
+                                  log.level === 'ERROR'
+                                    ? 'b-short'
+                                    : log.level === 'WARN'
+                                      ? 'b-pend'
+                                      : log.level === 'DECISION'
+                                        ? 'b-good'
+                                        : 'b-open'
+                                }`}
+                              >
+                                {log.level}
+                              </span>
+                            </td>
+                            <td className="num">{log.category}</td>
+                            <td>{log.symbol ? <span className="sym">{shortSym(log.symbol)}</span> : '—'}</td>
+                            <td className="out" style={{ minWidth: 220 }}>{log.message}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -1398,9 +1346,12 @@ export default function WalletAutoTab({
 
         return (
         <div>
-          <div className="card">
+          <div className="card cx-card-cyan">
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>سجل الصفقات التجريبية المغلقة</h3>
+              <div className="row">
+                <History size={17} color="var(--cyan)" />
+                <h3 style={{ margin: 0 }}>سجل الصفقات التجريبية المغلقة</h3>
+              </div>
               {closedPositions.length > 0 && (
                 <div className="row" style={{ gap: 6 }}>
                   <button type="button" className="btn sm" onClick={exportClosedTradesCsv}>
@@ -1469,102 +1420,332 @@ export default function WalletAutoTab({
                 {closedPositions.length === 0 ? 'لا توجد صفقات مغلقة بعد.' : 'لا توجد صفقات مطابقة للفلتر.'}
               </div>
             ) : (
-              <div className="tblw">
-                <table className="tbl">
-                  <thead>
-                    <tr>
-                      <th>التاريخ</th>
-                      <th>الرمز</th>
-                      <th>النوع</th>
-                      <th>الدخول</th>
-                      <th>الخروج</th>
-                      <th>التمويل</th>
-                      <th>الرسوم</th>
-                      <th>الصافي $</th>
-                      <th>R</th>
-                      <th>النتيجة</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredClosed.map((t) => (
-                      <tr key={t.id} className="click" onClick={() => onOpenChart(t.symbol)}>
-                        <td className="dim">{fmtDt(t.closedAt || t.openedAt)}</td>
-                        <td>
+              <>
+                <div className="cx-mobile-list md:hidden">
+                  {filteredClosed.map((t) => (
+                    <div
+                      key={t.id}
+                      className="cx-mobile-row"
+                      onClick={() => onOpenChart(t.symbol)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <div className="row sb">
+                        <div className="row" style={{ gap: 6 }}>
                           <span className="sym">{shortSym(t.symbol)}</span>
-                        </td>
-                        <td>
                           <span className={`b ${t.side === 'LONG' ? 'b-long' : 'b-short'}`}>
                             {t.side} {t.leverage}x
                           </span>
-                        </td>
-                        <td className="num">{fmtP(t.entryPrice, t.meta?.tick)}</td>
-                        <td className="num">
-                          {t.exitPrice != null ? fmtP(t.exitPrice, t.meta?.tick) : '—'}
-                        </td>
-                        <td className={`num ${clsPnL(t.fundingUsdt)}`}>
-                          {t.fundingUsdt >= 0 ? '+' : ''}
-                          {t.fundingUsdt.toFixed(2)}$
-                        </td>
-                        <td className="num neg">
-                          -{(t.feesUsdt + t.slippageUsdt).toFixed(2)}$
-                        </td>
-                        <td className={`num ${clsPnL(t.netPnlUsdt)}`}>
+                        </div>
+                        <span className={`num ${clsPnL(t.netPnlUsdt)}`} style={{ fontWeight: 700 }}>
                           {t.netPnlUsdt >= 0 ? '+' : ''}
                           {t.netPnlUsdt.toFixed(2)}$
-                        </td>
-                        <td className={`num ${clsPnL(t.rMultiple)}`}>
+                        </span>
+                      </div>
+                      <div className="row sb wrap hint num" style={{ marginTop: 4 }}>
+                        <span>
+                          {fmtP(t.entryPrice, t.meta?.tick)} → {t.exitPrice != null ? fmtP(t.exitPrice, t.meta?.tick) : '—'}
+                        </span>
+                        <span className={clsPnL(t.rMultiple)}>
                           {t.rMultiple != null
                             ? `${t.rMultiple >= 0 ? '+' : ''}${t.rMultiple.toFixed(2)}R`
                             : '—'}
-                        </td>
-                        <td className="out">{OUT_MAP[t.outcome || ''] || t.outcome || t.status}</td>
+                        </span>
+                      </div>
+                      <div className="row sb wrap hint" style={{ marginTop: 3 }}>
+                        <span className="num">{fmtDt(t.closedAt || t.openedAt)}</span>
+                        <span className="out">{OUT_MAP[t.outcome || ''] || t.outcome || t.status}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="tblw hidden md:block">
+                  <table className="tbl">
+                    <thead>
+                      <tr>
+                        <th>التاريخ</th>
+                        <th>الرمز</th>
+                        <th>النوع</th>
+                        <th>الدخول</th>
+                        <th>الخروج</th>
+                        <th>التمويل</th>
+                        <th>الرسوم</th>
+                        <th>الصافي $</th>
+                        <th>R</th>
+                        <th>النتيجة</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {filteredClosed.map((t) => (
+                        <tr key={t.id} className="click" onClick={() => onOpenChart(t.symbol)}>
+                          <td className="dim">{fmtDt(t.closedAt || t.openedAt)}</td>
+                          <td>
+                            <span className="sym">{shortSym(t.symbol)}</span>
+                          </td>
+                          <td>
+                            <span className={`b ${t.side === 'LONG' ? 'b-long' : 'b-short'}`}>
+                              {t.side} {t.leverage}x
+                            </span>
+                          </td>
+                          <td className="num">{fmtP(t.entryPrice, t.meta?.tick)}</td>
+                          <td className="num">
+                            {t.exitPrice != null ? fmtP(t.exitPrice, t.meta?.tick) : '—'}
+                          </td>
+                          <td className={`num ${clsPnL(t.fundingUsdt)}`}>
+                            {t.fundingUsdt >= 0 ? '+' : ''}
+                            {t.fundingUsdt.toFixed(2)}$
+                          </td>
+                          <td className="num neg">
+                            -{(t.feesUsdt + t.slippageUsdt).toFixed(2)}$
+                          </td>
+                          <td className={`num ${clsPnL(t.netPnlUsdt)}`}>
+                            {t.netPnlUsdt >= 0 ? '+' : ''}
+                            {t.netPnlUsdt.toFixed(2)}$
+                          </td>
+                          <td className={`num ${clsPnL(t.rMultiple)}`}>
+                            {t.rMultiple != null
+                              ? `${t.rMultiple >= 0 ? '+' : ''}${t.rMultiple.toFixed(2)}R`
+                              : '—'}
+                          </td>
+                          <td className="out">{OUT_MAP[t.outcome || ''] || t.outcome || t.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
 
-          <div className="card">
-            <h3>دفتر العمليات المالية (Idempotent Ledger)</h3>
+          <div className="card cx-card-purple">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <BookOpen size={16} color="var(--purple)" />
+              <h3 style={{ margin: 0 }}>دفتر العمليات المالية (Idempotent Ledger)</h3>
+            </div>
             {ledger.length === 0 ? (
               <div className="empty" style={{ padding: 14 }}>
                 لا توجد قيود مسجلة بعد.
               </div>
             ) : (
-              <div className="tblw">
-                <table className="tbl">
-                  <thead>
-                    <tr>
-                      <th>الوقت</th>
-                      <th>العملية</th>
-                      <th>الرمز</th>
-                      <th>المبلغ</th>
-                      <th>الرصيد بعد</th>
-                      <th>التفاصيل</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ledger.slice(0, 40).map((e) => (
-                      <tr key={e.id}>
-                        <td className="dim">{fmtDt(e.createdAt)}</td>
-                        <td className="num">{e.opType}</td>
-                        <td>{e.symbol ? <span className="sym">{shortSym(e.symbol)}</span> : '—'}</td>
-                        <td className={`num ${clsPnL(e.amountUsdt)}`}>
+              <>
+                <div className="cx-mobile-list md:hidden">
+                  {ledger.slice(0, 40).map((e) => (
+                    <div key={e.id} className="cx-mobile-row">
+                      <div className="row sb">
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="b b-good num">{e.opType}</span>
+                          {e.symbol && <span className="sym">{shortSym(e.symbol)}</span>}
+                        </div>
+                        <span className={`num ${clsPnL(e.amountUsdt)}`} style={{ fontWeight: 700 }}>
                           {e.amountUsdt >= 0 ? '+' : ''}
                           {e.amountUsdt.toFixed(2)}$
-                        </td>
-                        <td className="num">{e.balanceAfterUsdt.toFixed(2)}$</td>
-                        <td className="hint">{e.note}</td>
+                        </span>
+                      </div>
+                      <div className="row sb wrap hint num" style={{ marginTop: 4 }}>
+                        <span>{fmtDt(e.createdAt)}</span>
+                        <span>الرصيد: {e.balanceAfterUsdt.toFixed(2)}$</span>
+                      </div>
+                      {e.note && <div className="hint" style={{ marginTop: 3 }}>{e.note}</div>}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="tblw hidden md:block">
+                  <table className="tbl">
+                    <thead>
+                      <tr>
+                        <th>الوقت</th>
+                        <th>العملية</th>
+                        <th>الرمز</th>
+                        <th>المبلغ</th>
+                        <th>الرصيد بعد</th>
+                        <th>التفاصيل</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {ledger.slice(0, 40).map((e) => (
+                        <tr key={e.id}>
+                          <td className="dim">{fmtDt(e.createdAt)}</td>
+                          <td className="num">{e.opType}</td>
+                          <td>{e.symbol ? <span className="sym">{shortSym(e.symbol)}</span> : '—'}</td>
+                          <td className={`num ${clsPnL(e.amountUsdt)}`}>
+                            {e.amountUsdt >= 0 ? '+' : ''}
+                            {e.amountUsdt.toFixed(2)}$
+                          </td>
+                          <td className="num">{e.balanceAfterUsdt.toFixed(2)}$</td>
+                          <td className="hint">{e.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
+        );
+      })()}
+
+      {/* Neon Confirmation Modals */}
+      <NeonModal
+        open={confirmEmergency}
+        onClose={() => setConfirmEmergency(false)}
+        title="تأكيد الإيقاف الطارئ (Emergency Stop)"
+        subtitle="إجراء عاجل لحماية المحفظة التجريبية"
+        tone="red"
+        icon={<AlertOctagon size={19} />}
+        footer={
+          <>
+            <button type="button" className="btn sm" onClick={() => setConfirmEmergency(false)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn sm red"
+              disabled={saving}
+              onClick={handleEmergencyStop}
+            >
+              {saving ? 'جارٍ التنفيذ…' : 'تأكيد الإيقاف الطارئ وإغلاق الكل'}
+            </button>
+          </>
+        }
+      >
+        <div className="hint" style={{ lineHeight: 1.8 }}>
+          سيتم إيقاف المحرك الآلي فوراً وتحويل التنفيذ إلى MANUAL، وإغلاق جميع المراكز التجريبية
+          المفتوحة والأوامر المعلقة عند السعر المرجعي الحالي.
+        </div>
+      </NeonModal>
+
+      <NeonModal
+        open={confirmResetTop}
+        onClose={() => setConfirmResetTop(false)}
+        title="إعادة ضبط المحاكاة التجريبية"
+        subtitle="إعادة تعيين رصيد Paper Wallet والمراكز"
+        tone="gold"
+        icon={<RotateCcw size={19} />}
+        footer={
+          <>
+            <button type="button" className="btn sm" onClick={() => setConfirmResetTop(false)}>
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn sm red"
+              disabled={saving}
+              onClick={() =>
+                handleResetWallet(
+                  archiveOnReset,
+                  capitalDraft && Number(capitalDraft) >= 10 ? Number(capitalDraft) : undefined
+                )
+              }
+            >
+              {saving ? 'جارٍ التنفيذ…' : 'تأكيد إعادة ضبط المحاكاة'}
+            </button>
+          </>
+        }
+      >
+        <div className="hint" style={{ lineHeight: 1.8, marginBottom: 12 }}>
+          سيتم إعادة تصفير المراكز المفتوحة وضبط الرصيد على{' '}
+          <b className="num cy">
+            {capitalDraft && Number(capitalDraft) >= 10
+              ? Number(capitalDraft).toFixed(0)
+              : (wallet?.initialBalanceUsdt ?? 10000).toFixed(0)}{' '}
+            USDT
+          </b>
+          .
+        </div>
+        <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            style={{ width: 'auto' }}
+            checked={archiveOnReset}
+            onChange={(e) => setArchiveOnReset(e.target.checked)}
+          />
+          <span>أرشفة السجل السابق بدلاً من حذفه</span>
+        </label>
+      </NeonModal>
+
+      <NeonModal
+        open={confirmResetSettings}
+        onClose={() => setConfirmResetSettings(false)}
+        title="تأكيد إعادة ضبط المحفظة التجريبية"
+        subtitle="سيتم أرشفة السجل السابق وإعادة الرصيد الافتراضي"
+        tone="red"
+        icon={<AlertTriangle size={19} />}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setConfirmResetSettings(false)}
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn sm red"
+              disabled={saving}
+              onClick={() => handleResetWallet(true)}
+            >
+              {saving ? 'جارٍ التنفيذ…' : 'تأكيد إعادة الضبط مع الأرشفة'}
+            </button>
+          </>
+        }
+      >
+        <div className="hint" style={{ lineHeight: 1.8 }}>
+          سيتم إغلاق أي مراكز تجريبية حالية وأرشفة جولة المحاكاة السابقة قبل بدء جولة جديدة برأس
+          المال الافتراضي.
+        </div>
+      </NeonModal>
+
+      {(() => {
+        const target = confirmCloseId
+          ? openPositions.find((p) => p.id === confirmCloseId) || null
+          : null;
+        return (
+          <NeonModal
+            open={Boolean(target)}
+            onClose={() => setConfirmCloseId(null)}
+            title={
+              target?.status === 'PENDING'
+                ? `إلغاء الأمر المعلق — ${target ? shortSym(target.symbol) : ''}`
+                : `إغلاق المركز التجريبي — ${target ? shortSym(target.symbol) : ''}`
+            }
+            subtitle="تنفيذ فوري على المحفظة التجريبية عند سعر Mark"
+            tone="red"
+            icon={<AlertTriangle size={18} />}
+            footer={
+              <>
+                <button type="button" className="btn sm" onClick={() => setConfirmCloseId(null)}>
+                  تراجع
+                </button>
+                <button
+                  type="button"
+                  className="btn sm red"
+                  disabled={!target || closingId === target.id}
+                  onClick={async () => {
+                    if (!target) return;
+                    await handleClosePos(target);
+                    setConfirmCloseId(null);
+                  }}
+                >
+                  {target && closingId === target.id
+                    ? 'جارٍ التنفيذ…'
+                    : target?.status === 'PENDING'
+                      ? 'تأكيد إلغاء الأمر'
+                      : 'تأكيد الإغلاق عند Mark'}
+                </button>
+              </>
+            }
+          >
+            {target && (
+              <div className="hint" style={{ lineHeight: 1.8 }}>
+                سيتم {target.status === 'PENDING' ? 'إلغاء الأمر المعلق' : 'إغلاق المركز'}{' '}
+                <b className="num">{target.symbol}</b> ({target.side} {target.leverage}x) عند السعر
+                المرجعي الحالي <b className="num cy">{fmtP(markMap[target.symbol] || target.entryPrice, target.meta?.tick)}</b>.
+              </div>
+            )}
+          </NeonModal>
         );
       })()}
     </div>

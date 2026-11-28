@@ -1,7 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowDownUp, Search, X } from 'lucide-react';
+import {
+  Activity,
+  ArrowDownUp,
+  ChevronLeft,
+  Flame,
+  Search,
+  Target,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { isN } from '@/shared/cx-engine/indicators';
 import {
   clsPnL,
@@ -75,19 +84,19 @@ export default function MarketTab({
     });
 
     return (
-      <div className="card">
+      <div className="card cx-card-cyan">
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row wrap" style={{ flex: 1 }}>
-            <div style={{ position: 'relative', maxWidth: 220, width: '100%' }}>
+            <div style={{ position: 'relative', maxWidth: 230, width: '100%' }}>
               <input
                 placeholder="بحث عن عملة…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                style={{ paddingInlineStart: 28 }}
+                style={{ paddingInlineStart: 32 }}
               />
               <Search
-                size={13}
-                style={{ position: 'absolute', insetInlineStart: 9, top: 12, color: 'var(--tx3)' }}
+                size={14}
+                style={{ position: 'absolute', insetInlineStart: 10, top: 13, color: 'var(--tx3)' }}
               />
             </div>
             <div className="chips" style={{ flex: 1 }}>
@@ -111,7 +120,33 @@ export default function MarketTab({
           </div>
           <span className="b b-pend">بيانات محفوظة (دون اتصال)</span>
         </div>
-        <div className="tblw">
+
+        <div className="cx-mobile-list md:hidden">
+          {off.map((r) => (
+            <div key={r.sym} className="cx-mobile-row" onClick={() => onOpenChart(r.sym)}>
+              <div className="row sb">
+                <span className="row" style={{ gap: 6 }}>
+                  <span className="sym" style={{ fontWeight: 800, fontSize: 14 }}>
+                    {shortSym(r.sym)}
+                  </span>
+                  {r.dir ? (
+                    <span className={`b ${r.dir > 0 ? 'b-long' : 'b-short'}`}>
+                      {r.dir > 0 ? 'LONG' : 'SHORT'}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="num" style={{ fontWeight: 700 }}>{fmtP(r.price)}</span>
+              </div>
+              <div className="row sb" style={{ marginTop: 6, fontSize: 12 }}>
+                <span className={`num ${clsPnL(r.chg)}`}>{fmtPct(r.chg)}</span>
+                <span className="num mut">Score: {r.score ?? '—'}</span>
+                <span className="num dim">{fmtUsd(r.vol)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="tblw hidden md:block">
           <table className="tbl">
             <thead>
               <tr>
@@ -161,7 +196,6 @@ export default function MarketTab({
 
   const btcCtx = engine.getBtcContext();
 
-  // Market breadth metrics across entire scanned universe
   const upCount = readyRows.filter((r) => (r.chg || 0) > 0).length;
   const dnCount = readyRows.filter((r) => (r.chg || 0) < 0).length;
   const avgChg = readyRows.length
@@ -210,31 +244,54 @@ export default function MarketTab({
 
   return (
     <div>
-      {/* Market Breadth Summary */}
+      {/* Market Breadth Summary — Neon Bento Grid */}
       <div className="grid g4" style={{ marginBottom: 12 }}>
-        <div className="tile">
-          <div className="l">اتساع السوق (صاعد / هابط)</div>
-          <div className="v" style={{ fontSize: 14 }}>
-            <span className="pos">{upCount}↑</span> / <span className="neg">{dnCount}↓</span>
-            <span className={`dim`} style={{ marginInlineStart: 6, fontSize: 11.5 }}>
+        <div className="cx-kpi-box cx-card-cyan">
+          <div className="cx-kpi-head">
+            <Activity size={15} color="#00e5ff" />
+            <span>اتساع السوق</span>
+          </div>
+          <div className="v num" style={{ fontSize: 15, fontWeight: 700, textAlign: 'center' }}>
+            <span className="pos">{upCount}↑</span> / <span className="neg">{dnCount}↓</span>{' '}
+            <span className="dim" style={{ fontSize: 11.5 }}>
               ({fmtPct(avgChg, 1)})
             </span>
           </div>
         </div>
-        <div className="tile">
-          <div className="l">فرص جاهزة (GOOD+)</div>
-          <div className="v cy">{readySignalsCount}</div>
+
+        <div className="cx-kpi-box cx-card-green">
+          <div className="cx-kpi-head">
+            <Target size={15} color="#00ff88" />
+            <span>فرص جاهزة (GOOD+)</span>
+          </div>
+          <div className="cx-kpi-val" style={{ color: '#00ff88', fontSize: 22 }}>
+            {readySignalsCount}
+          </div>
         </div>
-        <div className="tile">
-          <div className="l">انضغاط / انفجار TTM</div>
-          <div className="v gold">{ttmCount}</div>
+
+        <div className="cx-kpi-box cx-card-gold">
+          <div className="cx-kpi-head">
+            <Flame size={15} color="#ffd700" />
+            <span style={{ color: '#ffd700' }}>انضغاط / انفجار TTM</span>
+          </div>
+          <div className="cx-kpi-val" style={{ color: '#ffd700', fontSize: 22 }}>
+            {ttmCount}
+          </div>
         </div>
-        <div className="tile">
-          <div className="l">أكبر حركة 24س</div>
-          <div className="v" style={{ fontSize: 13.5 }}>
+
+        <div
+          className="cx-kpi-box cx-card-purple"
+          style={{ cursor: topMover ? 'pointer' : 'default' }}
+          onClick={() => topMover && onOpenChart(topMover.sym)}
+        >
+          <div className="cx-kpi-head">
+            <TrendingUp size={15} color="#c084fc" />
+            <span>أكبر حركة 24س</span>
+          </div>
+          <div className="v num" style={{ fontSize: 14.5, fontWeight: 800, textAlign: 'center' }}>
             {topMover ? (
               <>
-                {shortSym(topMover.sym)}{' '}
+                <span style={{ color: '#fff' }}>{shortSym(topMover.sym)}</span>{' '}
                 <span className={clsPnL(topMover.chg)}>{fmtPct(topMover.chg, 1)}</span>
               </>
             ) : (
@@ -244,19 +301,19 @@ export default function MarketTab({
         </div>
       </div>
 
-      <div className="card">
-        <div className="row sb wrap" style={{ marginBottom: 8 }}>
-          <div className="row wrap" style={{ flex: 1 }}>
-            <div style={{ position: 'relative', maxWidth: 210, width: '100%' }}>
+      <div className="card cx-card-cyan">
+        <div className="row sb wrap" style={{ marginBottom: 10 }}>
+          <div className="row wrap" style={{ flex: 1, gap: 8 }}>
+            <div style={{ position: 'relative', maxWidth: 230, width: '100%' }}>
               <input
                 placeholder="بحث عن عملة…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                style={{ paddingInlineStart: 28, paddingInlineEnd: query ? 28 : 10 }}
+                style={{ paddingInlineStart: 32, paddingInlineEnd: query ? 30 : 10 }}
               />
               <Search
-                size={13}
-                style={{ position: 'absolute', insetInlineStart: 9, top: 12, color: 'var(--tx3)' }}
+                size={14}
+                style={{ position: 'absolute', insetInlineStart: 10, top: 13, color: 'var(--tx3)' }}
               />
               {query && (
                 <button
@@ -271,10 +328,11 @@ export default function MarketTab({
                     color: 'var(--tx2)',
                   }}
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </button>
               )}
             </div>
+
             <div className="chips">
               {(
                 [
@@ -300,11 +358,12 @@ export default function MarketTab({
                 onClick={() => setSortAsc((v) => !v)}
                 title="عكس الترتيب"
               >
-                <ArrowDownUp size={11} style={{ display: 'inline', marginInlineEnd: 3 }} />
-                {sortAsc ? 'تصاعدي' : 'تنازلي'}
+                <ArrowDownUp size={12} />
+                <span>{sortAsc ? 'تصاعدي' : 'تنازلي'}</span>
               </button>
             </div>
           </div>
+
           {btcCtx && (
             <span
               className={`b ${
@@ -323,12 +382,12 @@ export default function MarketTab({
         </div>
 
         {/* Quick Category Filters */}
-        <div className="chips" style={{ marginBottom: 10 }}>
+        <div className="chips" style={{ marginBottom: 12 }}>
           {(
             [
               ['all', `الكل (${readyRows.length})`],
               ['ready', 'فرص GOOD+'],
-              ['fav', 'المفضلة'],
+              ['fav', 'المفضلة ★'],
               ['long', 'LONG'],
               ['short', 'SHORT'],
               ['ttm', 'انضغاط TTM'],
@@ -346,15 +405,15 @@ export default function MarketTab({
         </div>
 
         {sortedRows.length === 0 ? (
-          <div className="empty" style={{ padding: 20 }}>
+          <div className="empty" style={{ padding: 24 }}>
             {readyRows.length === 0
               ? 'جارٍ تحميل بيانات السوق من Binance…'
               : 'لا توجد عملات تطابق البحث أو الفلتر الحالي.'}
             {readyRows.length > 0 && (
-              <div style={{ marginTop: 10 }}>
+              <div style={{ marginTop: 12 }}>
                 <button
                   type="button"
-                  className="btn sm"
+                  className="btn sm pri"
                   onClick={() => {
                     setQuery('');
                     setQuickFilter('all');
@@ -366,114 +425,198 @@ export default function MarketTab({
             )}
           </div>
         ) : (
-          <div className="tblw">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>الرمز</th>
-                  <th>السعر</th>
-                  <th>24س</th>
-                  <th>الدرجة</th>
-                  <th>الاتجاه</th>
-                  <th>RSI {tfs.trigger}</th>
-                  <th>Funding</th>
-                  <th>OI 4س</th>
-                  <th>النظام</th>
-                  <th>الحجم 24س</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedRows.map((r) => {
-                  const R = r.report;
-                  const D = R?.deriv;
-                  const rs = R ? R.state.trigger : null;
-                  return (
-                    <tr key={r.sym} className="click" onClick={() => onOpenChart(r.sym)}>
-                      <td>
-                        <span className="sym">{shortSym(r.sym)}</span>
-                        {favSet.has(r.sym) && (
-                          <span className="gold" style={{ marginInlineStart: 4, fontSize: 10 }}>
-                            ★
-                          </span>
-                        )}
-                      </td>
-                      <td className="num">{fmtP(r.price, r.meta.tick)}</td>
-                      <td className={`num ${clsPnL(r.chg)}`}>{fmtPct(r.chg)}</td>
-                      <td>
-                        {R ? (
-                          <>
-                            <span className="num" style={{ color: scoreColor(R.score) }}>
-                              {R.score}
-                            </span>{' '}
-                            {R.tier !== 'NONE' && (
-                              <span
-                                className={`b b-${
-                                  R.tier === 'STRONG' ? 'strong' : R.tier === 'GOOD' ? 'good' : 'watch'
-                                }`}
-                              >
-                                {R.tier}
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <span className="dim">…</span>
-                        )}
-                      </td>
-                      <td>
+          <>
+            {/* Mobile-First Compact Coin Cards */}
+            <div className="cx-mobile-list md:hidden">
+              {sortedRows.map((r) => {
+                const R = r.report;
+                const rs = R ? R.state.trigger : null;
+                return (
+                  <div
+                    key={r.sym}
+                    className="cx-mobile-row"
+                    onClick={() => onOpenChart(r.sym)}
+                    style={{
+                      borderColor:
+                        R && (R.tier === 'STRONG' || R.tier === 'GOOD')
+                          ? R.dir > 0
+                            ? 'rgba(0, 255, 136, 0.48)'
+                            : 'rgba(255, 45, 85, 0.48)'
+                          : undefined,
+                    }}
+                  >
+                    <div className="row sb">
+                      <div className="row" style={{ gap: 6 }}>
+                        <span className="sym" style={{ fontWeight: 800, fontSize: 15, color: '#fff' }}>
+                          {shortSym(r.sym)}
+                        </span>
+                        {favSet.has(r.sym) && <span className="gold">★</span>}
                         {R && R.dir ? (
                           <span className={`b ${R.dir > 0 ? 'b-long' : 'b-short'}`}>
                             {R.dir > 0 ? 'LONG' : 'SHORT'}
                           </span>
-                        ) : (
-                          <span className="dim">—</span>
+                        ) : null}
+                        {R && R.tier !== 'NONE' && (
+                          <span
+                            className={`b b-${
+                              R.tier === 'STRONG' ? 'strong' : R.tier === 'GOOD' ? 'good' : 'watch'
+                            }`}
+                          >
+                            {R.tier}
+                          </span>
                         )}
-                      </td>
-                      <td
-                        className={`num ${
-                          rs && rs.rsi > 70 ? 'neg' : rs && rs.rsi < 30 ? 'pos' : ''
-                        }`}
-                      >
-                        {rs ? fmtNum(rs.rsi, 0) : '—'}
-                      </td>
-                      <td
-                        className={`num ${
-                          isN(r.funding)
-                            ? r.funding > 0.0004
-                              ? 'neg'
-                              : r.funding < -0.0004
-                                ? 'pos'
-                                : ''
-                            : ''
-                        }`}
-                      >
-                        {isN(r.funding) ? `${(r.funding * 100).toFixed(4)}%` : '—'}
-                      </td>
-                      <td className={`num ${D ? clsPnL(D.oiChg4h) : ''}`}>
-                        {D && isN(D.oiChg4h) ? fmtPct(D.oiChg4h) : <span className="dim">—</span>}
-                      </td>
-                      <td>
-                        {R
-                          ? `${REG_MAP[R.regime.type] || ''}${
-                              R.regime.squeezeFired
-                                ? ' · انفجار TTM!'
-                                : R.regime.ttmSqueeze
-                                  ? ' · TTM'
-                                  : R.regime.squeeze
-                                    ? ' · انضغاط'
-                                    : ''
-                            }`
-                          : ''}
-                      </td>
-                      <td className="num dim">{fmtUsd(r.vol)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                      <div className="row" style={{ gap: 6 }}>
+                        <span className="num" style={{ fontWeight: 700, fontSize: 14 }}>
+                          {fmtP(r.price, r.meta.tick)}
+                        </span>
+                        <ChevronLeft size={14} color="var(--cyan)" />
+                      </div>
+                    </div>
+
+                    <div className="row sb wrap" style={{ marginTop: 7, fontSize: 11.5, gap: 6 }}>
+                      <span className={`num ${clsPnL(r.chg)}`} style={{ fontWeight: 700 }}>
+                        24h: {fmtPct(r.chg)}
+                      </span>
+                      <span>
+                        الدرجة:{' '}
+                        <strong className="num" style={{ color: R ? scoreColor(R.score) : 'var(--tx2)' }}>
+                          {R ? R.score : '—'}
+                        </strong>
+                      </span>
+                      <span className="num mut">
+                        RSI: {rs ? fmtNum(rs.rsi, 0) : '—'}
+                      </span>
+                      <span className="num dim">Vol: {fmtUsd(r.vol)}</span>
+                    </div>
+                    {R && (
+                      <div className="hint" style={{ marginTop: 4, fontSize: 11 }}>
+                        {REG_MAP[R.regime.type] || ''}
+                        {R.regime.squeezeFired
+                          ? ' · انفجار TTM!'
+                          : R.regime.ttmSqueeze
+                            ? ' · TTM'
+                            : R.regime.squeeze
+                              ? ' · انضغاط'
+                              : ''}
+                        {isN(r.funding) ? ` · تمويل ${(r.funding * 100).toFixed(4)}%` : ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Full Institutional Table */}
+            <div className="tblw hidden md:block">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>الرمز</th>
+                    <th>السعر</th>
+                    <th>24س</th>
+                    <th>الدرجة</th>
+                    <th>الاتجاه</th>
+                    <th>RSI {tfs.trigger}</th>
+                    <th>Funding</th>
+                    <th>OI 4س</th>
+                    <th>النظام</th>
+                    <th>الحجم 24س</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedRows.map((r) => {
+                    const R = r.report;
+                    const D = R?.deriv;
+                    const rs = R ? R.state.trigger : null;
+                    return (
+                      <tr key={r.sym} className="click" onClick={() => onOpenChart(r.sym)}>
+                        <td>
+                          <span className="sym">{shortSym(r.sym)}</span>
+                          {favSet.has(r.sym) && (
+                            <span className="gold" style={{ marginInlineStart: 4, fontSize: 10 }}>
+                              ★
+                            </span>
+                          )}
+                        </td>
+                        <td className="num">{fmtP(r.price, r.meta.tick)}</td>
+                        <td className={`num ${clsPnL(r.chg)}`}>{fmtPct(r.chg)}</td>
+                        <td>
+                          {R ? (
+                            <>
+                              <span className="num" style={{ color: scoreColor(R.score) }}>
+                                {R.score}
+                              </span>{' '}
+                              {R.tier !== 'NONE' && (
+                                <span
+                                  className={`b b-${
+                                    R.tier === 'STRONG' ? 'strong' : R.tier === 'GOOD' ? 'good' : 'watch'
+                                  }`}
+                                >
+                                  {R.tier}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="dim">…</span>
+                          )}
+                        </td>
+                        <td>
+                          {R && R.dir ? (
+                            <span className={`b ${R.dir > 0 ? 'b-long' : 'b-short'}`}>
+                              {R.dir > 0 ? 'LONG' : 'SHORT'}
+                            </span>
+                          ) : (
+                            <span className="dim">—</span>
+                          )}
+                        </td>
+                        <td
+                          className={`num ${
+                            rs && rs.rsi > 70 ? 'neg' : rs && rs.rsi < 30 ? 'pos' : ''
+                          }`}
+                        >
+                          {rs ? fmtNum(rs.rsi, 0) : '—'}
+                        </td>
+                        <td
+                          className={`num ${
+                            isN(r.funding)
+                              ? r.funding > 0.0004
+                                ? 'neg'
+                                : r.funding < -0.0004
+                                  ? 'pos'
+                                  : ''
+                              : ''
+                          }`}
+                        >
+                          {isN(r.funding) ? `${(r.funding * 100).toFixed(4)}%` : '—'}
+                        </td>
+                        <td className={`num ${D ? clsPnL(D.oiChg4h) : ''}`}>
+                          {D && isN(D.oiChg4h) ? fmtPct(D.oiChg4h) : <span className="dim">—</span>}
+                        </td>
+                        <td>
+                          {R
+                            ? `${REG_MAP[R.regime.type] || ''}${
+                                R.regime.squeezeFired
+                                  ? ' · انفجار TTM!'
+                                  : R.regime.ttmSqueeze
+                                    ? ' · TTM'
+                                    : R.regime.squeeze
+                                      ? ' · انضغاط'
+                                      : ''
+                              }`
+                            : ''}
+                        </td>
+                        <td className="num dim">{fmtUsd(r.vol)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
-        <div className="hint" style={{ marginTop: 8 }}>
-          OI يظهر للمرشحين الأقوى فقط (توفيراً لحدود الطلبات). اضغط أي صف للتحليل الكامل.
+        <div className="hint" style={{ marginTop: 10 }}>
+          OI يظهر للمرشحين الأقوى فقط (توفيراً لحدود الطلبات). اضغط أي عملة لفتح التحليل والرسم البياني الكامل.
         </div>
       </div>
     </div>

@@ -16,6 +16,7 @@ import {
   PlayCircle,
   RefreshCw,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Star,
   Target,
@@ -24,6 +25,7 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
+import NeonModal from './NeonModal';
 import { MODES } from '@/shared/cx-engine/analyzer';
 import { isN, TF_MS } from '@/shared/cx-engine/indicators';
 import { sizePosition } from '@/shared/cx-engine/planner';
@@ -311,7 +313,10 @@ export default function SignalsTab({
     });
 
     return (
-      <div key={s.id} className={`card cx-card-cyan sig ${L ? 'long' : 'short'}`}>
+      <div
+        key={s.id}
+        className={`card sig ${L ? 'long cx-card-green' : 'short cx-card-red'}`}
+      >
         <div className="head">
           <div
             className="ring"
@@ -576,40 +581,15 @@ export default function SignalsTab({
 
         <div className="row wrap" style={{ marginTop: 12 }}>
           {tradingMode === 'LIVE' && onExecuteLive ? (
-            confirmLiveSigId === s.id ? (
-              <div className="row" style={{ gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn sm red"
-                  disabled={executingId === s.id}
-                  onClick={async () => {
-                    setExecutingId(s.id);
-                    try {
-                      await onExecuteLive(s.sym, s.evalSnapshot);
-                      setConfirmLiveSigId(null);
-                    } finally {
-                      setExecutingId(null);
-                    }
-                  }}
-                >
-                  <PlayCircle size={13} />
-                  <span>{executingId === s.id ? 'جارٍ الإرسال للمنصة…' : 'تأكيد تنفيذ LIVE حقيقي'}</span>
-                </button>
-                <button type="button" className="btn sm" onClick={() => setConfirmLiveSigId(null)}>
-                  إلغاء
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn sm red"
-                disabled={executingId === s.id}
-                onClick={() => setConfirmLiveSigId(s.id)}
-              >
-                <PlayCircle size={13} />
-                <span>تنفيذ حقيقي (LIVE)</span>
-              </button>
-            )
+            <button
+              type="button"
+              className="btn sm red"
+              disabled={executingId === s.id}
+              onClick={() => setConfirmLiveSigId(s.id)}
+            >
+              <PlayCircle size={13} />
+              <span>تنفيذ حقيقي (LIVE)</span>
+            </button>
           ) : activePaper ? (
             <button type="button" className="btn sm pri" onClick={() => onOpenWallet?.()}>
               <Wallet size={13} />
@@ -1291,6 +1271,69 @@ export default function SignalsTab({
         إشارات تحليلية وتداول تجريبي (Paper Trading) بدون أموال حقيقية — راجع صفحة «الأداء»
         لنتائج الإشارات الفعلية والباكتيست المحسّن قبل أي استخدام بمال حقيقي.
       </div>
+
+      {/* LIVE Signal Execution Confirmation Modal */}
+      {(() => {
+        const targetSig = confirmLiveSigId ? live.find((x) => x.id === confirmLiveSigId) || null : null;
+        return (
+          <NeonModal
+            open={Boolean(targetSig)}
+            onClose={() => setConfirmLiveSigId(null)}
+            title="تأكيد إرسال أمر تداول حقيقي (LIVE)"
+            subtitle={targetSig ? `${shortSym(targetSig.sym)} · ${targetSig.dir > 0 ? 'LONG' : 'SHORT'}` : ''}
+            icon={<ShieldAlert size={19} />}
+            tone="red"
+            maxWidth={440}
+            footer={
+              targetSig && (
+                <>
+                  <button type="button" className="btn" onClick={() => setConfirmLiveSigId(null)}>
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    className="btn red"
+                    disabled={executingId === targetSig.id}
+                    onClick={async () => {
+                      setExecutingId(targetSig.id);
+                      try {
+                        await onExecuteLive?.(targetSig.sym, targetSig.evalSnapshot);
+                        setConfirmLiveSigId(null);
+                      } finally {
+                        setExecutingId(null);
+                      }
+                    }}
+                  >
+                    <PlayCircle size={15} />
+                    <span>{executingId === targetSig.id ? 'جارٍ الإرسال للمنصة…' : 'تأكيد تنفيذ LIVE الآن'}</span>
+                  </button>
+                </>
+              )
+            }
+          >
+            {targetSig && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
+                  <div className="hint" style={{ color: '#ffd5de' }}>
+                    سيتم إرسال أمر حقيقي فعلي إلى المنصة المربوطة بحسابك مع وقف خسارة محمي عند{' '}
+                    <strong className="num">{fmtP(targetSig.stopCur || targetSig.stop, targetSig.tick)}</strong>.
+                  </div>
+                </div>
+                <div className="grid g2" style={{ gap: 8 }}>
+                  <div className="tile">
+                    <div className="l">الدخول</div>
+                    <div className="v num">{fmtP(targetSig.entry, targetSig.tick)}</div>
+                  </div>
+                  <div className="tile">
+                    <div className="l">الدرجة</div>
+                    <div className="v num">{targetSig.score} ({targetSig.tier})</div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </NeonModal>
+        );
+      })()}
     </div>
   );
 }

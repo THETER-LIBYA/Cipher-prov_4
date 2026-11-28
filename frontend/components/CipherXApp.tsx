@@ -5,14 +5,20 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  CheckCircle2,
   ChevronDown,
   Clock,
+  Coins,
+  Cpu,
   LineChart,
   Menu,
+  Server,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Wallet,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -44,6 +50,7 @@ import { checkWebPushSubscribed, useOnlineStatus } from '@/frontend/client/use-p
 import ActivationGate from './ActivationGate';
 import ChartTab from './ChartTab';
 import MarketTab from './MarketTab';
+import NeonModal from './NeonModal';
 import NotificationsDrawer from './NotificationsDrawer';
 import PerformanceTab from './PerformanceTab';
 import { OfflineBanner, PWAInstallButton } from './PwaControls';
@@ -111,7 +118,9 @@ export default function CipherXApp() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [modePopoverOpen, setModePopoverOpen] = useState(false);
+  const [modeModalOpen, setModeModalOpen] = useState(false);
+  const [liveConfirmStep, setLiveConfirmStep] = useState(false);
+  const [modeSwitchBusy, setModeSwitchBusy] = useState(false);
   const [autoToggleBusy, setAutoToggleBusy] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
 
@@ -382,13 +391,67 @@ export default function CipherXApp() {
   const navigateTab = (tab: TabKey) => {
     setPage(tab);
     setDrawerOpen(false);
-    setModePopoverOpen(false);
+    setModeModalOpen(false);
+    setLiveConfirmStep(false);
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
   };
 
   const handleOpenChart = (sym: string) => {
     engine.setActive(sym);
     navigateTab('chart');
+  };
+
+  const handleSwitchTradingMode = async (target: 'PAPER' | 'LIVE') => {
+    if (modeSwitchBusy) return;
+    if (target === 'LIVE' && !liveConfirmStep) {
+      setLiveConfirmStep(true);
+      return;
+    }
+    setModeSwitchBusy(true);
+    try {
+      const res = await fetch('/api/live-trading', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          target === 'LIVE'
+            ? {
+                action: 'switch_mode',
+                targetMode: 'LIVE',
+                connectionId: liveSettings?.activeConnectionId,
+                confirmLive: true,
+              }
+            : {
+                action: 'switch_mode',
+                targetMode: 'PAPER',
+                keepOpenManaged: liveSettings?.manageOpenOnLiveOff ?? true,
+              }
+        ),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        addToast(
+          json?.error ||
+            (target === 'LIVE'
+              ? 'تعذر تفعيل LIVE — تأكد من اجتياز فحص الأمان في المحفظة'
+              : 'تعذر التحويل إلى PAPER'),
+          'bad'
+        );
+        return;
+      }
+      addToast(
+        target === 'LIVE'
+          ? 'تم تفعيل وضع التداول الحقيقي (LIVE) بنجاح'
+          : 'تم التحويل إلى الوضع التجريبي المعزول (PAPER) ✔',
+        target === 'LIVE' ? 'short' : 'info'
+      );
+      setModeModalOpen(false);
+      setLiveConfirmStep(false);
+      await refreshServerState();
+    } catch {
+      addToast('تعذر الاتصال بالخادم لتبديل وضع التداول', 'bad');
+    } finally {
+      setModeSwitchBusy(false);
+    }
   };
 
   const handleToggleAutoMode = async () => {
@@ -519,6 +582,9 @@ export default function CipherXApp() {
   const tfs = engine.tfs();
   const modeCfg = engine.getSettings().mode;
   const nLiveSignals = engine.getLiveSignals().length;
+  const readyCoins = engine.storeState.universe.filter((sym) => engine.rec(sym).ready).length;
+  const universeTotal = engine.storeState.universe.length || engine.getSettings().universe;
+  const engineRunning = scanPhase === 'ready' || workerState?.workerStatus === 'RUNNING';
   const openPaperCount = trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING').length;
   const openLiveCount = livePositions.filter(
     (p) =>
@@ -708,11 +774,25 @@ export default function CipherXApp() {
               <button
                 type="button"
                 className="cx-shield-btn"
-                onClick={() => navigateTab('wallet')}
+                style={
+                  activeTradingMode === 'LIVE'
+                    ? {
+                        borderColor: 'rgba(255,45,85,0.75)',
+                        background:
+                          'radial-gradient(circle at center, rgba(255,45,85,0.24), rgba(30,6,14,0.9))',
+                        color: '#ff6b85',
+                        boxShadow: '0 0 18px rgba(255,45,85,0.34)',
+                      }
+                    : undefined
+                }
+                onClick={() => {
+                  setLiveConfirmStep(false);
+                  setModeModalOpen(true);
+                }}
                 title="حماية الحساب والتحكم بين PAPER و LIVE"
-                aria-label="حماية الحساب"
+                aria-label="حماية الحساب والتحكم بالوضع"
               >
-                <ShieldCheck size={18} />
+                {activeTradingMode === 'LIVE' ? <ShieldAlert size={18} /> : <ShieldCheck size={18} />}
               </button>
               <button
                 type="button"
@@ -732,15 +812,18 @@ export default function CipherXApp() {
             <button
               type="button"
               className={activeTradingMode === 'LIVE' ? 'cx-pill-live' : 'cx-pill-paper'}
-              onClick={() => setModePopoverOpen((v) => !v)}
-              title="انقر لعرض خيارات وضع التداول"
+              onClick={() => {
+                setLiveConfirmStep(false);
+                setModeModalOpen(true);
+              }}
+              title="التبديل الآمن بين التداول التجريبي والحقيقي"
             >
               <span className="row" style={{ gap: 7 }}>
                 <BarChart3 size={16} />
                 <span className="cx-pill-en">{activeTradingMode}</span>
               </span>
               <span className="cx-pill-ar">
-                {activeTradingMode === 'LIVE' ? 'تداول حقيقي' : 'حساب تجريبي'}
+                {activeTradingMode === 'LIVE' ? 'تداول حقيقي' : 'تداول تجريبي'}
               </span>
               <ChevronDown size={14} />
             </button>
@@ -761,37 +844,41 @@ export default function CipherXApp() {
               </span>
               <ChevronDown size={14} />
             </button>
+          </div>
 
-            {modePopoverOpen && (
-              <div className="cx-mode-popover">
-                <div className="row sb" style={{ marginBottom: 8 }}>
-                  <strong style={{ fontSize: 13 }}>
-                    الوضع النشط: {activeTradingMode === 'LIVE' ? 'LIVE (حقيقي)' : 'PAPER (تجريبي)'}
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() => setModePopoverOpen(false)}
-                  >
-                    إغلاق
-                  </button>
-                </div>
-                <div className="hint" style={{ marginBottom: 10 }}>
-                  {activeTradingMode === 'LIVE'
-                    ? 'الأوامر تُنفذ على المنصة المربوطة بعد اجتياز فحص الأمان وحماية وقف الخسارة.'
-                    : 'الحساب التجريبي معزول بالكامل ولا يرسل أي أوامر حقيقية للمنصة.'}
-                </div>
-                <button
-                  type="button"
-                  className="btn pri"
-                  style={{ width: '100%' }}
-                  onClick={() => navigateTab('wallet')}
-                >
-                  <ShieldCheck size={15} />
-                  <span>فتح لوحة المحفظة والتبديل الآمن</span>
-                </button>
-              </div>
-            )}
+          {/* Mandatory Persistent Top Control Telemetry Strip */}
+          <div className="cx-top-telemetry" aria-label="حالة النظام المباشرة">
+            <div className="cx-tel-item" title="الإطار الزمني الحالي">
+              <Zap size={12} color="#ffd700" style={{ flexShrink: 0 }} />
+              <span>الإطار</span>
+              <span className="cx-tel-val cy">{tfs.trigger}</span>
+            </div>
+
+            <div
+              className={`cx-tel-item ${activeTradingMode === 'LIVE' ? 'is-live' : 'is-paper'}`}
+              title="عزل كامل بين المحفظة التجريبية والحقيقية"
+            >
+              <Cpu size={12} style={{ flexShrink: 0 }} />
+              <span className="cx-tel-val">
+                {isAutoExecution ? 'آلي' : 'يدوي'} · {activeTradingMode}
+              </span>
+            </div>
+
+            <div className="cx-tel-item" title="عدد العملات تحت المسح">
+              <Coins size={12} color="#ffd700" style={{ flexShrink: 0 }} />
+              <span className="cx-tel-val">
+                {readyCoins || universeTotal} عملة
+              </span>
+            </div>
+
+            <div className="cx-tel-item" title="حالة الاتصال والمحرك">
+              <Server size={12} color="#00e5ff" style={{ flexShrink: 0 }} />
+              <span className="cx-tel-val">REST/WS</span>
+              <span className={`dot ${wsCls || restCls || 'warn'}`} />
+              <span style={{ fontSize: 10.5, color: engineRunning ? '#00ff88' : '#ffb86c' }}>
+                {scanBusy ? 'يمسح' : engineRunning ? 'يعمل' : 'تهيئة'}
+              </span>
+            </div>
           </div>
 
           <div className="progress">
@@ -993,6 +1080,148 @@ export default function CipherXApp() {
         onMarkAllRead={handleMarkAllRead}
         onTestPush={handleTestPush}
       />
+
+      {/* Unified PAPER / LIVE Mode Switch & Confirmation Modal */}
+      <NeonModal
+        open={modeModalOpen}
+        onClose={() => {
+          setModeModalOpen(false);
+          setLiveConfirmStep(false);
+        }}
+        title={
+          liveConfirmStep
+            ? 'تأكيد نهائي لتفعيل التداول الحقيقي (LIVE)'
+            : 'إدارة وضع التداول — PAPER مقابل LIVE'
+        }
+        subtitle="فصل صارم بين المحفظة التجريبية وأموال المنصة الحقيقية"
+        icon={
+          activeTradingMode === 'LIVE' || liveConfirmStep ? (
+            <ShieldAlert size={19} />
+          ) : (
+            <ShieldCheck size={19} />
+          )
+        }
+        tone={activeTradingMode === 'LIVE' || liveConfirmStep ? 'red' : 'green'}
+        maxWidth={500}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setModeModalOpen(false);
+                setLiveConfirmStep(false);
+              }}
+            >
+              إغلاق
+            </button>
+            <button
+              type="button"
+              className="btn pri"
+              onClick={() => navigateTab('wallet')}
+            >
+              <Wallet size={15} />
+              <span>فتح لوحة المحفظة والمنصات</span>
+            </button>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="grid g2" style={{ gap: 10 }}>
+            <div
+              className={`card ${activeTradingMode === 'PAPER' ? 'cx-card-green' : ''}`}
+              style={{ marginBottom: 0, padding: 12 }}
+            >
+              <div className="row sb">
+                <span className="b b-open">PAPER</span>
+                {activeTradingMode === 'PAPER' && <span className="pos" style={{ fontSize: 11, fontWeight: 700 }}>نشط الآن</span>}
+              </div>
+              <div style={{ fontWeight: 700, marginTop: 6 }}>التداول التجريبي المعزول</div>
+              <div className="hint" style={{ marginTop: 4 }}>
+                محاكاة واقعية بدون أي أوامر على المنصة أو مخاطرة برأس المال الحقيقي.
+              </div>
+              {activeTradingMode === 'LIVE' && (
+                <button
+                  type="button"
+                  className="btn green sm"
+                  style={{ width: '100%', marginTop: 10 }}
+                  disabled={modeSwitchBusy}
+                  onClick={() => handleSwitchTradingMode('PAPER')}
+                >
+                  تحويل آمن إلى PAPER
+                </button>
+              )}
+            </div>
+
+            <div
+              className={`card ${activeTradingMode === 'LIVE' ? 'cx-card-red' : ''}`}
+              style={{ marginBottom: 0, padding: 12 }}
+            >
+              <div className="row sb">
+                <span className="b b-short">LIVE</span>
+                {activeTradingMode === 'LIVE' && <span className="neg" style={{ fontSize: 11, fontWeight: 700 }}>نشط الآن</span>}
+              </div>
+              <div style={{ fontWeight: 700, marginTop: 6 }}>التداول الحقيقي بالمنصة</div>
+              <div className="hint" style={{ marginTop: 4 }}>
+                {activeConn
+                  ? `${activeConn.exchange.toUpperCase()} · ${activeConn.marketType}${activeConn.isTestnet ? ' (Testnet)' : ' (أموال حقيقية)'}`
+                  : 'يتطلب ربط منصة واجتياز فحص الأمان الكامل.'}
+              </div>
+              {activeTradingMode === 'PAPER' && (
+                <button
+                  type="button"
+                  className="btn red sm"
+                  style={{ width: '100%', marginTop: 10 }}
+                  disabled={modeSwitchBusy || !livePreFlight?.ready}
+                  onClick={() => handleSwitchTradingMode('LIVE')}
+                >
+                  {liveConfirmStep ? 'اضغط لتأكيد LIVE نهائياً' : 'طلب تفعيل LIVE'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {liveConfirmStep && activeTradingMode === 'PAPER' && (
+            <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
+              <div className="row" style={{ gap: 8, color: '#ff9eb0', marginBottom: 6 }}>
+                <AlertTriangle size={16} />
+                <strong>تنبيه إلزامي قبل التداول الحقيقي (LIVE)</strong>
+              </div>
+              <div className="hint" style={{ color: '#ffd5de' }}>
+                عند التفعيل سيتم تنفيذ الأوامر الفعلية على حسابك المربوط في المنصة برأس مال حقيقي وبحماية SL/TP الخلفية. اضغط «اضغط لتأكيد LIVE نهائياً» للمتابعة.
+              </div>
+            </div>
+          )}
+
+          {livePreFlight && (
+            <div className="card cx-card-cyan" style={{ marginBottom: 0, padding: 12 }}>
+              <div className="row sb" style={{ marginBottom: 8 }}>
+                <strong style={{ fontSize: 12.5 }}>فحص جاهزية التداول الحقيقي (Pre-Flight)</strong>
+                <span className={`b ${livePreFlight.ready ? 'b-open' : 'b-pend'}`}>
+                  {livePreFlight.ready ? 'جاهز ✔' : 'غير مكتمل'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {livePreFlight.checks.slice(0, 6).map((chk) => (
+                  <div key={chk.key} className="row sb" style={{ fontSize: 11.5 }}>
+                    <span className="row" style={{ gap: 6 }}>
+                      {chk.ok ? (
+                        <CheckCircle2 size={13} color="var(--green)" />
+                      ) : (
+                        <XCircle size={13} color="var(--red)" />
+                      )}
+                      <span>{chk.label}</span>
+                    </span>
+                    <span className={chk.ok ? 'pos' : 'neg'}>
+                      {chk.ok ? 'اجتاز' : 'مطلوب'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </NeonModal>
     </>
   );
 }
