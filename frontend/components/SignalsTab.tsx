@@ -1268,8 +1268,8 @@ export default function SignalsTab({
       </div>
 
       <div className="hint" style={{ textAlign: 'center', margin: '8px 0' }}>
-        إشارات تحليلية وتداول تجريبي (Paper Trading) بدون أموال حقيقية — راجع صفحة «الأداء»
-        لنتائج الإشارات الفعلية والباكتيست المحسّن قبل أي استخدام بمال حقيقي.
+        إشارات تحليلية وتداول تجريبي افتراضي (PAPER) بدون أموال حقيقية — وفي وضع (LIVE) تُنفّذ الأوامر
+        فعلياً على المنصة المربوطة؛ راجع صفحة «الأداء» قبل أي تداول حقيقي.
       </div>
 
       {/* LIVE Signal Execution Confirmation Modal */}

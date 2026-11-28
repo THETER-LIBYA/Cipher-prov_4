@@ -1062,9 +1062,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             </div>
             <div className="row wrap">
               <select
+                className="cx-inline-ctrl"
                 value={btSym}
                 onChange={(e) => setBtSym(e.target.value)}
-                style={{ maxWidth: 160 }}
+                style={{ minWidth: 130, maxWidth: 170 }}
               >
                 {uni.map((s) => (
                   <option key={s} value={s}>
@@ -1073,9 +1074,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 ))}
               </select>
               <select
+                className="cx-inline-ctrl"
                 value={btDays}
                 onChange={(e) => setBtDays(Number(e.target.value))}
-                style={{ maxWidth: 130 }}
+                style={{ minWidth: 105, maxWidth: 135 }}
               >
                 {[14, 30, 60, 90, 120].map((d) => (
                   <option key={d} value={d}>

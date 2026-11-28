@@ -219,9 +219,10 @@ export default function ChartTab({
       <div className="card cx-card-cyan">
         <div className="row wrap" style={{ marginBottom: 12, gap: 8 }}>
           <select
+            className="cx-inline-ctrl"
             value={sym}
             onChange={(e) => engine.setActive(e.target.value)}
-            style={{ maxWidth: 165 }}
+            style={{ minWidth: 135, maxWidth: 175 }}
           >
             {symOptions.map((s) => (
               <option key={s} value={s}>
@@ -229,8 +230,9 @@ export default function ChartTab({
               </option>
             ))}
           </select>
-          <div className="row" style={{ gap: 6, flex: '1 1 180px', maxWidth: 250 }}>
+          <div className="row" style={{ gap: 6, flex: '1 1 180px', maxWidth: 260, minWidth: 0 }}>
             <input
+              className="cx-input-rtl"
               placeholder="رمز آخر مثل PEPE"
               value={customSym}
               onChange={(e) => setCustomSym(e.target.value)}
@@ -243,6 +245,7 @@ export default function ChartTab({
               className="btn sm pri"
               onClick={submitCustomSymbol}
               title="فتح الرمز"
+              style={{ flexShrink: 0 }}
             >
               <Search size={13} />
               <span>عرض</span>

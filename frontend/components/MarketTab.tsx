@@ -62,7 +62,7 @@ export default function MarketTab({
 
   if (readyRows.length === 0 && offlineMarket && offlineMarket.length > 0) {
     let off = offlineMarket;
-    if (query) off = off.filter((r) => r.sym.includes(query.trim().toUpperCase()));
+    if (query.trim()) off = off.filter((r) => r.sym.includes(query.trim().toUpperCase()));
     off = [...off].sort((a, b) => {
       const valA =
         sortBy === 'score'
@@ -85,40 +85,51 @@ export default function MarketTab({
 
     return (
       <div className="card cx-card-cyan">
-        <div className="row sb wrap" style={{ marginBottom: 10 }}>
-          <div className="row wrap" style={{ flex: 1 }}>
-            <div style={{ position: 'relative', maxWidth: 230, width: '100%' }}>
-              <input
-                placeholder="بحث عن عملة…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                style={{ paddingInlineStart: 32 }}
-              />
-              <Search
-                size={14}
-                style={{ position: 'absolute', insetInlineStart: 10, top: 13, color: 'var(--tx3)' }}
-              />
+        <div className="cx-mkt-toolbar">
+          <div className="cx-mkt-top">
+            <div className="cx-mkt-controls">
+              <div className="cx-search-wrap cx-mkt-search">
+                <input
+                  className="cx-input-rtl"
+                  placeholder="بحث عن عملة…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  style={{ paddingInlineStart: 34, paddingInlineEnd: query ? 36 : 12 }}
+                />
+                <Search size={14} className="cx-search-icon" />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="مسح البحث"
+                    onClick={() => setQuery('')}
+                    className="cx-search-clear"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div className="chips" style={{ flex: 1 }}>
+                {(
+                  [
+                    ['score', 'الدرجة'],
+                    ['vol', 'الحجم'],
+                    ['chg', 'التغير'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`chip ${sortBy === k ? 'on' : ''}`}
+                    onClick={() => toggleSort(k)}
+                  >
+                    {lbl} {sortBy === k ? (sortAsc ? '↑' : '↓') : ''}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="chips" style={{ flex: 1 }}>
-              {(
-                [
-                  ['score', 'الدرجة'],
-                  ['vol', 'الحجم'],
-                  ['chg', 'التغير'],
-                ] as const
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`chip ${sortBy === k ? 'on' : ''}`}
-                  onClick={() => toggleSort(k)}
-                >
-                  {lbl} {sortBy === k ? (sortAsc ? '↑' : '↓') : ''}
-                </button>
-              ))}
-            </div>
+            <span className="b b-pend">بيانات محفوظة (دون اتصال)</span>
           </div>
-          <span className="b b-pend">بيانات محفوظة (دون اتصال)</span>
         </div>
 
         <div className="cx-mobile-list md:hidden">
@@ -137,7 +148,7 @@ export default function MarketTab({
                 </span>
                 <span className="num" style={{ fontWeight: 700 }}>{fmtP(r.price)}</span>
               </div>
-              <div className="row sb" style={{ marginTop: 6, fontSize: 12 }}>
+              <div className="row sb wrap" style={{ marginTop: 6, fontSize: 12 }}>
                 <span className={`num ${clsPnL(r.chg)}`}>{fmtPct(r.chg)}</span>
                 <span className="num mut">Score: {r.score ?? '—'}</span>
                 <span className="num dim">{fmtUsd(r.vol)}</span>
@@ -244,37 +255,37 @@ export default function MarketTab({
 
   return (
     <div>
-      {/* Market Breadth Summary — Neon Bento Grid */}
-      <div className="grid g4" style={{ marginBottom: 12 }}>
+      {/* Market Breadth Summary — Unified Neon Bento Grid */}
+      <div className="cx-mkt-kpis">
         <div className="cx-kpi-box cx-card-cyan">
           <div className="cx-kpi-head">
-            <Activity size={15} color="#00e5ff" />
             <span>اتساع السوق</span>
+            <Activity size={15} color="#00e5ff" style={{ flexShrink: 0 }} />
           </div>
-          <div className="v num" style={{ fontSize: 15, fontWeight: 700, textAlign: 'center' }}>
-            <span className="pos">{upCount}↑</span> / <span className="neg">{dnCount}↓</span>{' '}
-            <span className="dim" style={{ fontSize: 11.5 }}>
-              ({fmtPct(avgChg, 1)})
-            </span>
+          <div className="cx-kpi-num">
+            <span className="pos">{upCount}↑</span> / <span className="neg">{dnCount}↓</span>
+            <div className="dim" style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>
+              متوسط {fmtPct(avgChg, 1)}
+            </div>
           </div>
         </div>
 
         <div className="cx-kpi-box cx-card-green">
           <div className="cx-kpi-head">
-            <Target size={15} color="#00ff88" />
-            <span>فرص جاهزة (GOOD+)</span>
+            <span>فرص GOOD+</span>
+            <Target size={15} color="#00ff88" style={{ flexShrink: 0 }} />
           </div>
-          <div className="cx-kpi-val" style={{ color: '#00ff88', fontSize: 22 }}>
+          <div className="cx-kpi-num" style={{ color: '#00ff88', fontSize: 24 }}>
             {readySignalsCount}
           </div>
         </div>
 
         <div className="cx-kpi-box cx-card-gold">
           <div className="cx-kpi-head">
-            <Flame size={15} color="#ffd700" />
-            <span style={{ color: '#ffd700' }}>انضغاط / انفجار TTM</span>
+            <span style={{ color: '#ffd700' }}>انضغاط TTM</span>
+            <Flame size={15} color="#ffd700" style={{ flexShrink: 0 }} />
           </div>
-          <div className="cx-kpi-val" style={{ color: '#ffd700', fontSize: 22 }}>
+          <div className="cx-kpi-num" style={{ color: '#ffd700', fontSize: 24 }}>
             {ttmCount}
           </div>
         </div>
@@ -285,14 +296,16 @@ export default function MarketTab({
           onClick={() => topMover && onOpenChart(topMover.sym)}
         >
           <div className="cx-kpi-head">
-            <TrendingUp size={15} color="#c084fc" />
             <span>أكبر حركة 24س</span>
+            <TrendingUp size={15} color="#c084fc" style={{ flexShrink: 0 }} />
           </div>
-          <div className="v num" style={{ fontSize: 14.5, fontWeight: 800, textAlign: 'center' }}>
+          <div className="cx-kpi-num">
             {topMover ? (
               <>
-                <span style={{ color: '#fff' }}>{shortSym(topMover.sym)}</span>{' '}
-                <span className={clsPnL(topMover.chg)}>{fmtPct(topMover.chg, 1)}</span>
+                <span style={{ color: '#fff', fontSize: 15 }}>{shortSym(topMover.sym)}</span>
+                <div className={clsPnL(topMover.chg)} style={{ fontSize: 13.5, marginTop: 2 }}>
+                  {fmtPct(topMover.chg, 1)}
+                </div>
               </>
             ) : (
               '—'
@@ -302,106 +315,100 @@ export default function MarketTab({
       </div>
 
       <div className="card cx-card-cyan">
-        <div className="row sb wrap" style={{ marginBottom: 10 }}>
-          <div className="row wrap" style={{ flex: 1, gap: 8 }}>
-            <div style={{ position: 'relative', maxWidth: 230, width: '100%' }}>
-              <input
-                placeholder="بحث عن عملة…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                style={{ paddingInlineStart: 32, paddingInlineEnd: query ? 30 : 10 }}
-              />
-              <Search
-                size={14}
-                style={{ position: 'absolute', insetInlineStart: 10, top: 13, color: 'var(--tx3)' }}
-              />
-              {query && (
+        <div className="cx-mkt-toolbar">
+          <div className="cx-mkt-top">
+            <div className="cx-mkt-controls">
+              <div className="cx-search-wrap cx-mkt-search">
+                <input
+                  className="cx-input-rtl"
+                  placeholder="بحث عن عملة…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  style={{ paddingInlineStart: 34, paddingInlineEnd: query ? 36 : 12 }}
+                />
+                <Search size={14} className="cx-search-icon" />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="مسح البحث"
+                    onClick={() => setQuery('')}
+                    className="cx-search-clear"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div className="chips" style={{ flex: 1 }}>
+                {(
+                  [
+                    ['score', 'الدرجة'],
+                    ['vol', 'الحجم'],
+                    ['chg', 'التغير'],
+                    ['funding', 'Funding'],
+                    ['oi', 'OI 4س'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`chip ${sortBy === k ? 'on' : ''}`}
+                    onClick={() => toggleSort(k)}
+                  >
+                    {lbl} {sortBy === k ? (sortAsc ? '↑' : '↓') : ''}
+                  </button>
+                ))}
                 <button
                   type="button"
-                  aria-label="مسح البحث"
-                  onClick={() => setQuery('')}
-                  style={{
-                    position: 'absolute',
-                    insetInlineEnd: 6,
-                    top: 8,
-                    padding: 4,
-                    color: 'var(--tx2)',
-                  }}
+                  className="chip"
+                  onClick={() => setSortAsc((v) => !v)}
+                  title="عكس الترتيب"
                 >
-                  <X size={14} />
+                  <ArrowDownUp size={12} />
+                  <span>{sortAsc ? 'تصاعدي' : 'تنازلي'}</span>
                 </button>
-              )}
+              </div>
             </div>
 
-            <div className="chips">
-              {(
-                [
-                  ['score', 'الدرجة'],
-                  ['vol', 'الحجم'],
-                  ['chg', 'التغير'],
-                  ['funding', 'Funding'],
-                  ['oi', 'OI 4س'],
-                ] as const
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`chip ${sortBy === k ? 'on' : ''}`}
-                  onClick={() => toggleSort(k)}
-                >
-                  {lbl} {sortBy === k ? (sortAsc ? '↑' : '↓') : ''}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="chip"
-                onClick={() => setSortAsc((v) => !v)}
-                title="عكس الترتيب"
+            {btcCtx && (
+              <span
+                className={`b ${
+                  btcCtx.shock
+                    ? 'b-short'
+                    : btcCtx.dir > 0
+                      ? 'b-open'
+                      : btcCtx.dir < 0
+                        ? 'b-pend'
+                        : 'b-watch'
+                }`}
               >
-                <ArrowDownUp size={12} />
-                <span>{sortAsc ? 'تصاعدي' : 'تنازلي'}</span>
-              </button>
-            </div>
+                {btcCtx.detail}
+              </span>
+            )}
           </div>
 
-          {btcCtx && (
-            <span
-              className={`b ${
-                btcCtx.shock
-                  ? 'b-short'
-                  : btcCtx.dir > 0
-                    ? 'b-open'
-                    : btcCtx.dir < 0
-                      ? 'b-pend'
-                      : 'b-watch'
-              }`}
-            >
-              {btcCtx.detail}
-            </span>
-          )}
-        </div>
-
-        {/* Quick Category Filters */}
-        <div className="chips" style={{ marginBottom: 12 }}>
-          {(
-            [
-              ['all', `الكل (${readyRows.length})`],
-              ['ready', 'فرص GOOD+'],
-              ['fav', 'المفضلة ★'],
-              ['long', 'LONG'],
-              ['short', 'SHORT'],
-              ['ttm', 'انضغاط TTM'],
-            ] as const
-          ).map(([k, lbl]) => (
-            <button
-              key={k}
-              type="button"
-              className={`chip ${quickFilter === k ? 'on' : ''}`}
-              onClick={() => setQuickFilter(k)}
-            >
-              {lbl}
-            </button>
-          ))}
+          {/* Quick Category Filters */}
+          <div className="chips" style={{ paddingBottom: 2 }}>
+            {(
+              [
+                ['all', `الكل (${readyRows.length})`],
+                ['ready', 'فرص GOOD+'],
+                ['fav', 'المفضلة ★'],
+                ['long', 'LONG'],
+                ['short', 'SHORT'],
+                ['ttm', 'انضغاط TTM'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`chip ${quickFilter === k ? 'on' : ''}`}
+                onClick={() => setQuickFilter(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
 
         {sortedRows.length === 0 ? (
@@ -437,6 +444,7 @@ export default function MarketTab({
                     className="cx-mobile-row"
                     onClick={() => onOpenChart(r.sym)}
                     style={{
+                      cursor: 'pointer',
                       borderColor:
                         R && (R.tier === 'STRONG' || R.tier === 'GOOD')
                           ? R.dir > 0
@@ -445,8 +453,8 @@ export default function MarketTab({
                           : undefined,
                     }}
                   >
-                    <div className="row sb">
-                      <div className="row" style={{ gap: 6 }}>
+                    <div className="row sb wrap" style={{ gap: 6 }}>
+                      <div className="row wrap" style={{ gap: 6 }}>
                         <span className="sym" style={{ fontWeight: 800, fontSize: 15, color: '#fff' }}>
                           {shortSym(r.sym)}
                         </span>
@@ -466,7 +474,7 @@ export default function MarketTab({
                           </span>
                         )}
                       </div>
-                      <div className="row" style={{ gap: 6 }}>
+                      <div className="row" style={{ gap: 6, flexShrink: 0 }}>
                         <span className="num" style={{ fontWeight: 700, fontSize: 14 }}>
                           {fmtP(r.price, r.meta.tick)}
                         </span>
@@ -534,7 +542,7 @@ export default function MarketTab({
                         <td>
                           <span className="sym">{shortSym(r.sym)}</span>
                           {favSet.has(r.sym) && (
-                            <span className="gold" style={{ marginInlineStart: 4, fontSize: 10 }}>
+                            <span className="gold" style={{ marginInlineStart: 5, fontSize: 11 }}>
                               ★
                             </span>
                           )}
@@ -543,10 +551,10 @@ export default function MarketTab({
                         <td className={`num ${clsPnL(r.chg)}`}>{fmtPct(r.chg)}</td>
                         <td>
                           {R ? (
-                            <>
-                              <span className="num" style={{ color: scoreColor(R.score) }}>
+                            <div className="row" style={{ gap: 6 }}>
+                              <span className="num" style={{ fontWeight: 700, color: scoreColor(R.score) }}>
                                 {R.score}
-                              </span>{' '}
+                              </span>
                               {R.tier !== 'NONE' && (
                                 <span
                                   className={`b b-${
@@ -556,7 +564,7 @@ export default function MarketTab({
                                   {R.tier}
                                 </span>
                               )}
-                            </>
+                            </div>
                           ) : (
                             <span className="dim">…</span>
                           )}

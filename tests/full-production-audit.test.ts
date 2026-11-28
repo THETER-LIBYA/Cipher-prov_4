@@ -87,6 +87,7 @@ beforeAll(() => {
   for (const name of TRACKED_FILES) {
     const p = path.join(DATA_DIR, name);
     backups[name] = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
+    if (fs.existsSync(p)) fs.unlinkSync(p);
   }
 });
 

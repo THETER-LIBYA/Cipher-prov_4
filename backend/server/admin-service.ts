@@ -159,7 +159,7 @@ export const adminService = {
     const out = [];
     for (const p of profiles) {
       const userSubs = subs.filter((s) => s.userId === p.userId);
-      const latestSub = userSubs[0] || null;
+      const latestSub = userSubs.find((s) => s.status === 'ACTIVE') || userSubs[0] || null;
       const plan = latestSub ? plans.find((pl) => pl.id === latestSub.planId) || null : null;
       const userConns = connections.filter((c) => c.userId === p.userId);
       const liveCfg = await platformRepo.getLiveSettings(p.userId);
@@ -484,6 +484,9 @@ export const adminService = {
         expiresAt: code.expiresAt,
         notes: `بديل للكود ${code.codePrefix}`,
       });
+      if (!batch.ok || !batch.created?.[0]) {
+        return { ok: false, error: batch.error || 'تعذر إعادة توليد الكود' };
+      }
       return { ok: true, regenerated: batch.created[0] };
     }
 
@@ -549,7 +552,7 @@ export const adminService = {
 
     const rec: PaymentRecord = {
       id: `pay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      userId: params.userId,
+      userId: cleanUserId,
       planId: params.planId ?? null,
       amountUsd: cleanAmount,
       currency: 'USD',

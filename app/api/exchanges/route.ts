@@ -57,6 +57,15 @@ export async function POST(req: NextRequest) {
       const exchange: ExchangeId = body.exchange === 'mexc' ? 'mexc' : 'binance';
       const marketType: ExchangeMarketType = body.marketType === 'spot' ? 'spot' : 'futures';
       const isTestnet = Boolean(body.isTestnet);
+      if (exchange === 'mexc' && isTestnet) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'منصة MEXC لا تدعم بيئة Testnet — استخدم مفاتيح MEXC Mainnet أو اختر Binance Testnet للتجربة الحية',
+          },
+          { status: 400 }
+        );
+      }
       const result = await liveEngine.connectAndSaveExchange({
         userId,
         exchange,

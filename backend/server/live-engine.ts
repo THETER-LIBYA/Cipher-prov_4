@@ -1153,6 +1153,14 @@ export const liveEngine = {
       return { ok: false, error: `منصة ${params.exchange.toUpperCase()} غير مشمولة في باقتك الحالية` };
     }
 
+    const exchange = params.exchange;
+    if (exchange === 'mexc' && Boolean(params.isTestnet)) {
+      return {
+        ok: false,
+        error: 'منصة MEXC لا تدعم بيئة Testnet — استخدم مفاتيح MEXC Mainnet أو اختر Binance Testnet للتجربة الحية',
+      };
+    }
+
     const apiKey = String(params.apiKey || '').trim();
     const apiSecret = String(params.apiSecret || '').trim();
     if (apiKey.length < 10 || apiSecret.length < 10) {

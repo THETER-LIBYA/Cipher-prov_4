@@ -240,8 +240,8 @@ export default function AdminDashboard() {
       if (us.ok) setUsers(us.users || []);
       if (pl.ok) {
         setPlans(pl.plans || []);
-        if (pl.plans?.length && !codeGenForm.planId) {
-          setCodeGenForm((prev) => ({ ...prev, planId: pl.plans[0].id }));
+        if (pl.plans?.length) {
+          setCodeGenForm((prev) => (prev.planId ? prev : { ...prev, planId: pl.plans[0].id }));
         }
       }
       if (cd.ok) setCodes(cd.codes || []);
@@ -255,7 +255,7 @@ export default function AdminDashboard() {
     } finally {
       setBusy(false);
     }
-  }, [adminFetch, codeGenForm.planId, isEn, notify]);
+  }, [adminFetch, isEn, notify]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -279,8 +279,8 @@ export default function AdminDashboard() {
       setAuthError(isEn ? 'Passcodes do not match.' : 'كلمتا المرور غير متطابقتين.');
       return;
     }
-    if (passcode.trim().length < 6) {
-      setAuthError(isEn ? 'Enter at least 6 characters.' : 'أدخل رمزاً لا يقل عن 6 أحرف.');
+    if (passcode.trim().length < 8) {
+      setAuthError(isEn ? 'Enter at least 8 characters.' : 'أدخل كلمة مرور لا تقل عن 8 أحرف.');
       return;
     }
     if (setupRequired && bootstrapToken.trim().length < 8) {
@@ -776,7 +776,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      <div className="flex" style={{ maxWidth: 1440, margin: '0 auto', padding: 14, gap: 16 }}>
+      <div className="flex" style={{ maxWidth: 1440, margin: '0 auto', padding: 14, gap: 16, minWidth: 0 }}>
         {/* Desktop Sidebar */}
         <aside
           className="hidden lg:flex flex-col"
@@ -945,7 +945,7 @@ export default function AdminDashboard() {
                 {!monitoring.recentCriticalErrors?.length ? (
                   <div className="mut">{isEn ? 'No critical errors logged.' : 'لا توجد أخطاء حرجة أو محاولات وصول مرفوضة.'}</div>
                 ) : (
-                  <div style={{ overflowX: 'auto' }}>
+                  <div className="tblw">
                     <table className="tbl">
                       <thead>
                         <tr>
@@ -978,20 +978,21 @@ export default function AdminDashboard() {
           {section === 'users' && (
             <>
               <div className="card cx-card-cyan">
-                <div className="row sb wrap" style={{ marginBottom: 10 }}>
+                <div className="row sb wrap" style={{ marginBottom: 12, gap: 10 }}>
                   <div className="row">
                     <Users size={17} color="var(--cyan)" />
                     <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>{isEn ? 'Users Management' : 'إدارة المستخدمين'}</h2>
                   </div>
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <div className="row" style={{ gap: 6 }}>
-                      <Search size={14} color="var(--tx3)" />
+                  <div className="cx-filter-bar" style={{ maxWidth: 740 }}>
+                    <div className="cx-search-wrap">
                       <input
+                        className="cx-input-rtl"
                         value={userSearch}
                         onChange={(e) => setUserSearch(e.target.value)}
                         placeholder={isEn ? 'Search user ID / email...' : 'بحث بالمعرّف أو البريد...'}
-                        style={{ minWidth: 200 }}
+                        style={{ paddingInlineStart: 32 }}
                       />
+                      <Search size={14} className="cx-search-icon" />
                     </div>
                     <select value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value as any)}>
                       <option value="all">كل الحالات</option>
@@ -1143,11 +1144,12 @@ export default function AdminDashboard() {
                   <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
                     <div className="row" style={{ gap: 6 }}>
                       <input
+                        className="cx-inline-ctrl"
                         type="number"
                         min={1}
                         value={extendDaysInput}
                         onChange={(e) => setExtendDaysInput(e.target.value)}
-                        style={{ width: 80 }}
+                        style={{ width: 84 }}
                       />
                       <button
                         type="button"
@@ -1162,7 +1164,7 @@ export default function AdminDashboard() {
                       </button>
                     </div>
                     <div className="row" style={{ gap: 6 }}>
-                      <select value={changePlanInput} onChange={(e) => setChangePlanInput(e.target.value)}>
+                      <select className="cx-inline-ctrl" value={changePlanInput} onChange={(e) => setChangePlanInput(e.target.value)}>
                         {plans.map((pl) => (
                           <option key={pl.id} value={pl.id}>
                             {pl.nameAr || pl.name} ({pl.durationDays}d)
@@ -1227,7 +1229,7 @@ export default function AdminDashboard() {
                     المنصات المربوطة ({selectedUserDetail.connections?.length || 0})
                   </h4>
                   {selectedUserDetail.connections?.length > 0 ? (
-                    <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+                    <div className="tblw" style={{ marginBottom: 12 }}>
                       <table className="tbl">
                         <thead>
                           <tr>
@@ -1299,7 +1301,7 @@ export default function AdminDashboard() {
 
                   {/* Live Positions & Orders (Read-Only) */}
                   {(selectedUserDetail.livePositions?.length > 0 || selectedUserDetail.liveOrders?.length > 0) && (
-                    <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+                    <div className="tblw" style={{ marginBottom: 12 }}>
                       <h4 style={{ fontSize: 13, marginBottom: 6 }}>
                         المراكز والأوامر الحقيقية (للقراءة فقط)
                       </h4>
@@ -1520,7 +1522,7 @@ export default function AdminDashboard() {
 
               <div className="card cx-card-cyan">
                 <h3 style={{ marginBottom: 8 }}>الباقات المتاحة ({plans.length})</h3>
-                <div style={{ overflowX: 'auto' }}>
+                <div className="tblw">
                   <table className="tbl">
                     <thead>
                       <tr>
@@ -1749,14 +1751,19 @@ export default function AdminDashboard() {
               </div>
 
               <div className="card cx-card-cyan">
-                <div className="row sb wrap" style={{ marginBottom: 10 }}>
+                <div className="row sb wrap" style={{ marginBottom: 10, gap: 10 }}>
                   <h3 style={{ margin: 0 }}>سجل الأكواد ({filteredCodes.length})</h3>
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <input
-                      value={codeSearch}
-                      onChange={(e) => setCodeSearch(e.target.value)}
-                      placeholder="بحث بالبادئة أو الباقة..."
-                    />
+                  <div className="cx-filter-bar" style={{ maxWidth: 460 }}>
+                    <div className="cx-search-wrap">
+                      <input
+                        className="cx-input-rtl"
+                        value={codeSearch}
+                        onChange={(e) => setCodeSearch(e.target.value)}
+                        placeholder="بحث بالبادئة أو الباقة..."
+                        style={{ paddingInlineStart: 32 }}
+                      />
+                      <Search size={14} className="cx-search-icon" />
+                    </div>
                     <select value={codeStatusFilter} onChange={(e) => setCodeStatusFilter(e.target.value)}>
                       <option value="ALL">كل الحالات</option>
                       <option value="UNUSED">UNUSED</option>
@@ -1767,7 +1774,7 @@ export default function AdminDashboard() {
                     </select>
                   </div>
                 </div>
-                <div style={{ overflowX: 'auto' }}>
+                <div className="tblw">
                   <table className="tbl">
                     <thead>
                       <tr>
@@ -2007,7 +2014,7 @@ export default function AdminDashboard() {
 
               <div className="card cx-card-cyan">
                 <h3 style={{ marginBottom: 8 }}>سجل المدفوعات ({payments.length})</h3>
-                <div style={{ overflowX: 'auto' }}>
+                <div className="tblw">
                   <table className="tbl">
                     <thead>
                       <tr>
@@ -2042,12 +2049,12 @@ export default function AdminDashboard() {
           {/* 7. AUDIT LOGS */}
           {section === 'audit' && (
             <div className="card cx-card-purple">
-              <div className="row sb wrap" style={{ marginBottom: 10 }}>
+              <div className="row sb wrap" style={{ marginBottom: 10, gap: 10 }}>
                 <div className="row">
                   <ShieldAlert size={17} color="var(--purple)" />
                   <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>{isEn ? 'Immutable Security Audit Logs' : 'سجل التدقيق الأمني والتنفيذي'}</h2>
                 </div>
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="cx-filter-bar" style={{ maxWidth: 520 }}>
                   <input
                     value={auditUserFilter}
                     onChange={(e) => setAuditUserFilter(e.target.value)}
@@ -2063,7 +2070,7 @@ export default function AdminDashboard() {
                   </button>
                 </div>
               </div>
-              <div style={{ overflowX: 'auto' }}>
+              <div className="tblw">
                 <table className="tbl">
                   <thead>
                     <tr>
