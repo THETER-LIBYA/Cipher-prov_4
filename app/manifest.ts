@@ -5,14 +5,14 @@ export default function manifest(): MetadataRoute.Manifest {
     id: '/',
     name: 'CIPHER X PRO',
     short_name: 'CIPHER X',
-    description: 'منصة CIPHER X PRO لتحليل عقود Binance Futures والتداول التجريبي الآلي المحمي',
+    description: 'CIPHER X PRO institutional crypto futures signal engine and protected execution platform',
     start_url: '/',
     scope: '/',
     display: 'standalone',
     background_color: '#020408',
     theme_color: '#020408',
-    dir: 'rtl',
-    lang: 'ar',
+    dir: 'ltr',
+    lang: 'en',
     icons: [
       {
         src: '/pwa-192x192.png',

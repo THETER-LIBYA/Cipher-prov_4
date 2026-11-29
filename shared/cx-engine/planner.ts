@@ -239,21 +239,29 @@ export function buildPlan(
     an.push({ kind, lo, hi, w, label });
   };
 
-  for (const z of A.zones.T.ob) {
-    if (z.dir === dir) push('OB', z.bot, z.top, 3 + (z.touches === 0 ? 0.5 : 0), `Order Block ${T.tf}`);
-  }
-  if (Su) {
-    for (const z of A.zones.S.ob) {
-      if (z.dir === dir) push('OB', z.bot, z.top, 3.5 + (z.touches === 0 ? 0.5 : 0), `Order Block ${Su.tf}`);
+  const useOb = cfg.useObFilter !== false;
+  const useFvg = cfg.useFvgFilter !== false;
+  const useChochBos = cfg.useChochBosFilter !== false;
+
+  if (useOb) {
+    for (const z of A.zones.T.ob) {
+      if (z.dir === dir) push('OB', z.bot, z.top, 3 + (z.touches === 0 ? 0.5 : 0), `Order Block ${T.tf}`);
+    }
+    if (Su) {
+      for (const z of A.zones.S.ob) {
+        if (z.dir === dir) push('OB', z.bot, z.top, 3.5 + (z.touches === 0 ? 0.5 : 0), `Order Block ${Su.tf}`);
+      }
+    }
+    for (const z of A.breakers || []) {
+      if (z.dir === dir) {
+        push('BRK', z.bot, z.top, 2.8 + (z.touches === 0 ? 0.4 : 0), `Breaker Block ${z.tf || T.tf}`);
+      }
     }
   }
-  for (const z of A.breakers || []) {
-    if (z.dir === dir) {
-      push('BRK', z.bot, z.top, 2.8 + (z.touches === 0 ? 0.4 : 0), `Breaker Block ${z.tf || T.tf}`);
-    }
+  if (useFvg) {
+    for (const z of A.zones.T.fvg) if (z.dir === dir) push('FVG', z.bot, z.top, 2, `FVG ${T.tf}`);
+    if (Su) for (const z of A.zones.S.fvg) if (z.dir === dir) push('FVG', z.bot, z.top, 2.2, `FVG ${Su.tf}`);
   }
-  for (const z of A.zones.T.fvg) if (z.dir === dir) push('FVG', z.bot, z.top, 2, `FVG ${T.tf}`);
-  if (Su) for (const z of A.zones.S.fvg) if (z.dir === dir) push('FVG', z.bot, z.top, 2.2, `FVG ${Su.tf}`);
 
   push('EMA', T.ema21[i] - 0.12 * atr, T.ema21[i] + 0.12 * atr, 1.5, `EMA21 ${T.tf}`);
   if (Su && isN(Su.ema50[iS])) {
@@ -266,15 +274,17 @@ export function buildPlan(
 
   const R0 = A.range.S || A.range.T;
   if (R0 && R0.leg === dir) push('OTE', R0.ote[0], R0.ote[1], 2.5, 'فيبوناتشي 0.62–0.79');
-  for (const ev of [A.evT, A.evS]) {
-    if (ev && ev.dir === dir) {
-      push(
-        'RETEST',
-        long ? ev.level - 0.25 * atr : ev.level - 0.15 * atr,
-        long ? ev.level + 0.15 * atr : ev.level + 0.25 * atr,
-        2.5,
-        `إعادة اختبار كسر ${ev.kind}`
-      );
+  if (useChochBos) {
+    for (const ev of [A.evT, A.evS]) {
+      if (ev && ev.dir === dir) {
+        push(
+          'RETEST',
+          long ? ev.level - 0.25 * atr : ev.level - 0.15 * atr,
+          long ? ev.level + 0.15 * atr : ev.level + 0.25 * atr,
+          2.5,
+          `إعادة اختبار كسر ${ev.kind}`
+        );
+      }
     }
   }
   for (const L of A.levels) {
@@ -564,11 +574,16 @@ export function buildPlan(
   if (feeR > 0.25) warnings.push(`الرسوم+الانزلاق تساوي ${feeR.toFixed(2)}R — وقف ضيق نسبياً`);
   if (type === 'MARKET' && !confirmed) warnings.push('بدون تأكيد شمعة — الحجم المقترح أقل');
 
+  const adaptiveMult = cfg.adaptiveProfile
+    ? clamp(cfg.adaptiveProfile.riskMultiplier, 0.55, 1.05)
+    : 1;
+  const effRiskPct = +(cfg.riskPct * (type === 'MARKET' && !confirmed ? 0.5 : 1) * adaptiveMult).toFixed(3);
+
   const size = sizePosition({
     entry,
     stop,
     equity: cfg.equity,
-    riskPct: cfg.riskPct * (type === 'MARKET' && !confirmed ? 0.5 : 1),
+    riskPct: effRiskPct,
     maxLev: cfg.maxLev,
     mmr: cfg.mmr,
     takerFee: cfg.takerFee,
@@ -633,6 +648,7 @@ export function evaluate(
   ctx: PreparedContext,
   i: number,
   opt?: {
+    sym?: string;
     price?: number;
     deriv?: DerivData | null;
     book?: OrderBookAnalysis | null;
@@ -653,6 +669,9 @@ export function evaluate(
   let plan: TradePlan | null = null;
   let tier: SignalEvaluation['tier'] = 'NONE';
   let score = A.score;
+  const minOff = cfg.adaptiveProfile?.minScoreOffset || 0;
+  const effMinScore = clamp(cfg.minScore + minOff, 50, 95);
+  const effStrongScore = clamp(cfg.strongScore + Math.max(0, minOff), effMinScore + 4, 98);
 
   if (A.dir && score >= cfg.watchScore) {
     plan = buildPlan(ctx, A);
@@ -660,8 +679,8 @@ export function evaluate(
       score = Math.max(cfg.watchScore - 1, score - 4);
     }
     if (plan.ok) {
-      if (score >= cfg.strongScore && A.aligned >= 5) tier = 'STRONG';
-      else if (score >= cfg.minScore && A.aligned >= 4) tier = 'GOOD';
+      if (score >= effStrongScore && A.aligned >= 5) tier = 'STRONG';
+      else if (score >= effMinScore && A.aligned >= 4) tier = 'GOOD';
       else if (score >= cfg.watchScore) tier = 'WATCH';
     } else if (score >= cfg.watchScore) {
       tier = 'WATCH';
@@ -670,6 +689,10 @@ export function evaluate(
   const grade = score >= 85 ? 'A+' : score >= 80 ? 'A' : score >= 70 ? 'B' : score >= 62 ? 'C' : '—';
   const extAtr = plan?.ext ?? 0;
   const distanceMovedPct = A.price > 0 ? Math.max(0, Math.abs(extAtr) * A.atr / A.price * 100) : 0;
+  const classicParts: Record<string, number> = {};
+  for (const p of A.parts) {
+    classicParts[p.key] = +Math.abs(p.raw).toFixed(3);
+  }
   return {
     ...A,
     score,
@@ -694,7 +717,8 @@ export function evaluate(
         liquidityConfirm: 0,
         mtfAlignment: 0,
         stopRrQuality: 0,
-      },
+        classicParts,
+      } as any,
     },
   };
 }

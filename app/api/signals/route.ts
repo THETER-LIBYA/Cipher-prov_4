@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, count: list.length });
     }
 
-    return NextResponse.json({ ok: false, error: 'عملية غير مدعومة' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Unsupported action' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: String(err?.message || err) },

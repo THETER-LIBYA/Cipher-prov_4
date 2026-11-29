@@ -16,6 +16,7 @@ import {
 import { stats as calcBtStats } from '@/shared/cx-engine/backtest';
 import { isN } from '@/shared/cx-engine/indicators';
 import type {
+  ClassicFactorWeights,
   EarlyEntryWeights,
   SimulatedTrade,
   StrategyPerformanceReport,
@@ -56,7 +57,7 @@ function EquityCurveSvg({ curve }: { curve: { t: number | null; v: number }[] })
   if (!curve || curve.length < 2) {
     return (
       <div className="hint" style={{ textAlign: 'center', padding: 14 }}>
-        لا بيانات كافية للمنحنى
+        Not enough data for equity curve
       </div>
     );
   }
@@ -81,11 +82,11 @@ function EquityCurveSvg({ curve }: { curve: { t: number | null; v: number }[] })
       <div className="row sb hint num" style={{ marginBottom: 4 }}>
         <span>
           {activePt
-            ? `نقطة #${selectedIdx}: ${activePt.v >= 0 ? '+' : ''}${activePt.v.toFixed(2)}R${activePt.t ? ` · ${fmtDt(activePt.t)}` : ''}`
-            : `عدد الصفقات: ${curve.length - 1}`}
+            ? `Point #${selectedIdx}: ${activePt.v >= 0 ? '+' : ''}${activePt.v.toFixed(2)}R${activePt.t ? ` · ${fmtDt(activePt.t)}` : ''}`
+            : `Trades: ${curve.length - 1}`}
         </span>
         <span>
-          القمة: <b className="pos">+{peak.toFixed(2)}R</b> · النهاية:{' '}
+          Peak: <b className="pos">+{peak.toFixed(2)}R</b> · End:{' '}
           <b className={last >= 0 ? 'pos' : 'neg'}>
             {last >= 0 ? '+' : ''}
             {last.toFixed(2)}R
@@ -167,6 +168,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
   const [anReport, setAnReport] = useState<StrategyPerformanceReport | null>(null);
   const [anWeightsHist, setAnWeightsHist] = useState<StrategyWeightSnapshot[]>([]);
   const [activeWeights, setActiveWeights] = useState<EarlyEntryWeights | null>(null);
+  const [classicWeights, setClassicWeights] = useState<ClassicFactorWeights | null>(null);
 
   const fetchAnalytics = useCallback(async () => {
     setAnLoading(true);
@@ -177,13 +179,17 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         setAnReport(j.report || null);
         setAnWeightsHist(j.weightsHistory || []);
         setActiveWeights(j.activeWeights || null);
+        setClassicWeights(j.classicWeights || j.report?.adaptiveProfile?.classicWeights || null);
+        if (j.report?.adaptiveProfile) {
+          engine.setAdaptiveProfile(j.report.adaptiveProfile);
+        }
       }
     } catch {
       // ignore offline
     } finally {
       setAnLoading(false);
     }
-  }, []);
+  }, [engine]);
 
   useEffect(() => {
     if (tab !== 'analytics') return;
@@ -206,10 +212,14 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         setAnReport(j.report || null);
         setAnWeightsHist(j.weightsHistory || []);
         setActiveWeights(j.activeWeights || null);
-        onToast(`تم تطبيق أوزان النسخة v${j.snapshot?.version} ✔`, 'info');
+        setClassicWeights(j.classicWeights || j.report?.adaptiveProfile?.classicWeights || null);
+        if (j.report?.adaptiveProfile) {
+          engine.setAdaptiveProfile(j.report.adaptiveProfile);
+        }
+        onToast(`Applied weights v${j.snapshot?.version} ✔`, 'info');
         onWeightsUpdated?.();
       } else {
-        onToast(j?.error || 'تعذر تطبيق الأوزان', 'bad');
+        onToast(j?.error || 'Failed to apply weights', 'bad');
       }
     } finally {
       setAnLoading(false);
@@ -229,10 +239,14 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         setAnReport(j.report || null);
         setAnWeightsHist(j.weightsHistory || []);
         setActiveWeights(j.activeWeights || null);
-        onToast('تم التراجع إلى النسخة السابقة من الأوزان ✔', 'info');
+        setClassicWeights(j.classicWeights || j.report?.adaptiveProfile?.classicWeights || null);
+        if (j.report?.adaptiveProfile) {
+          engine.setAdaptiveProfile(j.report.adaptiveProfile);
+        }
+        onToast('Rolled back to previous weights version ✔', 'info');
         onWeightsUpdated?.();
       } else {
-        onToast(j?.error || 'تعذر التراجع', 'bad');
+        onToast(j?.error || 'Failed to rollback weights', 'bad');
       }
     } finally {
       setAnLoading(false);
@@ -252,7 +266,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
   ) => {
     const s = precomputedStats || calcBtStats(trades);
     const n = s.n;
-    if (!n) return <div className="empty">لا صفقات مغلقة {label} بعد.</div>;
+    if (!n) return <div className="empty">No closed {label ? `${label} ` : ''}trades yet.</div>;
     const [lo, hi] = wilson(s.wins, n);
     const t = tstat(trades);
 
@@ -260,15 +274,15 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
       <>
         <div className="grid g4" style={{ gap: 8 }}>
           <div className="tile">
-            <div className="l">الصفقات</div>
+            <div className="l">Trades</div>
             <div className="v">{n}</div>
           </div>
           <div className="tile">
-            <div className="l">نسبة الفوز</div>
+            <div className="l">Win Rate</div>
             <div className={`v ${s.winRate >= 50 ? 'pos' : ''}`}>{s.winRate.toFixed(1)}%</div>
           </div>
           <div className="tile">
-            <div className="l">متوسط R / صفقة</div>
+            <div className="l">Avg R / Trade</div>
             <div className={`v ${clsPnL(s.avgR)}`}>
               {s.avgR >= 0 ? '+' : ''}
               {s.avgR.toFixed(3)}
@@ -281,32 +295,32 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             </div>
           </div>
           <div className="tile">
-            <div className="l">إجمالي R (صافي)</div>
+            <div className="l">Net Total R</div>
             <div className={`v ${clsPnL(s.sumR)}`}>
               {s.sumR >= 0 ? '+' : ''}
               {s.sumR.toFixed(1)}
             </div>
           </div>
           <div className="tile">
-            <div className="l">أقصى تراجع</div>
+            <div className="l">Max Drawdown</div>
             <div className="v neg">-{s.maxDD.toFixed(1)}R</div>
           </div>
           <div className="tile">
-            <div className="l">متوسط ربح / خسارة</div>
+            <div className="l">Avg Win / Loss</div>
             <div className="v">
               {isN(s.avgWin) ? `+${s.avgWin.toFixed(2)}` : '—'} /{' '}
               {isN(s.avgLoss) ? s.avgLoss.toFixed(2) : '—'}
             </div>
           </div>
           <div className="tile">
-            <div className="l">وصول TP1</div>
+            <div className="l">TP1 Hit Rate</div>
             <div className="v">{s.tp1Rate.toFixed(0)}%</div>
           </div>
         </div>
 
         <div className="grid g4" style={{ gap: 8, marginTop: 8 }}>
           <div className="tile">
-            <div className="l">التوقع الرياضي (Expectancy)</div>
+            <div className="l">Expectancy</div>
             <div className={`v ${clsPnL(s.expectancy)}`}>
               {isN(s.expectancy) ? `${s.expectancy >= 0 ? '+' : ''}${s.expectancy.toFixed(3)}R` : '—'}
             </div>
@@ -319,14 +333,14 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             </div>
           </div>
           <div className="tile">
-            <div className="l">Calmar / تتابع</div>
+            <div className="l">Calmar / Streaks</div>
             <div className="v" style={{ fontSize: 13.5 }}>
               {Number.isFinite(s.calmar) ? s.calmar.toFixed(2) : isN(s.calmar) ? '∞' : '—'} ·{' '}
               <span className="pos">+{s.maxWinStreak}</span>/<span className="neg">-{s.maxLossStreak}</span>
             </div>
           </div>
           <div className="tile">
-            <div className="l">متوسط MFE / MAE</div>
+            <div className="l">Avg MFE / MAE</div>
             <div className="v" style={{ fontSize: 13.5 }}>
               <span className="pos">+{isN(s.avgMfe) ? s.avgMfe.toFixed(2) : '0'}R</span> /{' '}
               <span className="neg">-{isN(s.avgMae) ? s.avgMae.toFixed(2) : '0'}R</span>
@@ -337,18 +351,18 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         <div style={{ margin: '10px 0' }}>
           {n < 30 ? (
             <div className="warn">
-              عينة صغيرة ({n} صفقة): النسب أدناه غير موثوقة إحصائياً. نسبة الفوز الحقيقية قد تقع
-              بين {lo.toFixed(0)}% و{hi.toFixed(0)}% (ثقة 95%).
+              Small sample ({n} trades): percentages below are not statistically conclusive. True win
+              rate likely lies between {lo.toFixed(0)}% and {hi.toFixed(0)}% (95% CI).
             </div>
           ) : isN(t) && Math.abs(t) < 2 ? (
             <div className="warn">
-              النتيجة غير دالّة إحصائياً (t={t.toFixed(2)}): لا يمكن الجزم بوجود ميزة تداولية.
+              Statistically inconclusive (t={t.toFixed(2)}): cannot confirm a durable trading edge yet.
             </div>
           ) : (
             <div className="hint">
-              فاصل ثقة نسبة الفوز 95%: {lo.toFixed(0)}%–{hi.toFixed(0)}% · t=
-              {isN(t) ? t.toFixed(2) : '—'} · خطر الإفلاس (20R):{' '}
-              {isN(s.riskOfRuin) ? `${s.riskOfRuin.toFixed(1)}%` : '—'} · صافي أثر التمويل التراكمي:{' '}
+              95% Win Rate CI: {lo.toFixed(0)}%–{hi.toFixed(0)}% · t=
+              {isN(t) ? t.toFixed(2) : '—'} · Risk of Ruin (20R):{' '}
+              {isN(s.riskOfRuin) ? `${s.riskOfRuin.toFixed(1)}%` : '—'} · Net Cumulative Funding:{' '}
               {-s.totalFundingR >= 0 ? '+' : ''}
               {(-s.totalFundingR).toFixed(2)}R
             </div>
@@ -375,7 +389,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
         </div>
 
         <div className="hint" style={{ marginTop: 8 }}>
-          النتائج:{' '}
+          Outcomes:{' '}
           {Object.entries(s.outcomes)
             .map(([k, v]) => `${OUT_MAP[k] || k}: ${v}`)
             .join(' · ')}
@@ -385,7 +399,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           <>
             <div className="sep" />
             <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
-              تفصيل الأداء حسب نظام السوق (Market Regime)
+              Performance by Market Regime
             </div>
             <div className="cx-mobile-list md:hidden">
               {Object.entries(s.byRegime).map(([reg, rs]) => (
@@ -398,8 +412,8 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                     </span>
                   </div>
                   <div className="row sb hint num" style={{ marginTop: 4 }}>
-                    <span>{rs.n} صفقة · فوز {rs.winRate.toFixed(0)}%</span>
-                    <span>متوسط {rs.avgR >= 0 ? '+' : ''}{rs.avgR.toFixed(2)}R</span>
+                    <span>{rs.n} trades · Win {rs.winRate.toFixed(0)}%</span>
+                    <span>Avg {rs.avgR >= 0 ? '+' : ''}{rs.avgR.toFixed(2)}R</span>
                   </div>
                 </div>
               ))}
@@ -408,11 +422,11 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>النظام</th>
-                    <th>الصفقات</th>
-                    <th>نسبة الفوز</th>
-                    <th>متوسط R</th>
-                    <th>الإجمالي R</th>
+                    <th>Regime</th>
+                    <th>Trades</th>
+                    <th>Win Rate</th>
+                    <th>Avg R</th>
+                    <th>Total R</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -435,7 +449,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           <>
             <div className="sep" />
             <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
-              معايرة الدرجة: هل الدرجة الأعلى أفضل فعلاً؟
+              Score Calibration: Do Higher Scores Perform Better?
             </div>
             <div className="cx-mobile-list md:hidden">
               {s.buckets.map((b) => (
@@ -448,7 +462,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                     </span>
                   </div>
                   <div className="hint num" style={{ marginTop: 3 }}>
-                    {b.n} صفقة · نسبة الفوز {b.winRate.toFixed(0)}%
+                    {b.n} trades · Win Rate {b.winRate.toFixed(0)}%
                   </div>
                 </div>
               ))}
@@ -457,10 +471,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>الدرجة</th>
-                    <th>صفقات</th>
-                    <th>فوز%</th>
-                    <th>متوسط R</th>
+                    <th>Score Tier</th>
+                    <th>Trades</th>
+                    <th>Win %</th>
+                    <th>Avg R</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -504,10 +518,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
           <div className="chips">
             {(
               [
-                ['all', `الكل (${allClosed.length})`],
-                ['win', 'رابحة'],
-                ['loss', 'خاسرة'],
-                ['smart', 'خروج / جني ذكي'],
+                ['all', `All (${allClosed.length})`],
+                ['win', 'Winning'],
+                ['loss', 'Losing'],
+                ['smart', 'Smart Exit / TP'],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -526,13 +540,13 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               className="btn sm"
               onClick={() => setShowAllTrades((v) => !v)}
             >
-              {showAllTrades ? 'عرض آخر 40' : `عرض الكل (${filtered.length})`}
+              {showAllTrades ? 'Show Last 40' : `Show All (${filtered.length})`}
             </button>
           )}
         </div>
         {!done.length ? (
           <div className="empty" style={{ padding: 12 }}>
-            لا توجد صفقات مطابقة للفلتر.
+            No trades match this filter.
           </div>
         ) : (
           <>
@@ -553,7 +567,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                   </div>
                   <div className="row sb wrap hint" style={{ marginTop: 4 }}>
                     <span className="num">
-                      {fmtDt(t.tFill || t.t0)} · {t.type === 'MARKET' ? 'سوقي' : 'Limit'}
+                      {fmtDt(t.tFill || t.t0)} · {t.type === 'MARKET' ? 'Market' : 'Limit'}
                     </span>
                     <span className="out">{OUT_MAP[t.outcome || ''] || t.outcome}</span>
                   </div>
@@ -565,14 +579,14 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>الوقت</th>
-                    {!singleSym && <th>الرمز</th>}
-                    <th></th>
-                    <th>الدرجة</th>
-                    <th>الدخول</th>
-                    <th>النظام</th>
-                    <th>R الصافي</th>
-                    <th>النتيجة</th>
+                    <th>Time</th>
+                    {!singleSym && <th>Symbol</th>}
+                    <th>Side</th>
+                    <th>Score</th>
+                    <th>Entry</th>
+                    <th>Regime</th>
+                    <th>Net R</th>
+                    <th>Outcome</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -590,7 +604,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                         </span>
                       </td>
                       <td className="num">{t.score}</td>
-                      <td className="num">{t.type === 'MARKET' ? 'سوقي' : 'Limit'}</td>
+                      <td className="num">{t.type === 'MARKET' ? 'Market' : 'Limit'}</td>
                       <td>{t.regime ? REG_MAP[t.regime] || t.regime : '—'}</td>
                       <td className={`num ${clsPnL(t.R)}`}>
                         {isN(t.R) ? `${(t.R as number) >= 0 ? '+' : ''}${(t.R as number).toFixed(2)}` : '—'}
@@ -621,7 +635,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
       );
       setBtRes({ sym: btSym, days: btDays, res });
     } catch (err: any) {
-      onToast(`فشل الباكتيست: ${err?.message || err}`, 'bad');
+      onToast(`Backtest failed: ${err?.message || err}`, 'bad');
     } finally {
       setBtRunning(false);
     }
@@ -632,12 +646,12 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
   const exportTrades = (list: SimulatedTrade[], label: string, fmt: 'csv' | 'json') => {
     const closed = list.filter((t) => t.status === 'CLOSED');
     if (!closed.length) {
-      onToast('لا توجد صفقات مغلقة للتصدير', 'bad');
+      onToast('No closed trades to export', 'bad');
       return;
     }
     if (fmt === 'json') {
       downloadJson(`cipherx-${label}-${new Date().toISOString().slice(0, 10)}.json`, closed);
-      onToast('تم التصدير بصيغة JSON ✔', 'info');
+      onToast('Exported as JSON ✔', 'info');
       return;
     }
     const headers = ['ID', 'Symbol', 'Side', 'Tier', 'Score', 'Type', 'Entry', 'Stop', 'Exit', 'NetR', 'FundingR', 'MFE_R', 'MAE_R', 'Regime', 'OOS', 'Outcome', 'TimeFill', 'TimeEnd'];
@@ -662,24 +676,24 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
       t.tEnd ? new Date(t.tEnd).toISOString() : '',
     ]);
     downloadCsv(`cipherx-${label}-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-    onToast('تم التصدير بصيغة CSV ✔', 'info');
+    onToast('Exported as CSV ✔', 'info');
   };
 
   return (
     <div>
       <div className="seg" style={{ marginBottom: 12 }}>
         <button type="button" className={tab === 'live' ? 'on' : ''} onClick={() => setTab('live')}>
-          الإشارات الفعلية
+          Live Signals
         </button>
         <button
           type="button"
           className={tab === 'analytics' ? 'on' : ''}
           onClick={() => setTab('analytics')}
         >
-          تحليل وتطور المحرك
+          Engine Analytics
         </button>
         <button type="button" className={tab === 'bt' ? 'on' : ''} onClick={() => setTab('bt')}>
-          الباكتيست (Walk-Forward)
+          Backtest (Walk-Forward)
         </button>
       </div>
 
@@ -689,7 +703,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <Brain size={17} color="var(--cyan)" />
-                <h3 style={{ margin: 0 }}>تقييم الإشارات وتحسين الأوزان (Analytics & Walk-Forward)</h3>
+                <h3 style={{ margin: 0 }}>Signal Evaluation & Adaptive Weight Tuning (Analytics & Walk-Forward)</h3>
               </div>
               <button
                 type="button"
@@ -698,23 +712,23 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 onClick={fetchAnalytics}
               >
                 <RefreshCw size={13} />
-                <span>{anLoading ? 'جارٍ التحديث…' : 'تحديث التحليل'}</span>
+                <span>{anLoading ? 'Refreshing…' : 'Refresh Analytics'}</span>
               </button>
             </div>
 
             {!anReport ? (
-              <div className="empty">جارٍ تحميل بيانات التحليل…</div>
+              <div className="empty">Loading analytics report…</div>
             ) : (
               <>
                 <div className="grid g4" style={{ gap: 8 }}>
                   <div className="tile">
-                    <div className="l">إجمالي الإشارات / المنفذة</div>
+                    <div className="l">Total Signals / Filled</div>
                     <div className="v">
                       {anReport.totalSignals} / {anReport.totalTaken}
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">نسبة الفوز (Win Rate)</div>
+                    <div className="l">Win Rate</div>
                     <div className={`v ${anReport.winRate >= 50 ? 'pos' : ''}`}>
                       {anReport.winRate.toFixed(1)}%
                     </div>
@@ -726,36 +740,142 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">التوقع (Expectancy)</div>
+                    <div className="l">Expectancy</div>
                     <div className={`v ${clsPnL(anReport.expectancyR)}`}>
                       {anReport.expectancyR >= 0 ? '+' : ''}
                       {anReport.expectancyR.toFixed(3)}R
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">أقصى تراجع (Max DD)</div>
+                    <div className="l">Max Drawdown</div>
                     <div className="v neg">-{anReport.maxDrawdownPct.toFixed(2)}%</div>
                   </div>
                   <div className="tile">
-                    <div className="l">نسبة الدخول المتأخر</div>
+                    <div className="l">Late Entry Rate</div>
                     <div className={`v ${anReport.lateEntryPct > 30 ? 'neg' : 'cy'}`}>
                       {anReport.lateEntryPct.toFixed(1)}%
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">الفرص الفائتة (Missed)</div>
+                    <div className="l">Missed Opportunities</div>
                     <div className="v">{anReport.missedMoveRate.toFixed(1)}%</div>
                   </div>
                   <div className="tile">
-                    <div className="l">صفقات مغلقة بالتحليل</div>
+                    <div className="l">Analyzed Closed Trades</div>
                     <div className="v">{anReport.closedTrades}</div>
                   </div>
                 </div>
 
+                {/* PAPER vs LIVE Separated Performance */}
+                {anReport.byMode && (
+                  <>
+                    <div className="sep" />
+                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
+                      Performance Breakdown: PAPER vs LIVE Trading
+                    </div>
+                    <div className="grid g2" style={{ gap: 10 }}>
+                      {[anReport.byMode.paper, anReport.byMode.live].map((m) => (
+                        <div
+                          key={m.key}
+                          className={`card ${m.key === 'LIVE' ? 'cx-card-red' : 'cx-card-green'}`}
+                          style={{ marginBottom: 0, padding: 12 }}
+                        >
+                          <div className="row sb" style={{ marginBottom: 6 }}>
+                            <b className={m.key === 'LIVE' ? 'neg' : 'pos'}>
+                              {m.key === 'LIVE' ? '⚡ LIVE Trading' : '🧪 PAPER Trading'}
+                            </b>
+                            <span className="num hint">{m.closedCount} closed / {m.count} signals</span>
+                          </div>
+                          <div className="kv">
+                            <span>Win Rate</span>
+                            <span className="num">{m.winRate.toFixed(1)}%</span>
+                          </div>
+                          <div className="kv">
+                            <span>Profit Factor / Expectancy</span>
+                            <span className={`num ${clsPnL(m.expectancyR)}`}>
+                              {Number.isFinite(m.profitFactor) ? m.profitFactor.toFixed(2) : '∞'} ·{' '}
+                              {m.expectancyR >= 0 ? '+' : ''}
+                              {m.expectancyR.toFixed(2)}R
+                            </span>
+                          </div>
+                          <div className="kv">
+                            <span>Net PnL</span>
+                            <span className={`num ${clsPnL(m.totalPnlUsdt)}`}>
+                              {m.totalPnlUsdt >= 0 ? '+' : ''}
+                              {m.totalPnlUsdt.toFixed(2)}$
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {/* Adaptive Quantitative Profile */}
+                {anReport.adaptiveProfile && (
+                  <>
+                    <div className="sep" />
+                    <div className="row sb wrap" style={{ marginBottom: 8 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>
+                        Adaptive Quantitative Profile (Empirical-Bayes & Drift Guard)
+                      </div>
+                      <span className={`b ${anReport.adaptiveProfile.driftAlert ? 'b-short' : 'b-open'}`}>
+                        {anReport.adaptiveProfile.driftAlert ? 'Performance Drift Alert' : 'Stable Regime ✔'}
+                      </span>
+                    </div>
+                    <div className="grid g4" style={{ gap: 8 }}>
+                      <div className="tile">
+                        <div className="l">Adaptive Risk Multiplier</div>
+                        <div className="v cy">{anReport.adaptiveProfile.riskMultiplier.toFixed(2)}x</div>
+                      </div>
+                      <div className="tile">
+                        <div className="l">Entry Score Offset</div>
+                        <div className="v">
+                          {anReport.adaptiveProfile.minScoreOffset >= 0 ? '+' : ''}
+                          {anReport.adaptiveProfile.minScoreOffset}
+                        </div>
+                      </div>
+                      <div className="tile">
+                        <div className="l">Recent / Lifetime Exp</div>
+                        <div className={`v ${clsPnL(anReport.adaptiveProfile.recentExpectancyR)}`}>
+                          {anReport.adaptiveProfile.recentExpectancyR >= 0 ? '+' : ''}
+                          {anReport.adaptiveProfile.recentExpectancyR.toFixed(2)}R /{' '}
+                          {anReport.adaptiveProfile.lifetimeExpectancyR >= 0 ? '+' : ''}
+                          {anReport.adaptiveProfile.lifetimeExpectancyR.toFixed(2)}R
+                        </div>
+                      </div>
+                      <div className="tile">
+                        <div className="l">Recent Drawdown (R)</div>
+                        <div className="v neg">-{anReport.adaptiveProfile.recentDrawdownR.toFixed(2)}R</div>
+                      </div>
+                    </div>
+                    {anReport.adaptiveProfile.driftReason && (
+                      <div className={anReport.adaptiveProfile.driftAlert ? 'warn' : 'hint'} style={{ marginTop: 6 }}>
+                        {anReport.adaptiveProfile.driftReason}
+                      </div>
+                    )}
+                    {Object.keys(anReport.adaptiveProfile.symbolEdges || {}).length > 0 && (
+                      <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
+                        {Object.values(anReport.adaptiveProfile.symbolEdges)
+                          .sort((a, b) => b.posteriorExpectancyR - a.posteriorExpectancyR)
+                          .slice(0, 6)
+                          .map((ed) => (
+                            <span
+                              key={ed.key}
+                              className={`b ${ed.scoreOffset > 0 ? 'b-open' : ed.scoreOffset < 0 ? 'b-short' : 'b-watch'}`}
+                            >
+                              {shortSym(ed.key)}: {ed.posteriorWinRate.toFixed(0)}% ({ed.posteriorExpectancyR >= 0 ? '+' : ''}{ed.posteriorExpectancyR.toFixed(2)}R · Offset {ed.scoreOffset >= 0 ? '+' : ''}{ed.scoreOffset})
+                            </span>
+                          ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
                 {/* EARLY_ENTRY vs CONFIRMED_ENTRY Comparison */}
                 <div className="sep" />
                 <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
-                  مقارنة الأداء: الدخول المبكر (EARLY_ENTRY) مقابل المؤكد (CONFIRMED_ENTRY)
+                  Entry Comparison: EARLY_ENTRY vs CONFIRMED_ENTRY
                 </div>
                 <div className="grid g2" style={{ gap: 10 }}>
                   {[anReport.earlyVsConfirmed.early, anReport.earlyVsConfirmed.confirmed].map((b) => (
@@ -768,10 +888,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                         <b className={b.key === 'EARLY_ENTRY' ? 'gold' : 'pos'}>
                           {b.key === 'EARLY_ENTRY' ? '⚡ EARLY ENTRY' : '✔ CONFIRMED ENTRY'}
                         </b>
-                        <span className="num hint">{b.closedCount} مغلقة / {b.count} إشارة</span>
+                        <span className="num hint">{b.closedCount} closed / {b.count} signals</span>
                       </div>
                       <div className="kv">
-                        <span>نسبة الفوز</span>
+                        <span>Win Rate</span>
                         <span className="num">{b.winRate.toFixed(1)}%</span>
                       </div>
                       <div className="kv">
@@ -783,7 +903,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                         </span>
                       </div>
                       <div className="kv">
-                        <span>متوسط التحرك / الدخول المتأخر</span>
+                        <span>Avg Move / Late Entry Rate</span>
                         <span className="num">
                           {b.avgDistanceMovedPct.toFixed(2)}% · {b.lateEntryRate.toFixed(0)}%
                         </span>
@@ -796,7 +916,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                   <>
                     <div className="sep" />
                     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
-                      الأداء حسب الاستراتيجية
+                      Performance by Strategy
                     </div>
                     <div className="cx-mobile-list md:hidden">
                       {anReport.byStrategy.map((row) => (
@@ -810,7 +930,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                           </div>
                           <div className="row sb hint num" style={{ marginTop: 4 }}>
                             <span>
-                              {row.count}/{row.closedCount} · فوز {row.winRate.toFixed(1)}%
+                              {row.count}/{row.closedCount} · Win {row.winRate.toFixed(1)}%
                             </span>
                             <span>
                               PF {Number.isFinite(row.profitFactor) ? row.profitFactor.toFixed(2) : '∞'} ·{' '}
@@ -825,12 +945,12 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                       <table className="tbl">
                         <thead>
                           <tr>
-                            <th>الاستراتيجية</th>
-                            <th>إشارات / مغلقة</th>
-                            <th>فوز %</th>
+                            <th>Strategy</th>
+                            <th>Signals / Closed</th>
+                            <th>Win %</th>
                             <th>PF</th>
-                            <th>متوسط R</th>
-                            <th>الصافي $</th>
+                            <th>Avg R</th>
+                            <th>Net $</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -854,7 +974,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                   <>
                     <div className="sep" />
                     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
-                      تحليل أسباب الخسائر الشائعة
+                      Common Loss Attribution
                     </div>
                     <div className="row wrap" style={{ gap: 6 }}>
                       {anReport.lossCauses.map((lc) => (
@@ -874,15 +994,15 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             <div className="row sb wrap" style={{ marginBottom: 8 }}>
               <div className="row">
                 <Award size={17} color="var(--purple)" />
-                <h3 style={{ margin: 0 }}>محرك تحسين أوزان الدخول المبكر (Safe Walk-Forward Tuning)</h3>
+                <h3 style={{ margin: 0 }}>Early-Entry Weight Optimizer (Safe Walk-Forward Tuning)</h3>
               </div>
               {anReport?.proposal && (
                 <span className={`b ${anReport.proposal.walkForwardPassed ? 'b-open' : 'b-watch'}`}>
                   {anReport.proposal.sufficientSample
                     ? anReport.proposal.walkForwardPassed
-                      ? 'اجتاز Walk-Forward OOS'
-                      : 'لم يتفوق على الأساس'
-                    : `عينة ${anReport.proposal.sampleCount}/${anReport.proposal.minSampleRequired}`}
+                      ? 'Passed Walk-Forward OOS'
+                      : 'Did Not Beat Baseline'
+                    : `Sample ${anReport.proposal.sampleCount}/${anReport.proposal.minSampleRequired}`}
                 </span>
               )}
             </div>
@@ -890,27 +1010,27 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             {activeWeights && (
               <div className="grid g3" style={{ gap: 6, marginBottom: 10 }}>
                 <div className="tile">
-                  <div className="l">جودة المنطقة (Zone)</div>
+                  <div className="l">Zone Quality</div>
                   <div className="v">{activeWeights.zoneQuality}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">كسر الهيكل (CHoCH/BOS)</div>
+                  <div className="l">Structure Shift (CHoCH/BOS)</div>
                   <div className="v">{activeWeights.structureShift}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">الزخم والحجم (RVOL/Delta)</div>
+                  <div className="l">Momentum & Volume (RVOL/Delta)</div>
                   <div className="v">{activeWeights.momentumVolume}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">السيولة (Sweep/Book)</div>
+                  <div className="l">Liquidity (Sweep/Book)</div>
                   <div className="v">{activeWeights.liquidityConfirm}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">توافق الأطر (MTF)</div>
+                  <div className="l">MTF Alignment</div>
                   <div className="v">{activeWeights.mtfAlignment}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">جودة الوقف و R:R</div>
+                  <div className="l">Stop & R:R Quality</div>
                   <div className="v">{activeWeights.stopRrQuality}</div>
                 </div>
               </div>
@@ -935,6 +1055,37 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               </div>
             )}
 
+            {classicWeights && (
+              <>
+                <div className="sep" />
+                <div className="row sb wrap" style={{ marginBottom: 6 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                    Classic 9-Factor Weights (L2 Ridge Calibration)
+                  </div>
+                  {anReport?.classicProposal && (
+                    <span className={`b ${anReport.classicProposal.walkForwardPassed ? 'b-open' : 'b-watch'}`}>
+                      {anReport.classicProposal.sufficientSample
+                        ? anReport.classicProposal.walkForwardPassed
+                          ? `OOS PF ${anReport.classicProposal.walkForwardBaselinePF} → ${anReport.classicProposal.walkForwardProposedPF}`
+                          : 'Keep Baseline'
+                        : `Sample ${anReport.classicProposal.sampleCount}`}
+                    </span>
+                  )}
+                </div>
+                <div className="grid g3" style={{ gap: 6, marginBottom: 10 }}>
+                  <div className="tile"><div className="l">HTF</div><div className="v">{classicWeights.htf}</div></div>
+                  <div className="tile"><div className="l">Trend</div><div className="v">{classicWeights.trend}</div></div>
+                  <div className="tile"><div className="l">Setup</div><div className="v">{classicWeights.setup}</div></div>
+                  <div className="tile"><div className="l">Momentum</div><div className="v">{classicWeights.mom}</div></div>
+                  <div className="tile"><div className="l">SMC</div><div className="v">{classicWeights.smc}</div></div>
+                  <div className="tile"><div className="l">Location</div><div className="v">{classicWeights.loc}</div></div>
+                  <div className="tile"><div className="l">Order Flow</div><div className="v">{classicWeights.flow}</div></div>
+                  <div className="tile"><div className="l">Derivatives</div><div className="v">{classicWeights.deriv}</div></div>
+                  <div className="tile"><div className="l">Order Book</div><div className="v">{classicWeights.book}</div></div>
+                </div>
+              </>
+            )}
+
             <div className="row wrap" style={{ gap: 8 }}>
               <button
                 type="button"
@@ -942,7 +1093,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 disabled={anLoading || !anReport?.proposal?.sufficientSample}
                 onClick={() => handleApplyProposal(false)}
               >
-                تطبيق الأوزان المقترحة (مع حفظ النسخة)
+                Apply Proposed Weights (Save Snapshot)
               </button>
               {anWeightsHist.length >= 2 && (
                 <button
@@ -952,7 +1103,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                   onClick={() => handleRollbackWeights()}
                 >
                   <RotateCcw size={13} />
-                  <span>التراجع إلى النسخة السابقة</span>
+                  <span>Rollback to Previous Version</span>
                 </button>
               )}
             </div>
@@ -961,16 +1112,16 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               <>
                 <div className="sep" />
                 <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>
-                  سجل نسخ الأوزان المحفوظة (Versioning & Rollback)
+                  Saved Weights History (Versioning & Rollback)
                 </div>
                 <div className="tblw">
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>النسخة</th>
-                        <th>الحالة</th>
-                        <th>الملاحظة</th>
-                        <th>التاريخ</th>
+                        <th>Version</th>
+                        <th>Status</th>
+                        <th>Note</th>
+                        <th>Date</th>
                         <th></th>
                       </tr>
                     </thead>
@@ -980,7 +1131,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                           <td className="num">v{snap.version}</td>
                           <td>
                             <span className={`b ${snap.isActive ? 'b-open' : 'b-watch'}`}>
-                              {snap.isActive ? 'نشطة' : 'سابقة'}
+                              {snap.isActive ? 'Active' : 'Previous'}
                             </span>
                           </td>
                           <td className="out">{snap.note}</td>
@@ -993,7 +1144,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                                 disabled={anLoading}
                                 onClick={() => handleRollbackWeights(snap.version)}
                               >
-                                استعادة
+                                Restore
                               </button>
                             )}
                           </td>
@@ -1012,8 +1163,8 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             <div className="row">
               <TrendingUp size={17} color="var(--cyan)" />
               <h3 style={{ margin: 0 }}>
-                أداء الإشارات الفعلية
-                <span className="sub">بشموع 1د وبترتيب متحفظ بدون إعادة رسم</span>
+                Live Signal Performance
+                <span className="sub">Evaluated on 1m candles with conservative non-repainting fills</span>
               </h3>
             </div>
             {allSignals.some((t) => t.status === 'CLOSED') && (
@@ -1046,7 +1197,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               onClick={() => setConfirmClear(true)}
             >
               <Trash2 size={13} />
-              <span>مسح السجل</span>
+              <span>Clear History</span>
             </button>
           </div>
         </div>
@@ -1056,8 +1207,8 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             <div className="row" style={{ marginBottom: 10 }}>
               <FlaskConical size={17} color="var(--cyan)" />
               <h3 style={{ margin: 0 }}>
-                باكتيست حقيقي + Walk-Forward Out-of-Sample
-                <span className="sub">دخول افتتاح الشمعة التالية · تمويل تاريخي · بدون بيانات مستقبلية</span>
+                Realistic Backtest + Walk-Forward Out-of-Sample
+                <span className="sub">Next-bar open entry · historical funding · zero lookahead</span>
               </h3>
             </div>
             <div className="row wrap">
@@ -1081,7 +1232,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               >
                 {[14, 30, 60, 90, 120].map((d) => (
                   <option key={d} value={d}>
-                    {d} يوم
+                    {d} days
                   </option>
                 ))}
               </select>
@@ -1092,12 +1243,12 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                 onClick={handleRunBt}
               >
                 <BarChart3 size={14} />
-                <span>{btRunning ? 'جارٍ الاختبار…' : 'تشغيل الباكتيست'}</span>
+                <span>{btRunning ? 'Testing…' : 'Run Backtest'}</span>
               </button>
             </div>
 
             <div className="tog" style={{ marginTop: 10 }}>
-              <span>درع حماية الأرباح الذكي (قفل أرباح القمة + خروج شمعة الانعكاس)</span>
+              <span>Smart Profit Shield (Peak profit lock + reversal candle exit)</span>
               <div
                 className={`sw ${btSmartShield ? 'on' : ''}`}
                 onClick={() => setBtSmartShield((v) => !v)}
@@ -1105,7 +1256,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             </div>
 
             <div className="tog" style={{ marginTop: 8 }}>
-              <span>جني الأرباح الذكي قبل الأهداف (إغلاق جزئي/كامل عند ضعف الزخم وانعكاس الشموع)</span>
+              <span>Smart Take-Profit Before Targets (Partial/full close on momentum decay)</span>
               <div
                 className={`sw ${btSmartTp ? 'on' : ''}`}
                 onClick={() => setBtSmartTp((v) => !v)}
@@ -1119,12 +1270,12 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             )}
 
             <div className="hint" style={{ marginTop: 8 }}>
-              الافتراضات الواقعية المصحّحة: تنفيذ MARKET عند افتتاح الشمعة التالية مع الانزلاق (
-              {(cfg.slip * 100).toFixed(3)}%) + رسوم ({(cfg.takerFee * 100).toFixed(3)}%) + تسوية
-              التمويل التاريخي كل 8 ساعات + سياق BTC الماكرو +{' '}
+              Calibrated Assumptions: MARKET fills at next bar open with slippage (
+              {(cfg.slip * 100).toFixed(3)}%) + fees ({(cfg.takerFee * 100).toFixed(3)}%) + 8h
+              historical funding settlement + BTC macro context +{' '}
               {btSmartShield || btSmartTp
-                ? `${btSmartShield ? 'درع حماية الأرباح الذكي' : ''}${btSmartShield && btSmartTp ? ' + ' : ''}${btSmartTp ? `جني الأرباح الذكي (${cfg.smartTakeProfitSensitivity === 'aggressive' ? 'سريع' : cfg.smartTakeProfitSensitivity === 'conservative' ? 'متحفظ' : 'متوازن'}، جزئي ${cfg.smartTakeProfitPartialPct}%)` : ''}.`
-                : 'نقل الوقف إلى التعادل الصافي بعد TP1 فقط.'}
+                ? `${btSmartShield ? 'Smart Profit Shield' : ''}${btSmartShield && btSmartTp ? ' + ' : ''}${btSmartTp ? `Smart Take-Profit (${cfg.smartTakeProfitSensitivity === 'aggressive' ? 'Fast' : cfg.smartTakeProfitSensitivity === 'conservative' ? 'Conservative' : 'Balanced'}, partial ${cfg.smartTakeProfitPartialPct}%)` : ''}.`
+                : 'breakeven stop shift after TP1 only.'}
             </div>
           </div>
 
@@ -1133,27 +1284,27 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               {btRes.res.walkForward && (
                 <div className={`card ${btRes.res.walkForward.degraded ? 'cx-card-gold' : 'cx-card-green'}`}>
                   <div className="row sb wrap" style={{ marginBottom: 8 }}>
-                    <h3 style={{ margin: 0 }}>اختبار الخروج من العينة (Walk-Forward 65% / 35%)</h3>
+                    <h3 style={{ margin: 0 }}>Out-of-Sample Validation (Walk-Forward 65% / 35%)</h3>
                     <span className={`b ${btRes.res.walkForward.degraded ? 'b-pend' : 'b-open'}`}>
-                      {btRes.res.walkForward.degraded ? 'تراجع في OOS' : 'ثبات Out-of-Sample'}
+                      {btRes.res.walkForward.degraded ? 'OOS Degradation' : 'OOS Stable'}
                     </span>
                   </div>
                   <div className="grid g2" style={{ gap: 8 }}>
                     <div className="tile">
-                      <div className="l">العينة الداخلية In-Sample (65%)</div>
+                      <div className="l">In-Sample (65%)</div>
                       <div className="v" style={{ fontSize: 13.5 }}>
-                        {btRes.res.walkForward.inSample.n} صفقة ·{' '}
+                        {btRes.res.walkForward.inSample.n} trades ·{' '}
                         {btRes.res.walkForward.inSample.n
-                          ? `${btRes.res.walkForward.inSample.winRate.toFixed(0)}% فوز · ${btRes.res.walkForward.inSample.sumR >= 0 ? '+' : ''}${btRes.res.walkForward.inSample.sumR.toFixed(1)}R`
+                          ? `${btRes.res.walkForward.inSample.winRate.toFixed(0)}% win · ${btRes.res.walkForward.inSample.sumR >= 0 ? '+' : ''}${btRes.res.walkForward.inSample.sumR.toFixed(1)}R`
                           : '—'}
                       </div>
                     </div>
                     <div className="tile">
-                      <div className="l">خارج العينة Out-of-Sample (35%)</div>
+                      <div className="l">Out-of-Sample (35%)</div>
                       <div className="v" style={{ fontSize: 13.5 }}>
-                        {btRes.res.walkForward.outOfSample.n} صفقة ·{' '}
+                        {btRes.res.walkForward.outOfSample.n} trades ·{' '}
                         {btRes.res.walkForward.outOfSample.n
-                          ? `${btRes.res.walkForward.outOfSample.winRate.toFixed(0)}% فوز · ${btRes.res.walkForward.outOfSample.sumR >= 0 ? '+' : ''}${btRes.res.walkForward.outOfSample.sumR.toFixed(1)}R`
+                          ? `${btRes.res.walkForward.outOfSample.winRate.toFixed(0)}% win · ${btRes.res.walkForward.outOfSample.sumR >= 0 ? '+' : ''}${btRes.res.walkForward.outOfSample.sumR.toFixed(1)}R`
                           : '—'}
                       </div>
                     </div>
@@ -1163,10 +1314,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                       {btRes.res.walkForward.folds.map((f: any) => (
                         <div key={f.fold} className="tile">
                           <div className="l">
-                            نافذة #{f.fold} ({f.degraded ? 'تراجع' : 'ثابت'})
+                            Fold #{f.fold} ({f.degraded ? 'Degraded' : 'Stable'})
                           </div>
                           <div className="v" style={{ fontSize: 12 }}>
-                            {f.outOfSample.n} ص ·{' '}
+                            {f.outOfSample.n} tr ·{' '}
                             {f.outOfSample.n
                               ? `${f.outOfSample.sumR >= 0 ? '+' : ''}${f.outOfSample.sumR.toFixed(1)}R`
                               : '—'}
@@ -1176,7 +1327,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                     </div>
                   )}
                   <div className={btRes.res.walkForward.degraded ? 'warn' : 'hint'} style={{ marginTop: 8 }}>
-                    {btRes.res.walkForward.note} · نقطة الانقسام: {fmtDt(btRes.res.walkForward.splitTs)}
+                    {btRes.res.walkForward.note} · Split: {fmtDt(btRes.res.walkForward.splitTs)}
                   </div>
                 </div>
               )}
@@ -1184,10 +1335,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               <div className="card cx-card-cyan">
                 <div className="row sb wrap" style={{ marginBottom: 10 }}>
                   <h3 style={{ margin: 0 }}>
-                    نتيجة {shortSym(btRes.sym)} — {btRes.days} يوماً
+                    {shortSym(btRes.sym)} Results — {btRes.days} Days
                     <span className="sub">
-                      {btRes.res.bars} شمعة · {btRes.res.evals} تقييم ·{' '}
-                      {(btRes.res.ms / 1000).toFixed(1)}ث
+                      {btRes.res.bars} candles · {btRes.res.evals} evals ·{' '}
+                      {(btRes.res.ms / 1000).toFixed(1)}s
                     </span>
                   </h3>
                   {btRes.res.trades.length > 0 && (
@@ -1217,8 +1368,8 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             </>
           ) : (
             <div className="card cx-card-purple empty">
-              اختر رمزاً وفترة ثم شغّل الاختبار لترى كيف كان المحرك سيتصرف على بيانات حقيقية، بما
-              فيها الخسائر والرسوم والتمويل التاريخي واختبار الخروج من العينة (OOS).
+              Select a symbol and lookback window, then run the backtest to inspect realistic
+              execution including slippage, fees, historical funding, and Walk-Forward OOS validation.
             </div>
           )}
         </>
@@ -1227,14 +1378,14 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
       <NeonModal
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
-        title="تأكيد مسح سجل الإشارات"
-        subtitle="سيتم حذف سجل الإشارات المخزن محلياً بشكل نهائي"
+        title="Confirm Signal History Reset"
+        subtitle="Locally stored signal history will be permanently deleted"
         tone="red"
         icon={<AlertTriangle size={18} />}
         footer={
           <>
             <button type="button" className="btn sm" onClick={() => setConfirmClear(false)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1242,18 +1393,18 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
               onClick={() => {
                 engine.clearSignals();
                 setConfirmClear(false);
-                onToast('تم مسح سجل الإشارات', 'info');
+                onToast('Signal history cleared', 'info');
               }}
             >
               <Trash2 size={13} />
-              <span>تأكيد المسح الكامل</span>
+              <span>Confirm Full Clear</span>
             </button>
           </>
         }
       >
         <div className="hint" style={{ lineHeight: 1.8 }}>
-          هل أنت متأكد من مسح جميع الإشارات التاريخية المحفوظة في المتصفح؟ لا يمكن التراجع عن هذه
-          الخطوة بعد تأكيدها.
+          Are you sure you want to clear all historical signals saved in this browser? This action
+          cannot be undone once confirmed.
         </div>
       </NeonModal>
     </div>

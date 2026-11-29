@@ -1,9 +1,15 @@
 import crypto from 'crypto';
+import {
+  buildAdaptiveIntelligenceProfile,
+  computeCandidatePriority as computeQuantCandidatePriority,
+  DEFAULT_CLASSIC_WEIGHTS,
+} from '../../shared/cx-engine/analytics';
 import { buildBtcContext, prepare, resolveModeConfig } from '../../shared/cx-engine/analyzer';
 import { TF_MS } from '../../shared/cx-engine/indicators';
 import { evaluate } from '../../shared/cx-engine/planner';
 import {
   isLivePositionActive,
+  type AdaptiveIntelligenceProfile,
   type BtcContext,
   type Candle,
   type DerivData,
@@ -40,7 +46,14 @@ export interface AutoCandidate {
   priorityScore: number;
 }
 
-export function computeCandidatePriority(R: SignalEvaluation): number {
+export function computeCandidatePriority(
+  R: SignalEvaluation,
+  symbol?: string,
+  adaptiveProfile?: AdaptiveIntelligenceProfile | null
+): number {
+  if (adaptiveProfile && symbol) {
+    return computeQuantCandidatePriority(R, symbol, adaptiveProfile);
+  }
   const rr1 = Number(R.plan?.rr1 || 1);
   const earlyBonus = R.earlyEntry?.entryKind === 'EARLY_ENTRY' ? 4 : 0;
   const distPenalty = Number(R.earlyEntry?.distanceMovedPct || 0) * 3;
@@ -717,8 +730,16 @@ export class BackgroundTradingEngine {
           continue;
         }
 
-        const wallet = await repo.getWallet(cfg.userId);
-        const existingTrades = await repo.getTrades(cfg.userId);
+        const [wallet, existingTrades, userTelemetry] = await Promise.all([
+          repo.getWallet(cfg.userId),
+          repo.getTrades(cfg.userId),
+          repo.getSignalAnalytics(cfg.userId, 200).catch(() => []),
+        ]);
+        const adaptiveProfile = buildAdaptiveIntelligenceProfile(
+          userTelemetry,
+          cfg.earlyWeights,
+          cfg.classicWeights || DEFAULT_CLASSIC_WEIGHTS
+        );
         const openTrades = existingTrades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING');
         const allocPlan = computeEqualAllocationPlan({
           wallet,
@@ -752,6 +773,14 @@ export class BackgroundTradingEngine {
           isLiveAuto && liveCfg.activeConnectionId
             ? await platformRepo.getPublicConnection(cfg.userId, liveCfg.activeConnectionId)
             : null;
+        const activeLiveSnap =
+          isLiveAuto && liveCfg.activeConnectionId
+            ? await platformRepo.getLiveSnapshot(cfg.userId, liveCfg.activeConnectionId).catch(() => null)
+            : null;
+        const liveEquityUsdt =
+          activeLiveSnap && activeLiveSnap.totalBalanceUsdt > 0
+            ? activeLiveSnap.totalBalanceUsdt
+            : liveCfg.maxPositionSizeUsdt || wallet.balanceUsdt;
         const useIsolatedExchangeFeed = Boolean(
           isLiveAuto &&
             activeLiveConn &&
@@ -759,6 +788,10 @@ export class BackgroundTradingEngine {
               activeLiveConn.marketType !== 'futures' ||
               activeLiveConn.isTestnet)
         );
+        const radarGateEnabled =
+          cfg.liquidityRadarGate ?? cfg.filterFlags?.liquidityRadarGate ?? true;
+        const btcFilterEnabled = cfg.btcFilterEnabled !== false;
+        const btcShockBlock = cfg.filterFlags?.btcShockBlock ?? true;
 
         const scanSymbols = isLiveAuto && liveCfg.allowedSymbols.length ? liveLiveSymbolFilter(cfg.allowedSymbols, liveCfg.allowedSymbols) : cfg.allowedSymbols;
         function liveLiveSymbolFilter(a: string[], b: string[]) {
@@ -795,7 +828,7 @@ export class BackgroundTradingEngine {
                 minScore: cfg.minScore,
                 strongScore: cfg.strongScore,
                 watchScore: cfg.watchScore,
-                equity: wallet.balanceUsdt,
+                equity: liveEquityUsdt,
                 riskPct: liveCfg.riskPct,
                 maxLev: liveCfg.maxLeverage,
                 takerFee: cfg.takerFee,
@@ -811,13 +844,20 @@ export class BackgroundTradingEngine {
                 useObFilter: cfg.filterFlags?.useOb ?? true,
                 useChochBosFilter: cfg.filterFlags?.useChochBos ?? true,
                 useMomentumFilter: cfg.filterFlags?.useMomentum ?? true,
+                useOrderFlowFilter: cfg.filterFlags?.useOrderFlow ?? true,
+                btcFilterEnabled,
+                btcShockBlock,
+                liquidityRadarGate: radarGateEnabled,
                 earlyWeights: cfg.earlyWeights,
+                classicWeights: cfg.classicWeights || DEFAULT_CLASSIC_WEIGHTS,
+                adaptiveProfile,
               });
               const T = ctx.B.trigger;
               if (!T || T.n < 80) continue;
               const book = exCtx.book;
               const nowMs = Date.now();
               const R = evaluate(ctx, T.n - 1, {
+                sym,
                 price: exCtx.lastPrice,
                 deriv: exCtx.deriv,
                 book,
@@ -848,7 +888,33 @@ export class BackgroundTradingEngine {
                   vol24h,
                   spreadBps: exCtx.spreadBps ?? book?.spreadBps,
                   trigMs,
-                  priorityScore: computeCandidatePriority(R),
+                  priorityScore: computeCandidatePriority(R, sym, adaptiveProfile),
+                });
+              } else if (R.score >= cfg.watchScore) {
+                await repo.upsertSignalAnalytics({
+                  id: `sig-eval-${sym}-${R.t}-${cfg.mode}-live`,
+                  userId: cfg.userId,
+                  symbol: sym,
+                  side: R.dir > 0 ? 'LONG' : 'SHORT',
+                  strategyMode: cfg.mode,
+                  entryKind: R.earlyEntry?.entryKind || 'CONFIRMED_ENTRY',
+                  entryStatus: R.earlyEntry?.entryStatus || 'SKIPPED',
+                  timeframe: tfs.trigger,
+                  regime: R.regime?.type || 'range',
+                  score: R.score,
+                  rawScore: R.rawScore,
+                  signalPrice: R.price,
+                  entryPrice: R.plan?.entry || R.price,
+                  distanceMovedPct: R.earlyEntry?.distanceMovedPct ?? 0,
+                  stillValid: Boolean(R.earlyEntry?.stillValid),
+                  earlyReason: freshness.reason || R.earlyEntry?.earlyReason || '',
+                  confirmFactors: R.earlyEntry?.confirmFactors || [],
+                  missingConfirmations: R.earlyEntry?.missingConfirmations || [],
+                  scoreBreakdown: R.earlyEntry?.breakdown || {},
+                  takenByUserOrAuto: false,
+                  wasLateEntry: Boolean(R.earlyEntry?.fomoChasing),
+                  tradingMode: 'LIVE',
+                  createdAt: new Date().toISOString(),
                 });
               }
             } catch (symErr) {
@@ -878,15 +944,15 @@ export class BackgroundTradingEngine {
               minScore: cfg.minScore,
               strongScore: cfg.strongScore,
               watchScore: cfg.watchScore,
-              equity: wallet.balanceUsdt,
-              riskPct: cfg.riskPct,
-              maxLev: cfg.maxLeverage,
+              equity: isLiveAuto ? liveEquityUsdt : wallet.balanceUsdt,
+              riskPct: isLiveAuto ? liveCfg.riskPct : cfg.riskPct,
+              maxLev: isLiveAuto ? liveCfg.maxLeverage : cfg.maxLeverage,
               takerFee: cfg.takerFee,
               makerFee: cfg.makerFee,
               slip: cfg.slippage,
-              minLiqSafetyPct: cfg.minLiqSafetyPct,
-              minVolumeUsdt: cfg.minVolumeUsdt,
-              maxSpreadBps: cfg.maxSpreadBps,
+              minLiqSafetyPct: isLiveAuto ? liveCfg.minLiqSafetyPct : cfg.minLiqSafetyPct,
+              minVolumeUsdt: isLiveAuto ? liveCfg.minVolumeUsdt : cfg.minVolumeUsdt,
+              maxSpreadBps: isLiveAuto ? liveCfg.maxSpreadBps : cfg.maxSpreadBps,
               tpPcts: cfg.tpPcts,
               limitExpireBars: cfg.limitExpireBars,
               cancelChasedAtr: cfg.cancelChasedAtr,
@@ -894,7 +960,13 @@ export class BackgroundTradingEngine {
               useObFilter: cfg.filterFlags?.useOb ?? true,
               useChochBosFilter: cfg.filterFlags?.useChochBos ?? true,
               useMomentumFilter: cfg.filterFlags?.useMomentum ?? true,
+              useOrderFlowFilter: cfg.filterFlags?.useOrderFlow ?? true,
+              btcFilterEnabled,
+              btcShockBlock,
+              liquidityRadarGate: radarGateEnabled,
               earlyWeights: cfg.earlyWeights,
+              classicWeights: cfg.classicWeights || DEFAULT_CLASSIC_WEIGHTS,
+              adaptiveProfile,
             });
 
             const T = ctx.B.trigger;
@@ -959,6 +1031,7 @@ export class BackgroundTradingEngine {
             const livePx = tInfo?.price ?? (await binanceServer.tickerPrice(sym).catch(() => T.c[T.n - 1]));
             const nowMs = binanceServer.now();
             const R = evaluate(ctx, T.n - 1, {
+              sym,
               price: livePx,
               deriv,
               book,
@@ -992,7 +1065,7 @@ export class BackgroundTradingEngine {
                 vol24h: tInfo?.vol,
                 spreadBps: book?.spreadBps,
                 trigMs,
-                priorityScore: computeCandidatePriority(R),
+                priorityScore: computeCandidatePriority(R, sym, adaptiveProfile),
               });
             } else if (R.score >= cfg.watchScore) {
               // Record non-executed signal telemetry for missed/late analysis
@@ -1019,6 +1092,7 @@ export class BackgroundTradingEngine {
                 takenByUserOrAuto: false,
                 wasLateEntry: Boolean(R.earlyEntry?.fomoChasing),
                 simulationRunId: wallet.simulationRunId || 'run-1',
+                tradingMode: isLiveAuto ? 'LIVE' : 'PAPER',
                 createdAt: new Date().toISOString(),
               });
             }
@@ -1061,6 +1135,7 @@ export class BackgroundTradingEngine {
                 (activeLiveConn ? `${activeLiveConn.exchange}:${activeLiveConn.marketType}` : 'binance:futures'),
               vol24h: cand.vol24h,
               spreadBps: cand.spreadBps,
+              adaptiveRiskMultiplier: adaptiveProfile.riskMultiplier,
               clientOrderId: `cx_auto_${cand.symbol}_${cand.evaluation.t}`,
               trigMs: cand.trigMs,
               source: 'AUTO',
@@ -1102,6 +1177,7 @@ export class BackgroundTradingEngine {
               btcContext: cand.symbol === 'BTCUSDT' ? null : btcContext,
               expireBars: cand.evaluation.plan?.expireBars,
               triggerMs: cand.trigMs,
+              adaptiveRiskMultiplier: adaptiveProfile.riskMultiplier,
               source: 'AUTO',
             });
             if (res.ok) {

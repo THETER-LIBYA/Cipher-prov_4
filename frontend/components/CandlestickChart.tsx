@@ -41,8 +41,8 @@ const CHART_OPT_LABELS: [keyof ChartOptions, string][] = [
   ['vwap', 'VWAP'],
   ['vwapBands', 'VWAP ±1σ'],
   ['zones', 'OB / FVG / BRK'],
-  ['levels', 'المستويات'],
-  ['plan', 'خطة الصفقة'],
+  ['levels', 'Levels'],
+  ['plan', 'Trade Plan'],
   ['rsi', 'RSI'],
   ['st', 'Supertrend'],
 ];
@@ -103,7 +103,7 @@ export default function CandlestickChart({ data }: { data: ChartOverlayData | nu
     if (!d || !d.candles || d.candles.length < 5) {
       g.fillStyle = c.tx;
       g.textAlign = 'center';
-      g.fillText('جارٍ تحميل الشموع…', W / 2, H / 2);
+      g.fillText('Loading candles…', W / 2, H / 2);
       return;
     }
 
@@ -389,9 +389,9 @@ export default function CandlestickChart({ data }: { data: ChartOverlayData | nu
       g.fillRect(geo.L, Math.min(ey, sy), geo.R - geo.L, Math.abs(sy - ey));
       g.fillStyle = 'rgba(0,255,136,.06)';
       g.fillRect(geo.L, Math.min(ey, ty), geo.R - geo.L, Math.abs(ty - ey));
-      hl(pl.entry, c.cy, pl.type === 'MARKET' ? 'ENTRY (سوقي)' : 'ENTRY (Limit)', [6, 3]);
+      hl(pl.entry, c.cy, pl.type === 'MARKET' ? 'ENTRY (Market)' : 'ENTRY (Limit)', [6, 3]);
       hl(pl.stop, c.dn, 'SL');
-      if (isN(pl.liqPrice)) hl(pl.liqPrice, c.or, 'LIQ (التصفية)', [2, 3]);
+      if (isN(pl.liqPrice)) hl(pl.liqPrice, c.or, 'LIQ', [2, 3]);
       pl.tps.forEach((t, k) => hl(t.p, c.up, `TP${k + 1} · ${t.r.toFixed(1)}R`, [3, 3]));
     }
     g.restore();
@@ -718,7 +718,7 @@ export default function CandlestickChart({ data }: { data: ChartOverlayData | nu
           <button
             type="button"
             className="btn sm"
-            title="تكبير"
+            title="Zoom in"
             onClick={() => adjustZoom(0.8)}
           >
             <ZoomIn size={13} />
@@ -726,7 +726,7 @@ export default function CandlestickChart({ data }: { data: ChartOverlayData | nu
           <button
             type="button"
             className="btn sm"
-            title="تصغير"
+            title="Zoom out"
             onClick={() => adjustZoom(1.25)}
           >
             <ZoomOut size={13} />
@@ -734,7 +734,7 @@ export default function CandlestickChart({ data }: { data: ChartOverlayData | nu
           <button
             type="button"
             className="btn sm"
-            title="إعادة ضبط الشارت"
+            title="Reset chart view"
             onClick={resetChartView}
           >
             <RotateCcw size={13} />

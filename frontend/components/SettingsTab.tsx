@@ -251,13 +251,13 @@ export default function SettingsTab({
       const nextSafety = patch.minLiqSafetyPct ?? s.minLiqSafetyPct;
       const warnings: string[] = [];
       if (patch.riskPct !== undefined && nextRisk > 2 && nextRisk !== s.riskPct) {
-        warnings.push(`المخاطرة لكل صفقة ارتفعت إلى ${nextRisk}% (أعلى من الحد الموصى به 2%)`);
+        warnings.push(`Risk per trade increased to ${nextRisk}% (above recommended 2%)`);
       }
       if (patch.maxLev !== undefined && nextLev > 20 && nextLev !== s.maxLev) {
-        warnings.push(`أقصى رافعة ارتفعت إلى ${nextLev}x (تزيد حساسية التصفية)`);
+        warnings.push(`Max leverage increased to ${nextLev}x (higher liquidation sensitivity)`);
       }
       if (patch.minLiqSafetyPct !== undefined && nextSafety < 20 && nextSafety !== s.minLiqSafetyPct) {
-        warnings.push(`هامش الأمان قبل التصفية انخفض إلى ${nextSafety}%`);
+        warnings.push(`Liquidation safety margin dropped to ${nextSafety}%`);
       }
       if (warnings.length > 0) {
         setPendingSensitiveRisk({ patch, reason: warnings.join(' · ') });
@@ -347,7 +347,7 @@ export default function SettingsTab({
       };
     }
     commitUpdate(patch, true);
-    onToast(`تمت استعادة افتراضيات القسم (${section}) ✔`, 'info');
+    onToast(`Restored defaults for section (${section}) ✔`, 'info');
   };
 
   const tfs = resolveModeConfig(s.mode, s.earlyTriggerTf);
@@ -373,13 +373,13 @@ export default function SettingsTab({
     activeSection === 'ALL' || activeSection === sec;
 
   const sectionTabs: { key: SectionKey; label: string }[] = [
-    { key: 'ALL', label: 'الكل' },
-    { key: 'A', label: 'A التداول' },
-    { key: 'B', label: 'B رأس المال' },
-    { key: 'C', label: 'C الصفقة' },
-    { key: 'D', label: 'D الفلاتر' },
-    { key: 'E', label: 'E المحرك' },
-    { key: 'F', label: 'F الإشعارات' },
+    { key: 'ALL', label: 'All' },
+    { key: 'A', label: 'A Trading' },
+    { key: 'B', label: 'B Capital' },
+    { key: 'C', label: 'C Execution' },
+    { key: 'D', label: 'D Filters' },
+    { key: 'E', label: 'E Engine' },
+    { key: 'F', label: 'F Alerts' },
   ];
 
   const syncTpPct = (idx: 0 | 1 | 2, val: number) => {
@@ -397,7 +397,7 @@ export default function SettingsTab({
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row">
             <Sliders size={17} color="var(--cyan)" />
-            <h3 style={{ margin: 0 }}>مركز التحكم والإعدادات (Quant Control Center)</h3>
+            <h3 style={{ margin: 0 }}>Quant Control Center & Settings</h3>
           </div>
           <span
             className={`b ${
@@ -411,12 +411,12 @@ export default function SettingsTab({
             }`}
           >
             {syncBadge === 'saved'
-              ? 'محفوظ ومتزامن ✔'
+              ? 'Saved & Synced ✔'
               : syncBadge === 'syncing'
-                ? 'جارٍ المزامنة…'
+                ? 'Syncing…'
                 : syncBadge === 'unsaved'
-                  ? 'بانتظار التأكيد'
-                  : 'محفوظ محلياً'}
+                  ? 'Pending Confirm'
+                  : 'Saved Locally'}
           </span>
         </div>
 
@@ -445,29 +445,29 @@ export default function SettingsTab({
             <div className="row sb wrap" style={{ gap: 8 }}>
               <div className="row" style={{ gap: 6 }}>
                 <Shield size={15} color={tradingMode === 'LIVE' ? 'var(--red)' : 'var(--green)'} />
-                <strong>الاشتراك والوضع الحالي</strong>
+                <strong>Subscription & Active Mode</strong>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 <span className={`b ${tradingMode === 'LIVE' ? 'b-short' : 'b-open'}`}>
                   {tradingMode}
                 </span>
-                {access.plan && <span className="b b-good">{access.plan.nameAr || access.plan.name}</span>}
+                {access.plan && <span className="b b-good">{access.plan.name || access.plan.nameAr}</span>}
                 {access.daysRemaining != null && (
-                  <span className="b b-pend">متبقي {access.daysRemaining} يوم</span>
+                  <span className="b b-pend">{access.daysRemaining}d left</span>
                 )}
               </div>
             </div>
             <div className="row sb wrap" style={{ marginTop: 8, gap: 8 }}>
               <span className="hint" style={{ margin: 0 }}>
-                الصلاحيات: Paper {access.capabilities.allowPaper ? '✔' : '✕'} · Live{' '}
-                {access.capabilities.allowLive ? '✔' : '✕'} · آلي{' '}
-                {access.capabilities.allowAutoTrade ? '✔' : '✕'} · منصات:{' '}
+                Permissions: Paper {access.capabilities.allowPaper ? '✔' : '✕'} · Live{' '}
+                {access.capabilities.allowLive ? '✔' : '✕'} · Auto{' '}
+                {access.capabilities.allowAutoTrade ? '✔' : '✕'} · Exchanges:{' '}
                 {access.capabilities.allowedExchanges.join(', ').toUpperCase()}
               </span>
               {onOpenWallet && (
                 <button type="button" className="btn sm pri" onClick={onOpenWallet}>
                   <Wallet size={13} />
-                  <span>إدارة ربط Binance / MEXC والتداول الحقيقي</span>
+                  <span>Manage Binance / MEXC & Live Trading</span>
                 </button>
               )}
             </div>
@@ -482,11 +482,11 @@ export default function SettingsTab({
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <TrendingUp size={16} color="var(--cyan)" />
-                <h3 style={{ margin: 0 }}>A. إعدادات التداول — نمط التداول والأطر الزمنية</h3>
+                <h3 style={{ margin: 0 }}>A. Trading Mode & Timeframes</h3>
               </div>
               <button type="button" className="btn sm" onClick={() => resetSection('A')}>
                 <RotateCcw size={12} />
-                <span>افتراضيات A</span>
+                <span>Reset A</span>
               </button>
             </div>
 
@@ -510,9 +510,9 @@ export default function SettingsTab({
               <div className="tile" style={{ marginTop: 10 }}>
                 <div className="row sb wrap" style={{ marginBottom: 6 }}>
                   <b className="cy" style={{ fontSize: 12.5 }}>
-                    ⚡ إطار محفّز الاقتناص المبكر (EARLY ENTRY Trigger TF)
+                    ⚡ EARLY ENTRY Trigger Timeframe
                   </b>
-                  <span className="hint">يكتشف الاختراق من التضييق قبل الامتداد السعري</span>
+                  <span className="hint">Detects breakout from compression before price expansion</span>
                 </div>
                 <div className="seg">
                   {(['5m', '15m', '1h'] as const).map((tf) => (
@@ -533,10 +533,10 @@ export default function SettingsTab({
                 </div>
 
                 <details>
-                  <summary>تخصيص أوزان معايير الدخول المبكر (6 مكونات — مجموع ≈ 100)</summary>
+                  <summary>Customize Early-Entry Criteria Weights (6 Components — Sum ≈ 100)</summary>
                   <div className="grid g3" style={{ gap: 8, marginTop: 8 }}>
                     <div>
-                      <label className="f">جودة المنطقة (Zone 0-25)</label>
+                      <label className="f">Zone Quality (0-25)</label>
                       <NumInput
                         value={s.earlyWeights?.zoneQuality ?? DEFAULT_EARLY_WEIGHTS.zoneQuality}
                         min={5}
@@ -552,7 +552,7 @@ export default function SettingsTab({
                       />
                     </div>
                     <div>
-                      <label className="f">كسر الهيكل CHoCH/BOS</label>
+                      <label className="f">Structure Shift CHoCH/BOS</label>
                       <NumInput
                         value={s.earlyWeights?.structureShift ?? DEFAULT_EARLY_WEIGHTS.structureShift}
                         min={5}
@@ -568,7 +568,7 @@ export default function SettingsTab({
                       />
                     </div>
                     <div>
-                      <label className="f">الزخم والحجم RVOL/Delta</label>
+                      <label className="f">Momentum & Volume RVOL/Delta</label>
                       <NumInput
                         value={s.earlyWeights?.momentumVolume ?? DEFAULT_EARLY_WEIGHTS.momentumVolume}
                         min={5}
@@ -584,7 +584,7 @@ export default function SettingsTab({
                       />
                     </div>
                     <div>
-                      <label className="f">السيولة والامتصاص</label>
+                      <label className="f">Liquidity & Absorption</label>
                       <NumInput
                         value={s.earlyWeights?.liquidityConfirm ?? DEFAULT_EARLY_WEIGHTS.liquidityConfirm}
                         min={5}
@@ -600,7 +600,7 @@ export default function SettingsTab({
                       />
                     </div>
                     <div>
-                      <label className="f">توافق الأطر العليا (MTF)</label>
+                      <label className="f">HTF Alignment (MTF)</label>
                       <NumInput
                         value={s.earlyWeights?.mtfAlignment ?? DEFAULT_EARLY_WEIGHTS.mtfAlignment}
                         min={5}
@@ -616,7 +616,7 @@ export default function SettingsTab({
                       />
                     </div>
                     <div>
-                      <label className="f">جودة الوقف و R:R</label>
+                      <label className="f">Stop & R:R Quality</label>
                       <NumInput
                         value={s.earlyWeights?.stopRrQuality ?? DEFAULT_EARLY_WEIGHTS.stopRrQuality}
                         min={3}
@@ -637,38 +637,38 @@ export default function SettingsTab({
             )}
 
             <div className="hint" style={{ marginTop: 8 }}>
-              محفّز {tfs.trigger} · وسيط {tfs.setup} · اتجاه {tfs.trend}
-              {tfs.htf ? ` · مرجع ${tfs.htf}` : ''} —{' '}
+              Trigger {tfs.trigger} · Setup {tfs.setup} · Trend {tfs.trend}
+              {tfs.htf ? ` · HTF ${tfs.htf}` : ''} —{' '}
               {s.mode === 'early'
-                ? 'يلتقط بداية الحركة السعرية (تضييق + CHoCH + سيولة + FVG) مع رفض الدخول المتأخر (Anti-FOMO).'
+                ? 'Captures early move inception (compression + CHoCH + liquidity + FVG) with strict Anti-FOMO filtering.'
                 : s.mode === 'scalp'
-                  ? 'صفقات قصيرة، إشارات أكثر، ضوضاء أعلى'
+                  ? 'Shorter trades, higher frequency, higher noise'
                   : s.mode === 'swing'
-                    ? 'صفقات أطول، إشارات أقل، وقف أوسع'
-                    : 'توازن بين الجودة والتكرار (الموصى به)'}
+                    ? 'Longer trades, fewer signals, wider stops'
+                    : 'Balanced quality and frequency (Recommended)'}
             </div>
 
             <div className="sep" />
-            <label className="f">أدنى مستوى للإشعار والإصدار</label>
+            <label className="f">Minimum Signal & Alert Tier</label>
             <div className="seg">
               <button
                 type="button"
                 className={s.minTier === 'GOOD' ? 'on' : ''}
                 onClick={() => commitUpdate({ minTier: 'GOOD' })}
               >
-                GOOD وأعلى
+                GOOD & Higher
               </button>
               <button
                 type="button"
                 className={s.minTier === 'STRONG' ? 'on' : ''}
                 onClick={() => commitUpdate({ minTier: 'STRONG' })}
               >
-                STRONG فقط
+                STRONG Only
               </button>
             </div>
             <div className="grid g3">
               <div>
-                <label className="f">حد GOOD</label>
+                <label className="f">GOOD Score</label>
                 <NumInput
                   value={s.minScore}
                   min={50}
@@ -680,7 +680,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">حد STRONG</label>
+                <label className="f">STRONG Score</label>
                 <NumInput
                   value={s.strongScore}
                   min={60}
@@ -692,7 +692,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">حد المراقبة</label>
+                <label className="f">Watchlist Score</label>
                 <NumInput
                   value={s.watchScore}
                   min={45}
@@ -704,7 +704,7 @@ export default function SettingsTab({
                 />
               </div>
             </div>
-            {toggleSwitch('autoScan', 'إصدار الإشارات تلقائياً عند كل إغلاق شمعة')}
+            {toggleSwitch('autoScan', 'Auto-emit signals on every candle close')}
           </div>
         </>
       )}
@@ -715,17 +715,17 @@ export default function SettingsTab({
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
             <div className="row">
               <Wallet size={16} color="var(--green)" />
-              <h3 style={{ margin: 0 }}>B. إدارة رأس المال وتوزيعه بالتساوي</h3>
+              <h3 style={{ margin: 0 }}>B. Capital & Equal Allocation Management</h3>
             </div>
             <button type="button" className="btn sm" onClick={() => resetSection('B')}>
               <RotateCcw size={12} />
-              <span>افتراضيات B</span>
+              <span>Reset B</span>
             </button>
           </div>
 
           <div className="grid g2">
             <div>
-              <label className="f">رأس المال المرجعي للحاسبة (USDT)</label>
+              <label className="f">Calculator Reference Equity (USDT)</label>
               <div className="row" style={{ gap: 6 }}>
                 <NumInput
                   value={s.equity}
@@ -740,16 +740,16 @@ export default function SettingsTab({
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={() => {
                       commitUpdate({ equity: Number(wallet.balanceUsdt.toFixed(2)) });
-                      onToast('تمت المزامنة مع رصيد المحفظة التجريبية ✔', 'info');
+                      onToast('Synced with paper wallet balance ✔', 'info');
                     }}
                   >
-                    مزامنة ({wallet.balanceUsdt.toFixed(0)}$)
+                    Sync ({wallet.balanceUsdt.toFixed(0)}$)
                   </button>
                 )}
               </div>
             </div>
             <div>
-              <label className="f">المخاطرة لكل صفقة % (Strict Precedence)</label>
+              <label className="f">Risk per Trade % (Strict Precedence)</label>
               <NumInput
                 value={s.riskPct}
                 min={0.1}
@@ -758,7 +758,7 @@ export default function SettingsTab({
               />
             </div>
             <div>
-              <label className="f">نسبة الاحتياطي النقدي غير المستثمر %</label>
+              <label className="f">Unallocated Cash Reserve %</label>
               <NumInput
                 value={s.cashReservePct}
                 min={0}
@@ -767,7 +767,7 @@ export default function SettingsTab({
               />
             </div>
             <div>
-              <label className="f">أقصى رافعة مالية</label>
+              <label className="f">Max Leverage</label>
               <NumInput
                 value={s.maxLev}
                 min={1}
@@ -779,10 +779,10 @@ export default function SettingsTab({
 
           {toggleSwitch(
             'equalAllocationEnabled',
-            'توزيع رأس المال بالتساوي على المراكز (Equal Allocation Sleeves)'
+            'Equal Capital Allocation Across Positions (Sleeves)'
           )}
 
-          <label className="f">الحد الأقصى للصفقات المفتوحة بالتوازي (Presets أو رقم مخصص)</label>
+          <label className="f">Max Concurrent Open Positions (Presets or Custom)</label>
           <div className="row wrap" style={{ gap: 6 }}>
             <div className="chips" style={{ flex: 1 }}>
               {[1, 3, 5, 8, 10].map((n) => (
@@ -792,7 +792,7 @@ export default function SettingsTab({
                   className={`chip ${s.maxOpenPositions === n ? 'on' : ''}`}
                   onClick={() => commitUpdate({ maxOpenPositions: n })}
                 >
-                  {n} {n === 1 ? 'صفقة' : 'صفقات'}
+                  {n} {n === 1 ? 'pos' : 'pos'}
                 </button>
               ))}
             </div>
@@ -807,10 +807,10 @@ export default function SettingsTab({
           </div>
 
           <details>
-            <summary>قيود المخاطرة اليومية وأمان التصفية (Risk Guard)</summary>
+            <summary>Daily Risk Limits & Liquidation Safety (Risk Guard)</summary>
             <div className="grid g2" style={{ marginTop: 8 }}>
               <div>
-                <label className="f">حد المخاطرة الكلية للمحفظة %</label>
+                <label className="f">Max Portfolio Heat %</label>
                 <NumInput
                   value={s.maxPortfolioHeatPct}
                   min={1}
@@ -819,7 +819,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">أقصى صفقات بنفس الاتجاه</label>
+                <label className="f">Max Same-Direction Positions</label>
                 <NumInput
                   value={s.maxSameSidePositions}
                   min={1}
@@ -828,7 +828,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">حد الخسارة اليومي (USDT)</label>
+                <label className="f">Daily Loss Limit (USDT)</label>
                 <NumInput
                   value={s.dailyLossLimitUsdt}
                   min={10}
@@ -837,7 +837,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">حد الخسارة اليومي %</label>
+                <label className="f">Daily Loss Limit %</label>
                 <NumInput
                   value={s.dailyLossLimitPct}
                   min={0.5}
@@ -846,7 +846,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">أدنى مسافة أمان قبل التصفية %</label>
+                <label className="f">Min Liquidation Safety Buffer %</label>
                 <NumInput
                   value={s.minLiqSafetyPct}
                   min={10}
@@ -858,8 +858,8 @@ export default function SettingsTab({
           </details>
 
           <div className="hint" style={{ marginTop: 8 }}>
-            الترتيب الصارم للمخاطر: حصة رأس المال تحد الهامش، والمخاطرة % تحد الخسارة القصوى — إذا
-            كان الوقف واسعاً تقل الكمية تلقائياً ولا تُرفع الرافعة لتعويض الحجم.
+            Strict Risk Precedence: Sleeve allocation caps margin while Risk % caps maximum loss —
+            wider stops automatically reduce position size rather than raising leverage.
           </div>
         </div>
       )}
@@ -870,17 +870,17 @@ export default function SettingsTab({
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
             <div className="row">
               <Shield size={16} color="var(--gold)" />
-              <h3 style={{ margin: 0 }}>C. إدارة الصفقة والأهداف والحماية الذكية</h3>
+              <h3 style={{ margin: 0 }}>C. Trade Execution, Targets & Smart Protection</h3>
             </div>
             <button type="button" className="btn sm" onClick={() => resetSection('C')}>
               <RotateCcw size={12} />
-              <span>افتراضيات C</span>
+              <span>Reset C</span>
             </button>
           </div>
 
           <div className="grid g3">
             <div>
-              <label className="f">إغلاق TP1 %</label>
+              <label className="f">TP1 Close %</label>
               <NumInput
                 value={s.tpPcts?.[0] ?? 40}
                 min={5}
@@ -889,7 +889,7 @@ export default function SettingsTab({
               />
             </div>
             <div>
-              <label className="f">إغلاق TP2 %</label>
+              <label className="f">TP2 Close %</label>
               <NumInput
                 value={s.tpPcts?.[1] ?? 35}
                 min={5}
@@ -898,7 +898,7 @@ export default function SettingsTab({
               />
             </div>
             <div>
-              <label className="f">إغلاق TP3 % (المجموع {tpTotal}%)</label>
+              <label className="f">TP3 Close % (Sum {tpTotal}%)</label>
               <NumInput
                 value={s.tpPcts?.[2] ?? 25}
                 min={5}
@@ -908,28 +908,28 @@ export default function SettingsTab({
             </div>
           </div>
           {tpTotal !== 100 && (
-            <div className="hint gold">ملاحظة: سيتم موازنة نسب TP1/TP2/TP3 تلقائياً لمجموع 100% عند الحفظ.</div>
+            <div className="hint gold">Note: TP1/TP2/TP3 ratios auto-normalize to 100% upon save.</div>
           )}
 
-          {toggleSwitch('trailingStopEnabled', 'نقل الوقف التدريجي للتعادل وما بعد TP1 (Trailing / Break-Even)')}
+          {toggleSwitch('trailingStopEnabled', 'Trailing Stop & Break-Even After TP1')}
           {toggleSwitch(
             'smartProfitShield',
-            'درع حماية الأرباح الذكي (قفل أرباح القمة + خروج انعكاس السيولة)'
+            'Smart Profit Shield (Peak profit lock + liquidity reversal exit)'
           )}
           {toggleSwitch(
             'smartTakeProfitEnabled',
-            'تفعيل جني الأرباح الذكي (مراقبة الزخم وانعكاس الشموع على 1m/5m)'
+            'Smart Take-Profit (Monitor 1m/5m momentum decay & candle reversals)'
           )}
 
           {s.smartTakeProfitEnabled && (
             <>
-              <label className="f">حساسية اكتشاف الانعكاس المبكر</label>
+              <label className="f">Early Reversal Detection Sensitivity</label>
               <div className="seg">
                 {(
                   [
-                    ['conservative', 'متحفظ'],
-                    ['balanced', 'متوازن (موصى به)'],
-                    ['aggressive', 'سريع (حساس)'],
+                    ['conservative', 'Conservative'],
+                    ['balanced', 'Balanced (Recommended)'],
+                    ['aggressive', 'Fast (Sensitive)'],
                   ] as [SmartTpSensitivity, string][]
                 ).map(([k, label]) => (
                   <button
@@ -944,7 +944,7 @@ export default function SettingsTab({
               </div>
               <div className="grid g2">
                 <div>
-                  <label className="f">أدنى ربح للتفعيل قبل الأهداف (R)</label>
+                  <label className="f">Min Profit Before Targets (R)</label>
                   <NumInput
                     value={s.smartTakeProfitMinR}
                     min={0.25}
@@ -953,7 +953,7 @@ export default function SettingsTab({
                   />
                 </div>
                 <div>
-                  <label className="f">نسبة الإغلاق الجزئي عند الانعكاس الأولي %</label>
+                  <label className="f">Partial Close Ratio on Early Reversal %</label>
                   <NumInput
                     value={s.smartTakeProfitPartialPct}
                     min={20}
@@ -966,10 +966,10 @@ export default function SettingsTab({
           )}
 
           <details>
-            <summary>صلاحية الأوامر وإعادة الدخول والرسوم</summary>
+            <summary>Order Expiry, Re-entry & Fees</summary>
             <div className="grid g3" style={{ marginTop: 8 }}>
               <div>
-                <label className="f">انتهاء Limit بعد (شمعة)</label>
+                <label className="f">Limit Expiry (Bars)</label>
                 <NumInput
                   value={s.limitExpireBars}
                   min={2}
@@ -978,7 +978,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">إلغاء المطاردة (×ATR)</label>
+                <label className="f">Cancel Chased (×ATR)</label>
                 <NumInput
                   value={s.cancelChasedAtr}
                   min={1.2}
@@ -987,7 +987,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">تهدئة إعادة الدخول (شمعة)</label>
+                <label className="f">Re-entry Cooldown (Bars)</label>
                 <NumInput
                   value={s.reentryCooldownBars}
                   min={1}
@@ -996,7 +996,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">رسوم Taker %</label>
+                <label className="f">Taker Fee %</label>
                 <NumInput
                   value={s.takerFee * 100}
                   decimals={3}
@@ -1006,7 +1006,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">رسوم Maker %</label>
+                <label className="f">Maker Fee %</label>
                 <NumInput
                   value={s.makerFee * 100}
                   decimals={3}
@@ -1016,7 +1016,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="f">انزلاق % (افتراضي)</label>
+                <label className="f">Slippage % (Default)</label>
                 <NumInput
                   value={s.slip * 100}
                   decimals={3}
@@ -1026,7 +1026,7 @@ export default function SettingsTab({
                 />
               </div>
             </div>
-            {toggleSwitch('allowReentry', 'السماح بإعادة دخول نفس العملة بعد انتهاء فترة التهدئة')}
+            {toggleSwitch('allowReentry', 'Allow re-entry on same symbol after cooldown')}
           </details>
         </div>
       )}
@@ -1037,17 +1037,17 @@ export default function SettingsTab({
           <div className="row sb wrap" style={{ marginBottom: 10 }}>
             <div className="row">
               <Filter size={16} color="var(--purple)" />
-              <h3 style={{ margin: 0 }}>D. فلاتر السوق والسيولة والهيكل</h3>
+              <h3 style={{ margin: 0 }}>D. Market, Liquidity & Structure Filters</h3>
             </div>
             <button type="button" className="btn sm" onClick={() => resetSection('D')}>
               <RotateCcw size={12} />
-              <span>افتراضيات D</span>
+              <span>Reset D</span>
             </button>
           </div>
 
           <div className="grid g3">
             <div>
-              <label className="f">عدد العملات</label>
+              <label className="f">Universe Size</label>
               <NumInput
                 value={s.universe}
                 min={6}
@@ -1056,7 +1056,7 @@ export default function SettingsTab({
               />
             </div>
             <div>
-              <label className="f">أدنى حجم 24س (مليون $)</label>
+              <label className="f">Min 24h Volume ($M)</label>
               <NumInput
                 value={s.minVolM}
                 min={1}
@@ -1065,7 +1065,7 @@ export default function SettingsTab({
               />
             </div>
             <div>
-              <label className="f">أقصى سبريد مسموح (bps)</label>
+              <label className="f">Max Allowed Spread (bps)</label>
               <NumInput
                 value={s.maxSpreadBps}
                 min={1}
@@ -1075,20 +1075,20 @@ export default function SettingsTab({
             </div>
           </div>
 
-          {toggleSwitch('liquidityRadarGate', 'دمج رادار السيولة (1m/5m) كشرط لإصدار الإشارات')}
-          {toggleSwitch('btcFilterEnabled', 'حارس BTC الماكرو (منع عكس الصدمات السعرية الحادة)')}
+          {toggleSwitch('liquidityRadarGate', 'Require Liquidity Radar (1m/5m) confirmation for signals')}
+          {toggleSwitch('btcFilterEnabled', 'BTC Macro Guard (Block entries against violent BTC shocks)')}
 
           <details>
-            <summary>فلاتر الهيكل الفني التفصيلية (FVG / OB / CHoCH / Momentum)</summary>
+            <summary>Detailed Technical Structure Filters (FVG / OB / CHoCH / Momentum)</summary>
             <div style={{ marginTop: 6 }}>
               {(
                 [
-                  ['useFvg', 'فلتر فجوات القيمة العادلة (FVG)'],
-                  ['useOb', 'فلتر مناطق العرض والطلب (Order Blocks)'],
-                  ['useChochBos', 'فلتر تغير الهيكل (CHoCH / BOS)'],
-                  ['useMomentum', 'فلتر الزخم وانفجار الحجم (Momentum / RVOL)'],
-                  ['useOrderFlow', 'فلتر تدفق الأوامر الفوري (OrderFlow Delta)'],
-                  ['btcShockBlock', 'حظر التداول أثناء صدمات BTC الفجائية'],
+                  ['useFvg', 'Fair Value Gap Filter (FVG)'],
+                  ['useOb', 'Supply & Demand Order Blocks Filter (OB)'],
+                  ['useChochBos', 'Structure Shift Filter (CHoCH / BOS)'],
+                  ['useMomentum', 'Momentum & Volume Surge Filter (RVOL)'],
+                  ['useOrderFlow', 'Live Order Flow Delta Filter'],
+                  ['btcShockBlock', 'Block trading during sudden BTC shocks'],
                 ] as const
               ).map(([fk, flabel]) => (
                 <div className="tog" key={fk}>
@@ -1109,7 +1109,7 @@ export default function SettingsTab({
             </div>
           </details>
 
-          <label className="f">مفضلة دائماً (مفصولة بفاصلة)</label>
+          <label className="f">Pinned Favorites (comma-separated)</label>
           <input
             style={{ direction: 'ltr' }}
             value={s.favorites.join(',')}
@@ -1132,7 +1132,7 @@ export default function SettingsTab({
                 engine.reboot();
               }}
             >
-              تطبيق وإعادة المسح
+              Apply & Rescan
             </button>
           </div>
         </div>
@@ -1145,20 +1145,20 @@ export default function SettingsTab({
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <Bot size={16} color="var(--cyan)" />
-                <h3 style={{ margin: 0 }}>E. المحرك الآلي والتشغيل المستمر 24/7</h3>
+                <h3 style={{ margin: 0 }}>E. Automated Engine & 24/7 Continuous Runner</h3>
               </div>
               <button type="button" className="btn sm" onClick={() => resetSection('E')}>
                 <RotateCcw size={12} />
-                <span>افتراضيات E</span>
+                <span>Reset E</span>
               </button>
             </div>
 
-            <label className="f">نمط التنفيذ الافتراضي</label>
+            <label className="f">Default Execution Mode</label>
             <div className="seg">
               {(
                 [
-                  ['MANUAL', 'يدوي — إشارات فقط (MANUAL)'],
-                  ['AUTO', 'آلي — فتح وإدارة تلقائية (AUTO)'],
+                  ['MANUAL', 'Manual — Signals Only (MANUAL)'],
+                  ['AUTO', 'Auto — Automated Execution (AUTO)'],
                 ] as [ExecutionMode, string][]
               ).map(([modeKey, lbl]) => (
                 <button
@@ -1174,34 +1174,34 @@ export default function SettingsTab({
               ))}
             </div>
             <div className="hint" style={{ marginTop: 8 }}>
-              يدعم المحرك عملية خلفية مستقلة (<span className="mono">bun run worker</span>) تعمل
-              بشكل دائم خارج المتصفح، وتحفظ النبضات والسجلات والمحفظة التجريبية في Supabase بشكل فوري.
+              Supports an independent background worker (<span className="mono">bun run worker</span>) running
+              24/7 outside the browser, persisting heartbeats, logs, and portfolio state to Supabase.
             </div>
           </div>
 
           <div className={`card ${supaInfo?.status?.connected ? 'cx-card-green' : 'cx-card-gold'}`}>
             <div className="row" style={{ marginBottom: 10 }}>
               <Database size={16} color={supaInfo?.status?.connected ? 'var(--green)' : 'var(--gold)'} />
-              <h3 style={{ margin: 0 }}>قاعدة بيانات Supabase والتخزين الخلفي</h3>
+              <h3 style={{ margin: 0 }}>Supabase Database & Backend Storage</h3>
             </div>
             <div className="kv">
-              <span>الحالة الحالية</span>
+              <span>Current Status</span>
               <span className={`num ${supaInfo?.status?.connected ? 'pos' : 'gold'}`}>
                 {supaInfo?.status?.connected
-                  ? 'متصل بـ Supabase (Service Role)'
+                  ? 'Connected to Supabase (Service Role)'
                   : supaInfo?.status?.missingServiceKey
-                    ? 'مفتاح Service Role مفقود'
+                    ? 'Service Role Key Missing'
                     : supaInfo?.status?.configured
-                      ? 'جداول Supabase قيد الإعداد'
-                      : 'وضع التخزين المحلي المستمر (.data) حتى توفير المفاتيح'}
+                      ? 'Supabase Tables Pending Setup'
+                      : 'Local Persistent Storage (.data) Fallback Active'}
               </span>
             </div>
             <div className="kv">
-              <span>مفاتيح Web Push الدائمة (VAPID)</span>
+              <span>Web Push VAPID Keys</span>
               <span className={`num ${supaInfo?.vapid?.persistentEnv ? 'pos' : 'gold'}`}>
                 {supaInfo?.vapid?.persistentEnv
-                  ? 'مضبوطة في متغيرات البيئة ✔'
-                  : 'مفاتيح محلية مؤقتة (أضفها للبيئة قبل الإطلاق)'}
+                  ? 'Configured in Environment ✔'
+                  : 'Temporary Local Keys (Add to Env Before Launch)'}
               </span>
             </div>
             {supaInfo?.status?.message && (
@@ -1213,7 +1213,7 @@ export default function SettingsTab({
               <div className="row wrap" style={{ marginTop: 8 }}>
                 {Object.entries(supaInfo.status.tables).map(([tbl, st]: [string, any]) => (
                   <span key={tbl} className={`b ${st.exists ? 'b-open' : 'b-pend'}`}>
-                    {tbl}: {st.exists ? 'جاهز' : 'مفقود'}
+                    {tbl}: {st.exists ? 'Ready' : 'Missing'}
                   </span>
                 ))}
               </div>
@@ -1226,14 +1226,14 @@ export default function SettingsTab({
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(supaInfo.schemaSql);
-                      onToast('تم نسخ كود supabase/schema.sql المحدّث ✔', 'info');
+                      onToast('Copied updated supabase/schema.sql ✔', 'info');
                     } catch {
-                      onToast('تعذر النسخ', 'bad');
+                      onToast('Copy failed', 'bad');
                     }
                   }}
                 >
                   <Copy size={13} />
-                  <span>نسخ كود SQL المحدّث لـ Supabase</span>
+                  <span>Copy Updated Supabase SQL</span>
                 </button>
               )}
               <button
@@ -1243,7 +1243,7 @@ export default function SettingsTab({
                 onClick={fetchSupaStatus}
               >
                 <RefreshCw size={13} />
-                <span>{checkingSupa ? 'جارٍ الفحص…' : 'تحديث فحص الجاهزية'}</span>
+                <span>{checkingSupa ? 'Checking…' : 'Refresh Readiness Check'}</span>
               </button>
             </div>
           </div>
@@ -1257,28 +1257,28 @@ export default function SettingsTab({
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <Bell size={16} color="var(--purple)" />
-                <h3 style={{ margin: 0 }}>F. الإشعارات و Web Push وتيليجرام</h3>
+                <h3 style={{ margin: 0 }}>F. Notifications, Web Push & Telegram</h3>
               </div>
               <button type="button" className="btn sm" onClick={() => resetSection('F')}>
                 <RotateCcw size={12} />
-                <span>افتراضيات F</span>
+                <span>Reset F</span>
               </button>
             </div>
 
-            {toggleSwitch('soundOn', 'صوت التنبيه')}
-            {toggleSwitch('vibrateOn', 'اهتزاز')}
-            {toggleSwitch('notifyOn', 'إشعارات المتصفح')}
-            {toggleSwitch('wakeLock', 'إبقاء الشاشة مضاءة أثناء المسح المباشر')}
+            {toggleSwitch('soundOn', 'Alert Sound')}
+            {toggleSwitch('vibrateOn', 'Haptic Vibration')}
+            {toggleSwitch('notifyOn', 'Browser Notifications')}
+            {toggleSwitch('wakeLock', 'Keep Screen Awake During Live Scan')}
 
             <details>
-              <summary>تصفية أحداث الإشعارات المرسلة (Open / Close / Risk / Error)</summary>
+              <summary>Notification Event Filters (Open / Close / Risk / Error)</summary>
               <div style={{ marginTop: 6 }}>
                 {(
                   [
-                    ['onOpen', 'إشعار عند فتح صفقة جديدة'],
-                    ['onClose', 'إشعار عند إغلاق صفقة أو تحقق TP / SL'],
-                    ['onRisk', 'إشعارات المخاطر واقتراب التصفية والحد اليومي'],
-                    ['onError', 'إشعارات أخطاء المحرك الخلفي'],
+                    ['onOpen', 'Notify on new trade entry'],
+                    ['onClose', 'Notify on trade close or TP / SL hit'],
+                    ['onRisk', 'Notify on risk limits & liquidation proximity'],
+                    ['onError', 'Notify on backend engine errors'],
                   ] as const
                 ).map(([nk, nlabel]) => (
                   <div className="tog" key={nk}>
@@ -1307,25 +1307,25 @@ export default function SettingsTab({
                   if (pushSubscribed) {
                     await unsubscribeWebPush();
                     onPushChange(false);
-                    onToast('تم إلغاء اشتراك Push', 'info');
+                    onToast('Push notifications disabled', 'info');
                   } else {
                     const res = await subscribeWebPush();
                     if (res.ok) {
                       onPushChange(true);
-                      onToast('تم تفعيل Web Push في الخلفية ✔', 'info');
+                      onToast('Background Web Push enabled ✔', 'info');
                     } else {
-                      onToast(res.error || 'تعذر تفعيل Push', 'bad');
+                      onToast(res.error || 'Failed to enable Web Push', 'bad');
                     }
                   }
                 }}
               >
                 <BellRing size={14} />
                 <span>
-                  {pushSubscribed ? 'إيقاف إشعارات Push الخلفية' : 'تفعيل Web Push في الخلفية'}
+                  {pushSubscribed ? 'Disable Background Push' : 'Enable Background Web Push'}
                 </span>
               </button>
               <button type="button" className="btn sm" onClick={() => engine.beep('strong')}>
-                اختبار الصوت
+                Test Sound
               </button>
             </div>
           </div>
@@ -1333,10 +1333,10 @@ export default function SettingsTab({
           <div className="card cx-card-cyan">
             <div className="row" style={{ marginBottom: 10 }}>
               <Radio size={16} color="var(--cyan)" />
-              <h3 style={{ margin: 0 }}>تيليجرام</h3>
+              <h3 style={{ margin: 0 }}>Telegram Alerts</h3>
             </div>
-            {toggleSwitch('tgOn', 'إرسال الإشارات والأحداث إلى تيليجرام')}
-            <label className="f">Bot Token (من @BotFather)</label>
+            {toggleSwitch('tgOn', 'Send Signals & Events to Telegram')}
+            <label className="f">Bot Token (from @BotFather)</label>
             <input
               type="password"
               autoComplete="off"
@@ -1354,11 +1354,11 @@ export default function SettingsTab({
                 className="btn sm"
                 onClick={async () => {
                   commitUpdate({ tgOn: true });
-                  const r = await engine.telegram('✅ CIPHER X PRO — رسالة اختبار. الاتصال يعمل.');
-                  onToast(r.ok ? 'وصلت الرسالة ✔' : `فشل: ${r.err || ''}`, r.ok ? 'info' : 'bad');
+                  const r = await engine.telegram('✅ CIPHER X PRO — Test message. Connection active.');
+                  onToast(r.ok ? 'Test message delivered ✔' : `Failed: ${r.err || ''}`, r.ok ? 'info' : 'bad');
                 }}
               >
-                إرسال رسالة اختبار
+                Send Test Message
               </button>
             </div>
           </div>
@@ -1371,29 +1371,29 @@ export default function SettingsTab({
           <div className="card cx-card-cyan">
             <div className="row" style={{ marginBottom: 10 }}>
               <Smartphone size={16} color="var(--cyan)" />
-              <h3 style={{ margin: 0 }}>التطبيق المثبت (PWA) والعمل دون اتصال</h3>
+              <h3 style={{ margin: 0 }}>Installed App (PWA) & Offline Support</h3>
             </div>
             <div className="kv">
-              <span>حالة التثبيت</span>
+              <span>Install Status</span>
               <span>
                 {isInstalled ? (
                   <span className="pos">
-                    <CheckCircle2 size={13} style={{ display: 'inline' }} /> مثبّت كتطبيق مستقل
+                    <CheckCircle2 size={13} style={{ display: 'inline' }} /> Installed as Standalone App
                   </span>
                 ) : (
-                  'يعمل من المتصفح (قابل للتثبيت)'
+                  'Running in Browser (Installable)'
                 )}
               </span>
             </div>
             <div className="kv">
-              <span>آخر لقطة محفوظة للعمل دون اتصال</span>
-              <span className="num">{lastOfflineAt ? fmtDt(lastOfflineAt) : 'جارٍ الحفظ…'}</span>
+              <span>Last Offline Snapshot</span>
+              <span className="num">{lastOfflineAt ? fmtDt(lastOfflineAt) : 'Saving…'}</span>
             </div>
             {!isInstalled && (
               <div style={{ marginTop: 10 }}>
                 <button type="button" className="btn sm pri" onClick={promptInstall}>
                   <Download size={14} />
-                  <span>تثبيت CIPHER X PRO على الهاتف / الكمبيوتر</span>
+                  <span>Install CIPHER X PRO on Device</span>
                 </button>
               </div>
             )}
@@ -1402,7 +1402,7 @@ export default function SettingsTab({
           <div className="card cx-card-purple">
             <div className="row" style={{ marginBottom: 10 }}>
               <Cpu size={16} color="var(--purple)" />
-              <h3 style={{ margin: 0 }}>متقدم وتشخيص الاتصال</h3>
+              <h3 style={{ margin: 0 }}>Advanced & Connection Diagnostics</h3>
             </div>
             <label className="f">REST Base</label>
             <input
@@ -1425,32 +1425,32 @@ export default function SettingsTab({
                   engine.reboot();
                 }}
               >
-                حفظ وإعادة الاتصال
+                Save & Reconnect
               </button>
               <button type="button" className="btn sm red" onClick={() => setConfirmReset(true)}>
                 <RotateCcw size={13} />
-                <span>استعادة كافة الافتراضيات</span>
+                <span>Reset All Defaults</span>
               </button>
             </div>
 
             <div className="kv">
-              <span>REST ناجح / فاشل</span>
+              <span>REST OK / Failed</span>
               <span className="num">
                 {a.ok} / {a.fail}
               </span>
             </div>
             <div className="kv">
-              <span>الوزن المستهلك (دقيقة)</span>
+              <span>API Weight Used (1m)</span>
               <span className="num">{Math.round(a.used)} / 2400</span>
             </div>
             <div className="kv">
-              <span>آخر خطأ</span>
+              <span>Last Error</span>
               <span className="num">{a.lastErr || '—'}</span>
             </div>
             <div className="kv">
-              <span>حظر مؤقت</span>
+              <span>Rate-Limit Cooldown</span>
               <span className="num">
-                {nowMs > 0 && nowMs < a.banUntil ? fmtCountdown(a.banUntil - nowMs) : 'لا'}
+                {nowMs > 0 && nowMs < a.banUntil ? fmtCountdown(a.banUntil - nowMs) : 'None'}
               </span>
             </div>
             <div className="kv">
@@ -1460,17 +1460,17 @@ export default function SettingsTab({
               </span>
             </div>
             <div className="kv">
-              <span>دورات المسح / الأخطاء</span>
+              <span>Scan Cycles / Errors</span>
               <span className="num">
                 {sc.cycles} / {sc.errors}
               </span>
             </div>
             <div className="kv">
-              <span>انحراف ساعة الخادم</span>
+              <span>Server Clock Offset</span>
               <span className="num">{Math.round(a.offset)} ms</span>
             </div>
             <div className="kv">
-              <span>الإشارات المخزنة</span>
+              <span>Stored Signals</span>
               <span className="num">{engine.getSignals().length}</span>
             </div>
           </div>
@@ -1478,13 +1478,13 @@ export default function SettingsTab({
           <div className="card cx-card-gold">
             <div className="row" style={{ marginBottom: 8 }}>
               <AlertTriangle size={16} color="var(--gold)" />
-              <h3 style={{ margin: 0 }}>تنبيه المخاطر</h3>
+              <h3 style={{ margin: 0 }}>Risk Disclosure</h3>
             </div>
             <div className="hint" style={{ lineHeight: 1.9 }}>
-              الوضع الافتراضي هو التداول التجريبي (PAPER) لمحاكاة الصفقات بدون أموال حقيقية، وعند تفعيل
-              التداول الحقيقي (LIVE) وربط منصة Binance أو MEXC يتم إرسال أوامر فعلية على حسابك. التداول
-              بالرافعة في عقود Futures عالي المخاطر؛ اختبر دائماً على «الأداء» و«المحفظة التجريبية» قبل
-              أي قرار حقيقي.
+              The default execution mode is Paper Trading for risk-free simulation. Enabling LIVE
+              trading with connected Binance or MEXC API keys submits real orders on your account.
+              Leveraged futures carry substantial risk; validate strategies on Performance and Paper
+              Wallet before trading live capital.
             </div>
           </div>
         </>
@@ -1494,14 +1494,14 @@ export default function SettingsTab({
       <NeonModal
         open={Boolean(confirmMode)}
         onClose={() => setConfirmMode(null)}
-        title="تغيير نمط التداول والأطر الزمنية"
+        title="Switch Trading Mode & Timeframes"
         subtitle={confirmMode ? MODES[confirmMode].label : ''}
         tone="cyan"
         icon={<TrendingUp size={18} />}
         footer={
           <>
             <button type="button" className="btn sm" onClick={() => setConfirmMode(null)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1515,15 +1515,15 @@ export default function SettingsTab({
                 engine.reboot();
               }}
             >
-              متابعة وإعادة التحميل
+              Continue & Reload
             </button>
           </>
         }
       >
         <div className="hint" style={{ lineHeight: 1.8 }}>
-          تغيير نمط التداول إلى{' '}
-          <b className="cy">{confirmMode ? MODES[confirmMode].label : ''}</b> سيعيد تحميل الشموع
-          وإعادة حساب التحليلات على الأطر الزمنية الجديدة.
+          Switching trading mode to{' '}
+          <b className="cy">{confirmMode ? MODES[confirmMode].label : ''}</b> will reload candles
+          and recompute analytics across the updated timeframes.
         </div>
       </NeonModal>
 
@@ -1534,8 +1534,8 @@ export default function SettingsTab({
           setS({ ...engine.getSettings() });
           setSyncBadge('saved');
         }}
-        title="تنبيه تعديل مخاطر حساس"
-        subtitle="يتطلب تأكيدك قبل حفظ حدود المخاطرة العالية"
+        title="Sensitive Risk Override"
+        subtitle="Confirmation required before saving elevated risk limits"
         tone="gold"
         icon={<AlertTriangle size={18} />}
         footer={
@@ -1549,7 +1549,7 @@ export default function SettingsTab({
                 setSyncBadge('saved');
               }}
             >
-              تراجع
+              Revert
             </button>
             <button
               type="button"
@@ -1559,10 +1559,10 @@ export default function SettingsTab({
                 const target = pendingSensitiveRisk.patch;
                 setPendingSensitiveRisk(null);
                 commitUpdate(target, true);
-                onToast('تم حفظ تعديل المخاطر بناءً على تأكيدك ✔', 'info');
+                onToast('Risk override confirmed & saved ✔', 'info');
               }}
             >
-              تأكيد وحفظ التعديل
+              Confirm & Save Override
             </button>
           </>
         }
@@ -1575,14 +1575,14 @@ export default function SettingsTab({
       <NeonModal
         open={confirmReset}
         onClose={() => setConfirmReset(false)}
-        title="تأكيد الاستعادة الشاملة للإعدادات"
-        subtitle="ستتم إعادة كافة إعدادات التداول والفلاتر للوضع الافتراضي"
+        title="Confirm Full Settings Reset"
+        subtitle="All trading parameters and filters will return to defaults"
         tone="red"
         icon={<RotateCcw size={18} />}
         footer={
           <>
             <button type="button" className="btn sm" onClick={() => setConfirmReset(false)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1593,17 +1593,17 @@ export default function SettingsTab({
                 setS(next);
                 pushToServerNow(next, true);
                 setConfirmReset(false);
-                onToast('تمت استعادة كافة الإعدادات الافتراضية ✔', 'info');
+                onToast('All settings restored to defaults ✔', 'info');
               }}
             >
-              تأكيد الاستعادة الشاملة
+              Confirm Full Reset
             </button>
           </>
         }
       >
         <div className="hint" style={{ lineHeight: 1.8 }}>
-          هل أنت متأكد من استعادة كافة الإعدادات الافتراضية ومزامنتها مع الخادم؟ لن يؤثر ذلك على
-          سجل الصفقات المغلقة.
+          Are you sure you want to reset all parameters to defaults and sync with the server? Your
+          closed trade history will not be affected.
         </div>
       </NeonModal>
     </div>

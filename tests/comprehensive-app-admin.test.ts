@@ -722,7 +722,8 @@ describe('Comprehensive App, Admin, Strategy & CSS Audit Tests', () => {
     const marketTsx = fs.readFileSync(path.join(process.cwd(), 'frontend/components/MarketTab.tsx'), 'utf8');
     expect(marketTsx).toContain('cx-mkt-kpis');
     expect(marketTsx).toContain('cx-mkt-toolbar');
-    expect(marketTsx).toContain('cx-input-rtl');
+    expect(marketTsx).toContain('cx-search-wrap');
+    expect(marketTsx).toContain('cx-search-icon');
     expect(marketTsx).toContain('cx-search-clear');
 
     const adminTsx = fs.readFileSync(path.join(process.cwd(), 'frontend/components/admin/AdminDashboard.tsx'), 'utf8');

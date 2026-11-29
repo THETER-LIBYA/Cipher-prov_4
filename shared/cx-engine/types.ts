@@ -28,6 +28,49 @@ export interface EarlyEntryWeights {
   stopRrQuality: number;    // 0-10
 }
 
+export interface ClassicFactorWeights {
+  htf: number;   // default 10
+  trend: number; // default 18
+  setup: number; // default 14
+  mom: number;   // default 10
+  smc: number;   // default 20
+  loc: number;   // default 10
+  flow: number;  // default 14
+  deriv: number; // default 14
+  book: number;  // default 4
+}
+
+export interface EmpiricalEdgeBucket {
+  key: string;
+  n: number;
+  wins: number;
+  posteriorWinRate: number;
+  posteriorExpectancyR: number;
+  wilsonLower95: number;
+  scoreOffset: number; // bounded [-3, +3]
+}
+
+export interface AdaptiveIntelligenceProfile {
+  riskMultiplier: number; // bounded [0.55, 1.12], applied safely inside risk caps
+  minScoreOffset: number; // bounded [-1, +5]
+  driftAlert: boolean;
+  driftReason: string;
+  recentExpectancyR: number;
+  lifetimeExpectancyR: number;
+  recentDrawdownR: number;
+  sampleCount: number;
+  symbolEdges: Record<string, EmpiricalEdgeBucket>;
+  regimeEdges: Record<string, EmpiricalEdgeBucket>;
+  timeframeEdges: Record<string, EmpiricalEdgeBucket>;
+  earlyWeights: EarlyEntryWeights;
+  classicWeights: ClassicFactorWeights;
+  byMode: {
+    paper: { count: number; closed: number; winRate: number; expectancyR: number };
+    live: { count: number; closed: number; winRate: number; expectancyR: number };
+  };
+  updatedAt: string;
+}
+
 export interface EarlyEntryDetails {
   entryKind: EntryKind;
   entryStatus: EarlyEntryStatus;
@@ -91,7 +134,13 @@ export interface EngineConfig {
   useObFilter?: boolean;
   useChochBosFilter?: boolean;
   useMomentumFilter?: boolean;
+  useOrderFlowFilter?: boolean;
+  btcFilterEnabled?: boolean;
+  btcShockBlock?: boolean;
+  liquidityRadarGate?: boolean;
   earlyWeights?: EarlyEntryWeights;
+  classicWeights?: Partial<ClassicFactorWeights>;
+  adaptiveProfile?: AdaptiveIntelligenceProfile | null;
 }
 
 export interface MicroBarFlow {
@@ -526,6 +575,7 @@ export interface BotSettings {
   allowReentry?: boolean;
   reentryCooldownBars?: number;
   trailingStopEnabled?: boolean;
+  liquidityRadarGate?: boolean;
   filterFlags?: {
     useFvg: boolean;
     useOb: boolean;
@@ -533,6 +583,7 @@ export interface BotSettings {
     useMomentum: boolean;
     useOrderFlow: boolean;
     btcShockBlock: boolean;
+    liquidityRadarGate?: boolean;
   };
   notifyPrefs?: {
     browser: boolean;
@@ -544,6 +595,7 @@ export interface BotSettings {
     onError: boolean;
   };
   earlyWeights?: EarlyEntryWeights;
+  classicWeights?: ClassicFactorWeights;
   smartProfitShield?: boolean;
   smartTakeProfitEnabled?: boolean;
   smartTakeProfitMinR?: number;
@@ -596,6 +648,7 @@ export interface SignalTelemetryRecord {
   symbol: string;
   side: 'LONG' | 'SHORT';
   strategyMode: TradingModeKey;
+  tradingMode?: TradingMode;
   entryKind: EntryKind;
   entryStatus: EarlyEntryStatus | 'CONFIRMED' | 'EXPIRED' | 'SKIPPED';
   timeframe: string;
@@ -611,7 +664,7 @@ export interface SignalTelemetryRecord {
   earlyReason: string;
   confirmFactors: string[];
   missingConfirmations: string[];
-  scoreBreakdown?: Record<string, number>;
+  scoreBreakdown?: Record<string, any>;
   takenByUserOrAuto: boolean;
   positionId?: string | null;
   outcome?: string | null;
@@ -689,12 +742,27 @@ export interface StrategyPerformanceReport {
     early: PerformanceBucketStats;
     confirmed: PerformanceBucketStats;
   };
+  byMode: {
+    paper: PerformanceBucketStats;
+    live: PerformanceBucketStats;
+  };
   byStrategy: PerformanceBucketStats[];
   byTimeframe: PerformanceBucketStats[];
   byRegime: PerformanceBucketStats[];
   lossCauses: { reason: string; count: number; pct: number }[];
   scoreCalibration: { bucket: string; count: number; winRate: number; avgR: number }[];
   proposal: WeightTuningProposal | null;
+  classicProposal?: {
+    sampleCount: number;
+    sufficientSample: boolean;
+    currentWeights: ClassicFactorWeights;
+    proposedWeights: ClassicFactorWeights;
+    reasons: string[];
+    walkForwardBaselinePF: number;
+    walkForwardProposedPF: number;
+    walkForwardPassed: boolean;
+  } | null;
+  adaptiveProfile: AdaptiveIntelligenceProfile;
 }
 
 export interface EngineLogEntry {
@@ -1061,4 +1129,23 @@ export interface AuditLogEntry {
   meta?: Record<string, any>;
   createdAt: string;
 }
+
+export interface TelegramActivationConfig {
+  enabled: boolean;
+  botUsername: string;
+  botUrl: string;
+  startParam: string;
+  buttonLabelEn: string;
+  buttonLabelAr: string;
+  helperTextEn: string;
+  helperTextAr: string;
+  supportHandle: string;
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
+export interface PublicTelegramActivationConfig extends TelegramActivationConfig {
+  resolvedUrl: string | null;
+}
+
 

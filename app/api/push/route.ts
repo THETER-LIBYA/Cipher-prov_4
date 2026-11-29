@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     }
     const sub = body.subscription;
     if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
-      return NextResponse.json({ ok: false, error: 'بيانات اشتراك Push غير مكتملة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Incomplete Web Push subscription payload' }, { status: 400 });
     }
     await repo.savePushSubscription({
       userId: auth.userId,
@@ -55,7 +55,7 @@ export async function DELETE(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {

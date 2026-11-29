@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {
@@ -37,20 +37,20 @@ export async function POST(req: NextRequest) {
         body.settings?.executionMode === 'AUTO' || body.settings?.autoTradeEnabled === true;
       if (wantsAuto && access.hasAccess && !access.capabilities.allowAutoTrade) {
         return NextResponse.json(
-          { ok: false, error: 'باقتك الحالية لا تدعم التداول الآلي — الترقية مطلوبة' },
+          { ok: false, error: 'Your current plan does not include Auto-Trade — upgrade required' },
           { status: 403 }
         );
       }
     }
 
     if (action === 'emergency_stop') {
-      const res = await triggerEmergencyStop(userId, body.reason || 'تفعيل الإيقاف الطارئ من المستخدم');
+      const res = await triggerEmergencyStop(userId, body.reason || 'User triggered emergency stop');
       await repo.appendEngineLog({
         userId,
         level: 'WARN',
         category: 'PROTECT',
         symbol: null,
-        message: `إيقاف طارئ: تم إغلاق ${res.closedCount} صفقة/أمر وتعطيل التداول الآلي.`,
+        message: `Emergency stop: closed ${res.closedCount} position(s)/order(s) and disabled Auto-Trade.`,
       });
       const [wallet, trades, ledger, workerState] = await Promise.all([
         repo.getWallet(userId),
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'update_settings') {
       const current = await repo.getBotSettings(userId);
-      const patch = body.settings || {};
+      const patch = body.settings || body.patch || {};
 
       let watchScore = Math.max(45, Math.min(90, Number(patch.watchScore ?? current.watchScore)));
       let minScore = Math.max(50, Math.min(95, Number(patch.minScore ?? current.minScore)));
@@ -171,6 +171,12 @@ export async function POST(req: NextRequest) {
           patch.trailingStopEnabled !== undefined
             ? Boolean(patch.trailingStopEnabled)
             : (current.trailingStopEnabled ?? true),
+        liquidityRadarGate:
+          patch.liquidityRadarGate !== undefined
+            ? Boolean(patch.liquidityRadarGate)
+            : patch.filterFlags?.liquidityRadarGate !== undefined
+              ? Boolean(patch.filterFlags.liquidityRadarGate)
+              : (current.liquidityRadarGate ?? current.filterFlags?.liquidityRadarGate ?? true),
         filterFlags: {
           ...(current.filterFlags || {
             useFvg: true,
@@ -179,8 +185,15 @@ export async function POST(req: NextRequest) {
             useMomentum: true,
             useOrderFlow: true,
             btcShockBlock: true,
+            liquidityRadarGate: true,
           }),
           ...(patch.filterFlags || {}),
+          liquidityRadarGate:
+            patch.liquidityRadarGate !== undefined
+              ? Boolean(patch.liquidityRadarGate)
+              : patch.filterFlags?.liquidityRadarGate !== undefined
+                ? Boolean(patch.filterFlags.liquidityRadarGate)
+                : (current.liquidityRadarGate ?? current.filterFlags?.liquidityRadarGate ?? true),
         },
         notifyPrefs: {
           ...(current.notifyPrefs || {
@@ -197,6 +210,7 @@ export async function POST(req: NextRequest) {
         earlyWeights: patch.earlyWeights
           ? normalizeEarlyWeights(patch.earlyWeights)
           : (current.earlyWeights || DEFAULT_EARLY_WEIGHTS),
+        classicWeights: patch.classicWeights || current.classicWeights,
         smartProfitShield:
           patch.smartProfitShield !== undefined
             ? Boolean(patch.smartProfitShield)
@@ -239,7 +253,7 @@ export async function POST(req: NextRequest) {
           level: 'INFO',
           category: 'WORKER',
           symbol: null,
-          message: `تحديث نمط التشغيل: ${saved.executionMode} · الاستراتيجية: ${saved.mode} (${saved.earlyTriggerTf})`,
+          message: `Execution mode updated: ${saved.executionMode} · Strategy: ${saved.mode} (${saved.earlyTriggerTf})`,
         });
       }
 
@@ -255,7 +269,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ ok: false, error: 'عملية غير مدعومة' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Unsupported action' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: String(err?.message || err) },

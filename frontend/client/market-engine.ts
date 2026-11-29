@@ -1,14 +1,21 @@
 'use client';
 
 import { buildBtcContext, DEFAULTS, MODES, prepare, resolveModeConfig, type PreparedContext } from '../../shared/cx-engine/analyzer';
+import {
+  computeCandidatePriority,
+  DEFAULT_CLASSIC_WEIGHTS,
+  normalizeClassicWeights,
+} from '../../shared/cx-engine/analytics';
 import { DEFAULT_EARLY_WEIGHTS, normalizeEarlyWeights } from '../../shared/cx-engine/early-entry';
 import { isN, TF_MS } from '../../shared/cx-engine/indicators';
 import { evaluate, headline } from '../../shared/cx-engine/planner';
 import { newTrade, runBacktest, step as btStep } from '../../shared/cx-engine/backtest';
 import type {
+  AdaptiveIntelligenceProfile,
   BotSettings,
   BtcContext,
   Candle,
+  ClassicFactorWeights,
   DerivData,
   EarlyEntryDetails,
   EarlyEntryWeights,
@@ -20,6 +27,7 @@ import type {
   SignalTelemetryRecord,
   SimulatedTrade,
   SymbolMeta,
+  TradingMode,
   TradingModeKey,
 } from '../../shared/cx-engine/types';
 
@@ -70,6 +78,7 @@ export interface ClientSettings {
     onError: boolean;
   };
   earlyWeights: EarlyEntryWeights;
+  classicWeights?: ClassicFactorWeights;
   universe: number;
   minVolM: number;
   maxSpreadBps: number;
@@ -265,6 +274,7 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
     onError: true,
   },
   earlyWeights: { ...DEFAULT_EARLY_WEIGHTS },
+  classicWeights: { ...DEFAULT_CLASSIC_WEIGHTS },
   universe: 24,
   minVolM: 60,
   maxSpreadBps: 8,
@@ -489,6 +499,8 @@ export class CipherClientEngine {
   private initialized = false;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private btcCtxCache: { key: string; ctx: BtcContext | null } = { key: '', ctx: null };
+  private adaptiveProfile: AdaptiveIntelligenceProfile | null = null;
+  private tradingModeState: TradingMode = 'PAPER';
 
   constructor() {
     this.settingsData = { ...DEFAULT_CLIENT_SETTINGS };
@@ -559,6 +571,9 @@ export class CipherClientEngine {
         earlyWeights: savedSettings.earlyWeights
           ? normalizeEarlyWeights(savedSettings.earlyWeights)
           : { ...DEFAULT_EARLY_WEIGHTS },
+        classicWeights: savedSettings.classicWeights
+          ? normalizeClassicWeights(savedSettings.classicWeights)
+          : { ...DEFAULT_CLASSIC_WEIGHTS },
       };
       this.bus.emit('settings', this.settingsData);
     }
@@ -594,6 +609,18 @@ export class CipherClientEngine {
     this.settingsData = { ...this.settingsData, ...patch };
     lsSet('cxp.settings.v1', this.settingsData);
     this.bus.emit('settings', this.settingsData);
+  }
+
+  setAdaptiveProfile(profile: AdaptiveIntelligenceProfile | null) {
+    this.adaptiveProfile = profile || null;
+  }
+
+  getAdaptiveProfile(): AdaptiveIntelligenceProfile | null {
+    return this.adaptiveProfile;
+  }
+
+  setTradingMode(mode: TradingMode) {
+    this.tradingModeState = mode === 'LIVE' ? 'LIVE' : 'PAPER';
   }
 
   normalizeScores() {
@@ -650,6 +677,14 @@ export class CipherClientEngine {
       if (bot.earlyWeights) {
         next.earlyWeights = normalizeEarlyWeights(bot.earlyWeights);
       }
+      if (bot.classicWeights) {
+        next.classicWeights = normalizeClassicWeights(bot.classicWeights);
+      }
+      if (bot.liquidityRadarGate !== undefined) {
+        next.liquidityRadarGate = Boolean(bot.liquidityRadarGate);
+      } else if (bot.filterFlags?.liquidityRadarGate !== undefined) {
+        next.liquidityRadarGate = Boolean(bot.filterFlags.liquidityRadarGate);
+      }
       if (bot.smartProfitShield !== undefined) next.smartProfitShield = Boolean(bot.smartProfitShield);
       if (bot.smartTakeProfitEnabled !== undefined) next.smartTakeProfitEnabled = Boolean(bot.smartTakeProfitEnabled);
       if (isN(bot.smartTakeProfitMinR)) next.smartTakeProfitMinR = Number(bot.smartTakeProfitMinR);
@@ -671,6 +706,7 @@ export class CipherClientEngine {
       filterFlags: { ...DEFAULT_CLIENT_SETTINGS.filterFlags },
       notifyPrefs: { ...DEFAULT_CLIENT_SETTINGS.notifyPrefs },
       earlyWeights: { ...DEFAULT_EARLY_WEIGHTS },
+      classicWeights: { ...DEFAULT_CLASSIC_WEIGHTS },
     };
     lsSet('cxp.settings.v1', this.settingsData);
     this.bus.emit('settings', this.settingsData);
@@ -708,7 +744,13 @@ export class CipherClientEngine {
       useObFilter: d.filterFlags?.useOb !== false,
       useChochBosFilter: d.filterFlags?.useChochBos !== false,
       useMomentumFilter: d.filterFlags?.useMomentum !== false,
+      useOrderFlowFilter: d.filterFlags?.useOrderFlow !== false,
+      btcFilterEnabled: d.btcFilterEnabled !== false,
+      btcShockBlock: d.filterFlags?.btcShockBlock !== false,
+      liquidityRadarGate: d.liquidityRadarGate !== false,
       earlyWeights: d.earlyWeights || DEFAULT_EARLY_WEIGHTS,
+      classicWeights: d.classicWeights || DEFAULT_CLASSIC_WEIGHTS,
+      adaptiveProfile: this.adaptiveProfile,
       smartProfitShield: d.smartProfitShield !== false,
       smartTakeProfitEnabled: d.smartTakeProfitEnabled !== false,
       smartTakeProfitMinR: d.smartTakeProfitMinR ?? 0.6,
@@ -830,7 +872,7 @@ export class CipherClientEngine {
       if (r.status === 429 || r.status === 418) {
         const ra = (Number(r.headers.get('retry-after')) || 30) * 1000;
         this.apiState.banUntil = Date.now() + ra;
-        this.apiState.lastErr = 'تجاوز حد الطلبات — انتظار ' + Math.round(ra / 1000) + 'ث';
+        this.apiState.lastErr = 'Rate limited — waiting ' + Math.round(ra / 1000) + 's';
         if (++j.tries <= 3) this.apiState.q.unshift(j);
         else j.rej(new Error('RATE_LIMIT'));
         return;
@@ -1269,7 +1311,7 @@ export class CipherClientEngine {
       key += `${tf}:${a.length ? a[a.length - 1].t : 0},`;
     }
     if ((cs[tfs.trigger] || []).length < 120 || (cs[tfs.setup] || []).length < 90 || (cs[tfs.trend] || []).length < 90) {
-      r.err = 'تاريخ غير كافٍ';
+      r.err = 'Insufficient history';
       r.report = null;
       return null;
     }
@@ -1291,6 +1333,7 @@ export class CipherClientEngine {
       microCandles['5m'] = r.candles['5m'].slice(-90);
     }
     const R = evaluate(ctx, T.n - 1, {
+      sym,
       price,
       deriv: this.effDeriv(r),
       book: this.effBook(r),
@@ -1425,6 +1468,7 @@ export class CipherClientEngine {
       symbol: s.sym,
       side: s.dir > 0 ? 'LONG' : 'SHORT',
       strategyMode: s.strategyMode || s.mode || 'intraday',
+      tradingMode: this.tradingModeState,
       entryKind: s.earlyEntry?.entryKind || 'CONFIRMED_ENTRY',
       entryStatus: s.earlyEntry?.entryStatus || 'CONFIRMED',
       timeframe: s.tfs?.trigger || '15m',
@@ -1489,43 +1533,43 @@ export class CipherClientEngine {
     const L = s.dir > 0;
     const P = (p: number) => fmtP(p, s.tick);
     const pc = (x: number) => `${((100 * Math.abs(x - s.entry)) / s.entry).toFixed(2)}%`;
-    const earlyTag = s.earlyEntry?.entryKind === 'EARLY_ENTRY' ? `⚡ EARLY ${L ? 'LONG' : 'SHORT'}` : `إشارة ${L ? 'LONG 🟢' : 'SHORT 🔴'}`;
+    const earlyTag = s.earlyEntry?.entryKind === 'EARLY_ENTRY' ? `⚡ EARLY ${L ? 'LONG' : 'SHORT'}` : `${L ? 'LONG 🟢' : 'SHORT 🔴'} Signal`;
     const lines = [
       `${L ? '🟢' : '🔴'} ${earlyTag} — ${s.sym}`,
-      `الدرجة ${s.score}/100 · ${s.grade} · ${s.tier} · إطار ${s.tfs.trigger} (${MODES[s.mode]?.label || s.mode})`,
-      ...(s.earlyEntry ? [`🎯 ${s.earlyEntry.entryStatus} · تحرك ${s.earlyEntry.distanceMovedPct.toFixed(2)}% · متبقي ${s.earlyEntry.remainingRR1.toFixed(2)}R · ${s.earlyEntry.earlyReason}`] : []),
+      `Score ${s.score}/100 · ${s.grade} · ${s.tier} · TF ${s.tfs.trigger} (${MODES[s.mode]?.label || s.mode})`,
+      ...(s.earlyEntry ? [`🎯 ${s.earlyEntry.entryStatus} · Moved ${s.earlyEntry.distanceMovedPct.toFixed(2)}% · Remaining ${s.earlyEntry.remainingRR1.toFixed(2)}R · ${s.earlyEntry.earlyReason}`] : []),
       '',
       s.type === 'MARKET'
-        ? `⚡ دخول سوقي الآن عند ${P(s.entry)} (= السعر الحالي)`
-        : `⏳ أمر Limit عند ${P(s.entry)} (السعر الحالي ${P(s.price0)})`,
-      `🛑 وقف الخسارة: ${P(s.stop)} (${pc(s.stop)}) — خلف ${s.stopRef}`,
+        ? `⚡ Market Entry Now @ ${P(s.entry)} (= Mark/Last)`
+        : `⏳ Limit Order @ ${P(s.entry)} (Current ${P(s.price0)})`,
+      `🛑 Stop Loss: ${P(s.stop)} (${pc(s.stop)}) — behind ${s.stopRef}`,
       `🎯 TP1 ${P(s.tps[0].p)} (${s.rr[0].toFixed(1)}R) · TP2 ${P(s.tps[1].p)} (${s.rr[1].toFixed(1)}R) · TP3 ${P(s.tps[2].p)} (${s.rr[2].toFixed(1)}R)`,
       '',
-      s.type === 'MARKET' ? '❓ لماذا السعر الحالي هو سعر الدخول؟' : '❓ لماذا ليس السعر الحالي؟',
+      s.type === 'MARKET' ? '❓ Why current price for entry?' : '❓ Why Limit instead of market?',
       ...s.checks.slice(0, 4).map((c) => `${c.ok === true ? '✔' : c.ok === false ? '✘' : '•'} ${c.label}: ${c.detail}`),
       '',
-      '📊 أقوى الأسباب:',
+      '📊 Top Factors:',
       ...s.reasons.slice(0, 3).map((r) => `• ${r.label}: ${r.detail}`),
     ];
     if (s.size && s.size.ok) {
-      lines.push('', `💼 الحجم (رصيد ${s.equity}$ · مخاطرة ${s.riskPct}%): ${s.size.qty} · رافعة ${s.size.lev}x · هامش ≈ ${s.size.margin.toFixed(1)}$`);
+      lines.push('', `💼 Size (Equity ${s.equity}$ · Risk ${s.riskPct}%): ${s.size.qty} · Lev ${s.size.lev}x · Margin ≈ ${s.size.margin.toFixed(1)}$`);
     }
     if (s.warnings?.length) lines.push('', ...s.warnings.map((w) => '⚠ ' + w));
-    lines.push('', 'تداول تجريبي/تحليلي — ليست نصيحة مالية.');
+    lines.push('', 'Analytical / Paper simulation — not financial advice.');
     return lines.join('\n');
   }
 
   eventText(s: TrackedSignal, ev: string) {
     const P = (p: number) => fmtP(p, s.tick);
     const m: Record<string, string> = {
-      FILLED: `✅ تم تنفيذ أمر ${s.sym} ${s.dir > 0 ? 'LONG' : 'SHORT'} عند ${P(s.entry)}`,
-      TP1: `🎯 ${s.sym}: تحقق TP1 (${P(s.tps[0].p)}) — انقل الوقف إلى نقطة التعادل`,
-      TP2: `🎯🎯 ${s.sym}: تحقق TP2 (${P(s.tps[1].p)}) — ثبّت الوقف عند TP1`,
-      TP3: `🏆 ${s.sym}: تحقق TP3 — أُغلقت الصفقة ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
-      SL: `🛑 ${s.sym}: ضُرب الوقف ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
-      BE: `⚖ ${s.sym}: أُغلقت عند التعادل/الوقف المتحرك ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
-      EXPIRED: `⌛ ${s.sym}: انتهت صلاحية الأمر المعلق دون تنفيذ`,
-      MISSED: `↗ ${s.sym}: ابتعد السعر دون تنفيذ الأمر — أُلغيت الإشارة`,
+      FILLED: `✅ Order filled: ${s.sym} ${s.dir > 0 ? 'LONG' : 'SHORT'} @ ${P(s.entry)}`,
+      TP1: `🎯 ${s.sym}: TP1 hit (${P(s.tps[0].p)}) — move stop to breakeven`,
+      TP2: `🎯🎯 ${s.sym}: TP2 hit (${P(s.tps[1].p)}) — lock stop at TP1`,
+      TP3: `🏆 ${s.sym}: TP3 hit — trade closed ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
+      SL: `🛑 ${s.sym}: Stop Loss hit ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
+      BE: `⚖ ${s.sym}: Closed at breakeven / trailing stop ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
+      EXPIRED: `⌛ ${s.sym}: Pending Limit order expired unfilled`,
+      MISSED: `↗ ${s.sym}: Price moved away before fill — signal cancelled`,
     };
     return m[ev] || ev;
   }
@@ -1557,7 +1601,7 @@ export class CipherClientEngine {
 
   async telegram(text: string): Promise<{ ok: boolean; err?: string }> {
     const c = this.settingsData;
-    if (!c.tgOn || !c.tgToken || !c.tgChat) return { ok: false, err: 'تيليجرام غير مفعّل' };
+    if (!c.tgOn || !c.tgToken || !c.tgChat) return { ok: false, err: 'Telegram is not enabled' };
     try {
       const r = await fetch(`https://api.telegram.org/bot${c.tgToken}/sendMessage`, {
         method: 'POST',
@@ -1584,7 +1628,7 @@ export class CipherClientEngine {
     this.bus.emit('toast', {
       id: `${s.id}-${Date.now()}`,
       kind: s.dir > 0 ? 'long' : 'short',
-      title: `${s.sym} ${s.dir > 0 ? 'LONG' : 'SHORT'} · ${s.score} · ${s.type === 'MARKET' ? 'دخول سوقي ' : 'Limit '}${fmtP(s.entry, s.tick)}`,
+      title: `${s.sym} ${s.dir > 0 ? 'LONG' : 'SHORT'} · ${s.score} · ${s.type === 'MARKET' ? 'Market ' : 'Limit '}${fmtP(s.entry, s.tick)}`,
       sig: s,
     } as ToastItem);
     this.beep(s.tier === 'STRONG' ? 'strong' : 'ok');
@@ -1593,7 +1637,7 @@ export class CipherClientEngine {
     }
     this.browserNotify(
       `${s.sym} ${s.dir > 0 ? 'LONG' : 'SHORT'} (${s.score})`,
-      `دخول ${fmtP(s.entry, s.tick)} · وقف ${fmtP(s.stop, s.tick)} · TP1 ${fmtP(s.tps[0].p, s.tick)}`
+      `Entry ${fmtP(s.entry, s.tick)} · Stop ${fmtP(s.stop, s.tick)} · TP1 ${fmtP(s.tps[0].p, s.tick)}`
     );
     this.telegram(this.signalText(s));
   }
@@ -1795,7 +1839,11 @@ export class CipherClientEngine {
       const cands = uni
         .map((s) => this.rec(s))
         .filter((r) => r.report && r.report.dir && r.report.rawScore >= 60)
-        .sort((a, b) => (b.report?.score || 0) - (a.report?.score || 0))
+        .sort(
+          (a, b) =>
+            computeCandidatePriority(b.report!, b.sym, this.adaptiveProfile) -
+            computeCandidatePriority(a.report!, a.sym, this.adaptiveProfile)
+        )
         .slice(0, 8);
       for (const r of cands) {
         if (Date.now() - r.derivAt > 90e3) await this.enrich(r.sym, true);
@@ -1817,14 +1865,14 @@ export class CipherClientEngine {
 
   async boot() {
     this.scanState.phase = 'boot';
-    this.scanState.msg = 'مزامنة الوقت…';
+    this.scanState.msg = 'Syncing server clock…';
     this.scanState.progress = 0.02;
     this.scanState.geo = false;
     this.bus.emit('scan-state', { ...this.scanState });
 
     try {
       await this.syncTime();
-      this.scanState.msg = 'تحميل عقود Binance Futures…';
+      this.scanState.msg = 'Loading Binance Futures contracts…';
       this.bus.emit('scan-state', { ...this.scanState });
 
       this.storeState.meta = await this.exchangeInfo();
@@ -1864,7 +1912,7 @@ export class CipherClientEngine {
       }
 
       let done = 0;
-      this.scanState.msg = 'تحميل الشموع متعددة الأطر…';
+      this.scanState.msg = 'Loading multi-timeframe candles…';
       this.bus.emit('scan-state', { ...this.scanState });
 
       await Promise.all(
@@ -1872,17 +1920,17 @@ export class CipherClientEngine {
           await this.loadSymbol(sym, k < 4 ? 2 : 5);
           done++;
           this.scanState.progress = 0.1 + (0.8 * done) / this.storeState.universe.length;
-          this.scanState.msg = `تحميل الشموع ${done}/${this.storeState.universe.length}`;
+          this.scanState.msg = `Loading candles ${done}/${this.storeState.universe.length}`;
           this.bus.emit('scan-state', { ...this.scanState });
         })
       );
 
       const ok = this.storeState.universe.filter((s) => this.rec(s).ready);
-      if (!ok.length) throw new Error(this.apiState.geo ? 'GEO_BLOCK' : this.apiState.lastErr || 'تعذر تحميل أي رمز');
+      if (!ok.length) throw new Error(this.apiState.geo ? 'GEO_BLOCK' : this.apiState.lastErr || 'Failed to load any symbol');
       this.storeState.universe = ok;
       if (!this.storeState.active || !ok.includes(this.storeState.active)) this.storeState.active = ok[0];
 
-      this.scanState.msg = 'تحليل أولي…';
+      this.scanState.msg = 'Running initial analysis…';
       this.bus.emit('scan-state', { ...this.scanState });
       this.btcCtxCache = { key: '', ctx: null };
       if (this.storeState.universe.includes('BTCUSDT')) this.analyze('BTCUSDT', true);

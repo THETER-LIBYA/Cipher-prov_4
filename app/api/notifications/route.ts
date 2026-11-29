@@ -51,8 +51,8 @@ export async function POST(req: NextRequest) {
       eventType: body.eventType || 'INFO',
       severity: body.severity || 'info',
       symbol: body.symbol || null,
-      title: body.title || 'اختبار تنبيهات CIPHER X PRO',
-      body: body.body || 'نظام الإشعارات الفورية و Push يعمل بنجاح.',
+      title: body.title || 'CIPHER X PRO Alert Test',
+      body: body.body || 'Real-time notifications and Web Push are active.',
       sendPush: body.sendPush !== false,
     });
     return NextResponse.json({ ok: true, notification: n });

@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
   try {
     if (!isSameOriginRequest(req)) {
       return NextResponse.json(
-        { ok: false, error: 'طلب مرفوض (Origin mismatch)' },
+        { ok: false, error: 'Forbidden: Origin mismatch' },
         { status: 403 }
       );
     }
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const action = String(body.action || 'login');
 
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
       const freshAdminToken = signAdminToken(admin.userId);
       const response = NextResponse.json({
         ok: true,
-        message: 'تم تحديث كلمة مرور الإدارة بنجاح',
+        message: 'Admin password updated successfully',
         adminToken: freshAdminToken,
       });
       response.cookies.set(ADMIN_COOKIE_NAME, freshAdminToken, buildSessionCookieOptions(req, 60 * 60 * 12));
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           ok: false,
-          error: `تم تجاوز الحد الأقصى لمحاولات المصادقة — أعد المحاولة بعد ${rl.retryAfterSec || 60} ثانية`,
+          error: `Too many authentication attempts — retry in ${rl.retryAfterSec || 60}s`,
           retryAfterSec: rl.retryAfterSec,
         },
         {
@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
         const fail = recordAdminAuthFailure(req);
         if (fail.locked) {
           return NextResponse.json(
-            { ok: false, error: `تم حظر المحاولات مؤقتاً لمدة ${fail.retryAfterSec} ثانية` },
+            { ok: false, error: `Attempts temporarily locked for ${fail.retryAfterSec}s` },
             { status: 429, headers: fail.retryAfterSec ? { 'Retry-After': String(fail.retryAfterSec) } : undefined }
           );
         }
@@ -143,12 +143,12 @@ export async function POST(req: NextRequest) {
           action: 'ADMIN_LOGIN_FAILED',
           targetType: 'admin_auth',
           outcome: 'DENIED',
-          reason: verified.error || 'رمز إدارة غير صحيح',
+          reason: verified.error || 'Invalid admin passcode',
           sourceHint: getRequestSourceHint(req),
         });
         if (fail.locked) {
           return NextResponse.json(
-            { ok: false, error: `محاولات خاطئة متكررة — تم القفل المؤقت لمدة ${fail.retryAfterSec} ثانية` },
+            { ok: false, error: `Repeated failed attempts — temporarily locked for ${fail.retryAfterSec}s` },
             { status: 429, headers: fail.retryAfterSec ? { 'Retry-After': String(fail.retryAfterSec) } : undefined }
           );
         }
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
         action: 'ADMIN_LOGIN_SUCCESS',
         targetType: 'admin_auth',
         outcome: 'SUCCESS',
-        reason: 'تسجيل دخول لوحة الإدارة',
+        reason: 'Admin console login',
         sourceHint: getRequestSourceHint(req),
       });
       const response = NextResponse.json({ ok: true, authenticated: true, userId: adminUserId, adminToken });
@@ -170,7 +170,7 @@ export async function POST(req: NextRequest) {
       return response;
     }
 
-    return NextResponse.json({ ok: false, error: 'إجراء غير معروف' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Unknown action' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }

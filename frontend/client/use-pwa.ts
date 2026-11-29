@@ -104,11 +104,11 @@ export function usePWAInstall() {
 
 export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; error?: string }> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return { ok: false, error: 'المتصفح لا يدعم Web Push' };
+    return { ok: false, error: 'Browser does not support Web Push' };
   }
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') {
-    return { ok: false, error: 'لم يتم منح إذن الإشعارات' };
+    return { ok: false, error: 'Notification permission was not granted' };
   }
 
   const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
@@ -117,7 +117,7 @@ export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; 
   const keyRes = await fetch('/api/push');
   const keyJson = await keyRes.json();
   if (!keyJson.ok || !keyJson.publicKey) {
-    return { ok: false, error: 'تعذر الحصول على مفتاح VAPID العام' };
+    return { ok: false, error: 'Unable to retrieve public VAPID key' };
   }
 
   let sub = await reg.pushManager.getSubscription();
@@ -135,7 +135,7 @@ export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; 
   });
   const saveJson = await saveRes.json();
   if (!saveJson.ok) {
-    return { ok: false, error: saveJson.error || 'فشل حفظ الاشتراك على الخادم' };
+    return { ok: false, error: saveJson.error || 'Failed to save push subscription on server' };
   }
   return { ok: true };
 }

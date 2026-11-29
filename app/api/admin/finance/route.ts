@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const rec = await adminService.recordManualPayment({
       actorUserId: admin.userId,

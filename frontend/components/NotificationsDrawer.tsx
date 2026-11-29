@@ -18,17 +18,17 @@ interface NotificationsDrawerProps {
 }
 
 const EVENT_LABELS: Record<string, string> = {
-  TRADE_OPEN: 'فتح صفقة',
-  TRADE_CLOSE: 'إغلاق صفقة',
-  TP_HIT: 'تحقق هدف',
-  SL_HIT: 'وقف خسارة',
-  LIQ_WARNING: 'اقتراب تصفية',
-  LIQUIDATED: 'تصفية',
-  ENGINE_ERROR: 'عطل المحرك',
-  TRADE_REJECTED: 'رفض حماية',
-  EMERGENCY_STOP: 'إيقاف طارئ',
-  FUNDING: 'تسوية تمويل',
-  INFO: 'تنبيه',
+  TRADE_OPEN: 'Trade Open',
+  TRADE_CLOSE: 'Trade Close',
+  TP_HIT: 'TP Hit',
+  SL_HIT: 'SL Hit',
+  LIQ_WARNING: 'Liquidation Risk',
+  LIQUIDATED: 'Liquidated',
+  ENGINE_ERROR: 'Engine Error',
+  TRADE_REJECTED: 'Guard Rejected',
+  EMERGENCY_STOP: 'Emergency Stop',
+  FUNDING: 'Funding Fee',
+  INFO: 'Alert',
 };
 
 export default function NotificationsDrawer({
@@ -50,14 +50,14 @@ export default function NotificationsDrawer({
       if (pushSubscribed) {
         await unsubscribeWebPush();
         onPushChange(false);
-        setMsg('تم إلغاء اشتراك إشعارات Push.');
+        setMsg('Push notifications unsubscribed.');
       } else {
         const res = await subscribeWebPush();
         if (res.ok) {
           onPushChange(true);
-          setMsg('تم تفعيل إشعارات Push في الخلفية ✔');
+          setMsg('Background push notifications enabled ✔');
         } else {
-          setMsg(res.error || 'تعذر التفعيل');
+          setMsg(res.error || 'Unable to enable push notifications');
         }
       }
     } finally {
@@ -80,15 +80,15 @@ export default function NotificationsDrawer({
           onClick={onClose}
         >
           <motion.div
-            initial={{ x: -34, opacity: 0 }}
+            initial={{ x: 34, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
-            exit={{ x: -34, opacity: 0 }}
+            exit={{ x: 34, opacity: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
             style={{
               width: 'min(440px, 100vw)',
               height: '100%',
               background: 'linear-gradient(180deg, #06132b 0%, #020816 100%)',
-              borderInlineEnd: '1.5px solid rgba(0, 229, 255, 0.45)',
+              borderInlineStart: '1.5px solid rgba(0, 229, 255, 0.45)',
               boxShadow: '0 0 42px rgba(0, 229, 255, 0.18)',
               padding: 16,
               display: 'flex',
@@ -106,14 +106,14 @@ export default function NotificationsDrawer({
                 </div>
                 <div>
                   <div style={{ color: '#f4f9ff', fontWeight: 800, fontSize: 15 }}>
-                    مركز الإشعارات والتنبيهات
+                    Notifications & Alerts Center
                   </div>
                   <div className="hint" style={{ margin: 0 }}>
-                    {unreadCount > 0 ? `${unreadCount} تنبيهات غير مقروءة` : 'جميع التنبيهات مقروءة'}
+                    {unreadCount > 0 ? `${unreadCount} unread alert${unreadCount === 1 ? '' : 's'}` : 'All alerts read'}
                   </div>
                 </div>
               </div>
-              <button type="button" className="cx-icon-btn" onClick={onClose} aria-label="إغلاق">
+              <button type="button" className="cx-icon-btn" onClick={onClose} aria-label="Close">
                 <X size={16} />
               </button>
             </div>
@@ -124,10 +124,10 @@ export default function NotificationsDrawer({
                 <div style={{ flex: 1, minWidth: 180 }}>
                   <div className="row" style={{ gap: 6, marginBottom: 3 }}>
                     <Sparkles size={14} color="var(--cyan)" />
-                    <strong style={{ fontSize: 13 }}>إشعارات Push الفورية</strong>
+                    <strong style={{ fontSize: 13 }}>Instant Push Notifications</strong>
                   </div>
                   <div className="hint">
-                    تصل حتى عند إغلاق التطبيق: فتح/إغلاق الصفقة، الأهداف، الوقف، والتنبيهات الحرجة.
+                    Delivered even when the app is closed: trade opens/closes, targets, stop losses, and critical alerts.
                   </div>
                 </div>
                 <button
@@ -137,17 +137,17 @@ export default function NotificationsDrawer({
                   onClick={handleTogglePush}
                 >
                   <BellRing size={14} />
-                  <span>{pushSubscribed ? 'إيقاف Push' : 'تفعيل Push'}</span>
+                  <span>{pushSubscribed ? 'Disable Push' : 'Enable Push'}</span>
                 </button>
               </div>
               <div className="row wrap" style={{ marginTop: 10, gap: 8 }}>
                 <button type="button" className="btn sm pri" onClick={onTestPush} style={{ flex: 1 }}>
                   <Send size={13} />
-                  <span>إشعار تجريبي</span>
+                  <span>Test Alert</span>
                 </button>
                 <button type="button" className="btn sm" onClick={onMarkAllRead} style={{ flex: 1 }}>
                   <CheckCheck size={13} />
-                  <span>تحديد الكل كمقروء</span>
+                  <span>Mark All Read</span>
                 </button>
               </div>
               {msg && (
@@ -171,7 +171,7 @@ export default function NotificationsDrawer({
             {notifications.length === 0 ? (
               <div className="card cx-card-purple empty" style={{ marginBottom: 0 }}>
                 <ShieldAlert size={22} color="var(--purple)" style={{ margin: '0 auto 8px' }} />
-                <div>لا توجد إشعارات مسجلة بعد.</div>
+                <div>No notifications recorded yet.</div>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

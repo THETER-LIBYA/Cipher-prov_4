@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {
@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
     if (action === 'update_live_settings') {
       const access = await getUserAccessState(userId);
       if (!access.hasAccess) {
-        return NextResponse.json({ ok: false, error: 'يتطلب اشتراكاً نشطاً' }, { status: 403 });
+        return NextResponse.json({ ok: false, error: 'Active subscription required' }, { status: 403 });
       }
       const current = await platformRepo.getLiveSettings(userId);
       const patch = body.settings || {};
@@ -174,7 +174,7 @@ export async function POST(req: NextRequest) {
         targetType: 'live_settings',
         targetId: userId,
         outcome: 'SUCCESS',
-        reason: 'إعادة تهيئة حالة الإيقاف الطارئ الحقيقي',
+        reason: 'Live emergency stop state cleared',
       });
       const preFlight = await liveEngine.getLivePreFlight(userId);
       return NextResponse.json({ ok: true, liveSettings: cfg, preFlight });
@@ -184,7 +184,7 @@ export async function POST(req: NextRequest) {
       const res = await liveEngine.closeLivePosition({
         userId,
         positionId: String(body.positionId || ''),
-        reason: body.reason ? String(body.reason) : 'إغلاق يدوي من المحفظة الحقيقية',
+        reason: body.reason ? String(body.reason) : 'Manual close from Live Wallet',
       });
       const [positions, orders, snapshot] = await Promise.all([
         platformRepo.listLivePositions(userId),
@@ -203,15 +203,24 @@ export async function POST(req: NextRequest) {
     if (action === 'execute_live') {
       const symbol = String(body.symbol || '').toUpperCase();
       if (!symbol || !/^[A-Z0-9]+$/.test(symbol)) {
-        return NextResponse.json({ ok: false, error: 'رمز العملة غير صالح' }, { status: 400 });
+        return NextResponse.json({ ok: false, error: 'Invalid symbol format' }, { status: 400 });
       }
-      const settings = await repo.getBotSettings(userId);
-      const liveCfg = await platformRepo.getLiveSettings(userId);
+      const [settings, liveCfg, userTelemetry] = await Promise.all([
+        repo.getBotSettings(userId),
+        platformRepo.getLiveSettings(userId),
+        repo.getSignalAnalytics(userId, 200).catch(() => []),
+      ]);
+      const { buildAdaptiveIntelligenceProfile, DEFAULT_CLASSIC_WEIGHTS } = await import('@/shared/cx-engine/analytics');
+      const adaptiveProfile = buildAdaptiveIntelligenceProfile(
+        userTelemetry,
+        settings.earlyWeights,
+        settings.classicWeights || DEFAULT_CLASSIC_WEIGHTS
+      );
       const conn = liveCfg.activeConnectionId
         ? await platformRepo.getPublicConnection(userId, liveCfg.activeConnectionId)
         : null;
       if (!conn) {
-        return NextResponse.json({ ok: false, error: 'لا يوجد اتصال منصة نشط للتداول الحقيقي' }, { status: 400 });
+        return NextResponse.json({ ok: false, error: 'No active exchange connection for Live Trading' }, { status: 400 });
       }
 
       const snap = await platformRepo.getLiveSnapshot(userId, conn.id);
@@ -233,7 +242,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error: exCtx.error || `تعذر جلب بيانات السوق الحقيقية من ${conn.exchange.toUpperCase()} (${conn.marketType})`,
+            error: exCtx.error || `Failed to fetch live market data from ${conn.exchange.toUpperCase()} (${conn.marketType})`,
           },
           { status: 400 }
         );
@@ -248,12 +257,31 @@ export async function POST(req: NextRequest) {
         equity: snap?.totalBalanceUsdt || 100,
         riskPct: liveCfg.riskPct,
         maxLev: liveCfg.maxLeverage,
+        takerFee: settings.takerFee,
+        makerFee: settings.makerFee,
+        slip: settings.slippage,
+        minLiqSafetyPct: liveCfg.minLiqSafetyPct,
+        minVolumeUsdt: liveCfg.minVolumeUsdt,
+        maxSpreadBps: liveCfg.maxSpreadBps,
+        tpPcts: settings.tpPcts,
+        limitExpireBars: settings.limitExpireBars,
+        cancelChasedAtr: settings.cancelChasedAtr,
+        useFvgFilter: settings.filterFlags?.useFvg ?? true,
+        useObFilter: settings.filterFlags?.useOb ?? true,
+        useChochBosFilter: settings.filterFlags?.useChochBos ?? true,
+        useMomentumFilter: settings.filterFlags?.useMomentum ?? true,
+        useOrderFlowFilter: settings.filterFlags?.useOrderFlow ?? true,
+        btcFilterEnabled: settings.btcFilterEnabled !== false,
+        btcShockBlock: settings.filterFlags?.btcShockBlock ?? true,
+        liquidityRadarGate: settings.liquidityRadarGate ?? settings.filterFlags?.liquidityRadarGate ?? true,
         earlyWeights: settings.earlyWeights,
+        classicWeights: settings.classicWeights || DEFAULT_CLASSIC_WEIGHTS,
+        adaptiveProfile,
       });
       const T = ctx.B.trigger;
       if (!T || T.n < 80) {
         return NextResponse.json(
-          { ok: false, error: `بيانات الشموع من ${conn.exchange.toUpperCase()} غير كافية للتنفيذ الحقيقي` },
+          { ok: false, error: `Insufficient candle history from ${conn.exchange.toUpperCase()} for live execution` },
           { status: 400 }
         );
       }
@@ -263,6 +291,7 @@ export async function POST(req: NextRequest) {
       const vol24h = exCtx.vol24h;
 
       const evaluation = evaluate(ctx, T.n - 1, {
+        sym: symbol,
         price: exCtx.lastPrice,
         deriv: exCtx.deriv,
         book: bookArg,
@@ -277,7 +306,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            reason: evaluation?.plan?.why || 'لا توجد فرصة تنفيذية صالحة حسب تقييم الخادم الحالي',
+            reason: evaluation?.plan?.why || 'No valid execution setup per current server evaluation',
           },
           { status: 400 }
         );
@@ -292,6 +321,7 @@ export async function POST(req: NextRequest) {
         priceSource: exCtx.priceSource,
         vol24h,
         spreadBps,
+        adaptiveRiskMultiplier: adaptiveProfile.riskMultiplier,
         clientOrderId: body.clientOrderId ? String(body.clientOrderId) : undefined,
         customRiskPct: body.riskPct != null ? Number(body.riskPct) : undefined,
         customLeverage: body.leverage != null ? Number(body.leverage) : undefined,
@@ -319,7 +349,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ok: false, error: 'عملية غير معروفة' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Unknown action' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }

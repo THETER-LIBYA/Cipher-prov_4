@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
       const apiSecret = String(body.apiSecret || '').trim();
       if (apiKey.length < 10 || apiSecret.length < 10) {
         return NextResponse.json(
-          { ok: false, error: 'صيغة API Key أو Secret Key غير مكتملة' },
+          { ok: false, error: 'API Key or Secret Key is incomplete' },
           { status: 400 }
         );
       }
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error: 'منصة MEXC لا تدعم بيئة Testnet — استخدم مفاتيح MEXC Mainnet أو اختر Binance Testnet للتجربة الحية',
+            error: 'MEXC does not support Testnet — use MEXC Mainnet keys or select Binance Testnet',
           },
           { status: 400 }
         );
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ...result, connections });
     }
 
-    return NextResponse.json({ ok: false, error: 'عملية غير مدعومة' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Unsupported action' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }

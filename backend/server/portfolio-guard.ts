@@ -106,6 +106,7 @@ export interface OpenTradeInput {
   expireBars?: number;
   triggerMs?: number;
   idempotencyKey?: string;
+  adaptiveRiskMultiplier?: number;
   source: 'AUTO' | 'MANUAL';
 }
 
@@ -186,7 +187,9 @@ export async function openPaperTrade(
     }
 
     // Integrated Lower-TF Order Flow Radar & Liquidity Gate
-    if (R.orderFlow) {
+    const radarGateEnabled =
+      settings.liquidityRadarGate ?? settings.filterFlags?.liquidityRadarGate ?? true;
+    if (radarGateEnabled && R.orderFlow) {
       const dirNum = long ? 1 : -1;
       if (!R.orderFlow.liquidity.liquidityPass) {
         const msg = R.orderFlow.liquidity.reasons[0] || `فشل فلتر السيولة المدمج على ${symbol}`;
@@ -235,6 +238,32 @@ export async function openPaperTrade(
       );
       return { ok: false, reason: 'تم بلوغ حد الخسارة اليومي' };
     }
+    // Re-entry Policy & Cooldown Bars Guard
+    const latestClosed = allTrades.find(
+      (t) =>
+        t.symbol === symbol &&
+        (t.status === 'CLOSED' || t.status === 'LIQUIDATED') &&
+        t.closedAt &&
+        (!wallet.simulationRunId || !t.simulationRunId || t.simulationRunId === wallet.simulationRunId)
+    );
+    if (latestClosed && latestClosed.closedAt) {
+      const closedMs = new Date(latestClosed.closedAt).getTime();
+      if (settings.allowReentry === false && Date.now() - closedMs < 24 * 3600_000) {
+        return { ok: false, reason: `إعادة الدخول معطّلة على ${symbol}` };
+      }
+      const cooldownBars = Math.max(0, Number(settings.reentryCooldownBars ?? 0));
+      if (cooldownBars > 0) {
+        const barMs = input.triggerMs || 15 * 60_000;
+        const waitMs = cooldownBars * barMs;
+        if (Date.now() - closedMs < waitMs) {
+          const minsLeft = Math.max(1, Math.ceil((waitMs - (Date.now() - closedMs)) / 60_000));
+          return {
+            ok: false,
+            reason: `فترة تهدئة إعادة الدخول سارية على ${symbol} (${minsLeft} د متبقية)`,
+          };
+        }
+      }
+    }
   }
 
   if (openTrades.some((t) => t.symbol === symbol)) {
@@ -264,11 +293,19 @@ export async function openPaperTrade(
   const stopLoss = plan.stop!;
 
   // 4. Size position & enforce Portfolio Protection (RiskPct ALWAYS takes strict precedence over leverage)
+  const adaptiveMult =
+    input.adaptiveRiskMultiplier != null && Number.isFinite(input.adaptiveRiskMultiplier)
+      ? Math.max(0.55, Math.min(1, input.adaptiveRiskMultiplier))
+      : 1;
+  const effRiskPct =
+    settings.riskPct *
+    adaptiveMult *
+    (plan.type === 'MARKET' && !plan.confirmed ? 0.5 : 1);
   const size = sizePosition({
     entry: entryPrice,
     stop: stopLoss,
     equity: wallet.balanceUsdt,
-    riskPct: settings.riskPct * (plan.type === 'MARKET' && !plan.confirmed ? 0.5 : 1),
+    riskPct: effRiskPct,
     maxLev: settings.maxLeverage,
     mmr: 0.005,
     takerFee: settings.takerFee,
@@ -418,6 +455,11 @@ export async function openPaperTrade(
       sleeveUsdt: allocPlan.perPositionSleeveUsdt,
       distanceMovedPct: R.earlyEntry?.distanceMovedPct ?? 0,
       earlyReason: R.earlyEntry?.earlyReason || '',
+      timeframe: R.tf?.trigger || '15m',
+      regime: R.regime?.type || 'range',
+      confirmFactors: R.earlyEntry?.confirmFactors || plan.confirmBits || [],
+      missingConfirmations: R.earlyEntry?.missingConfirmations || [],
+      scoreBreakdown: R.earlyEntry?.breakdown || {},
     },
   };
 
@@ -470,6 +512,7 @@ export async function openPaperTrade(
     positionId: posId,
     wasLateEntry: Boolean(R.earlyEntry?.fomoChasing || (R.earlyEntry?.distanceMovedPct ?? 0) >= 2.0),
     simulationRunId: wallet.simulationRunId || 'run-1',
+    tradingMode: 'PAPER',
     createdAt: nowIso,
   });
 
@@ -579,8 +622,8 @@ export async function closePaperPosition(params: {
     strategyMode: (pos.mode as any) || 'intraday',
     entryKind: pos.entryKind || 'CONFIRMED_ENTRY',
     entryStatus: 'CONFIRMED',
-    timeframe: '15m',
-    regime: 'range',
+    timeframe: String(pos.meta?.timeframe || '15m'),
+    regime: String(pos.meta?.regime || 'range'),
     score: pos.score,
     rawScore: pos.score,
     signalPrice: pos.entryPrice,
@@ -589,8 +632,10 @@ export async function closePaperPosition(params: {
     distanceMovedPct: Number(pos.meta?.distanceMovedPct || 0),
     stillValid: true,
     earlyReason: String(pos.meta?.earlyReason || ''),
-    confirmFactors: [],
-    missingConfirmations: [],
+    confirmFactors: Array.isArray(pos.meta?.confirmFactors) ? pos.meta.confirmFactors : [],
+    missingConfirmations: Array.isArray(pos.meta?.missingConfirmations) ? pos.meta.missingConfirmations : [],
+    scoreBreakdown:
+      pos.meta?.scoreBreakdown && typeof pos.meta.scoreBreakdown === 'object' ? pos.meta.scoreBreakdown : {},
     takenByUserOrAuto: true,
     positionId: pos.id,
     outcome: params.outcome,
@@ -603,6 +648,7 @@ export async function closePaperPosition(params: {
     tp3Hit: Boolean(pos.tps[2]?.hit),
     missedOpportunity: params.outcome === 'EXPIRED' || params.outcome === 'MISSED',
     simulationRunId: pos.simulationRunId || 'run-1',
+    tradingMode: 'PAPER',
     createdAt: pos.openedAt,
     closedAt: pos.closedAt,
   });
@@ -1049,8 +1095,8 @@ export async function monitorPositionWithMarket(params: {
       pos.feesUsdt += partFee;
       pos.netPnlUsdt = pos.realizedPnlUsdt - pos.feesUsdt - pos.slippageUsdt + pos.fundingUsdt;
 
-      // Baseline: Net Break-Even after TP1; TP2 moves stop to TP1 (never loosen an existing tighter shield stop).
-      if (k === 0 && pos.remainingQty > 1e-8) {
+      // Baseline: Net Break-Even after TP1; TP2 moves stop to TP1 (only when trailingStopEnabled is active).
+      if (settings.trailingStopEnabled !== false && k === 0 && pos.remainingQty > 1e-8) {
         const closeFeeReserve = pos.remainingQty * pos.entryPrice * settings.takerFee;
         const netCostToCover = pos.feesUsdt + pos.slippageUsdt + closeFeeReserve - pos.fundingUsdt;
         const offset = Math.max(0, netCostToCover / pos.remainingQty);
@@ -1059,7 +1105,7 @@ export async function monitorPositionWithMarket(params: {
         const beStop = long ? pos.entryPrice + cappedOffset : pos.entryPrice - cappedOffset;
         pos.stopCurrent = long ? Math.max(pos.stopCurrent, beStop) : Math.min(pos.stopCurrent, beStop);
       }
-      if (k === 1 && pos.tps[0]) {
+      if (settings.trailingStopEnabled !== false && k === 1 && pos.tps[0]) {
         pos.stopCurrent = long
           ? Math.max(pos.stopCurrent, pos.tps[0].p)
           : Math.min(pos.stopCurrent, pos.tps[0].p);
@@ -1111,6 +1157,43 @@ export async function monitorPositionWithMarket(params: {
         note: `تحرير هامش ${pos.symbol} بعد اكتمال TP3`,
       });
       await repo.upsertTrade(pos);
+      await repo.upsertSignalAnalytics({
+        id: `sig-tr-${pos.id}`,
+        userId,
+        symbol: pos.symbol,
+        side: pos.side,
+        strategyMode: (pos.mode as any) || 'intraday',
+        entryKind: pos.entryKind || 'CONFIRMED_ENTRY',
+        entryStatus: 'CONFIRMED',
+        timeframe: String(pos.meta?.timeframe || '15m'),
+        regime: String(pos.meta?.regime || 'range'),
+        score: pos.score,
+        rawScore: pos.score,
+        signalPrice: pos.entryPrice,
+        entryPrice: pos.entryPrice,
+        fillPrice: pos.entryPrice,
+        distanceMovedPct: Number(pos.meta?.distanceMovedPct || 0),
+        stillValid: true,
+        earlyReason: String(pos.meta?.earlyReason || ''),
+        confirmFactors: Array.isArray(pos.meta?.confirmFactors) ? pos.meta.confirmFactors : [],
+        missingConfirmations: Array.isArray(pos.meta?.missingConfirmations) ? pos.meta.missingConfirmations : [],
+        scoreBreakdown:
+          pos.meta?.scoreBreakdown && typeof pos.meta.scoreBreakdown === 'object' ? pos.meta.scoreBreakdown : {},
+        takenByUserOrAuto: true,
+        positionId: pos.id,
+        outcome: 'TP3',
+        closeReason: 'اكتمال جميع الأهداف TP3',
+        netR: pos.rMultiple,
+        netPnlUsdt: pos.netPnlUsdt,
+        mfeR: pos.meta?.peakFavR ?? null,
+        tp1Hit: Boolean(pos.tps[0]?.hit),
+        tp2Hit: Boolean(pos.tps[1]?.hit),
+        tp3Hit: true,
+        simulationRunId: pos.simulationRunId || 'run-1',
+        tradingMode: 'PAPER',
+        createdAt: pos.openedAt,
+        closedAt: pos.closedAt,
+      });
       await emitAlert({
         userId,
         eventType: 'TRADE_CLOSE',
@@ -1176,8 +1259,8 @@ export async function executePartialSmartTakeProfit(params: {
   pos.meta.smartTpPartialR = +curFavR.toFixed(2);
   pos.meta.smartTpReasons = reasons.slice(0, 3);
 
-  // Move stop safely toward Break-Even / protective cushion to secure the remaining position
-  if (pos.remainingQty > 1e-8 && curFavR >= 0.45) {
+  // Move stop safely toward Break-Even / protective cushion when trailingStopEnabled is active
+  if (settings.trailingStopEnabled !== false && pos.remainingQty > 1e-8 && curFavR >= 0.45) {
     const riskDist = Math.abs(pos.entryPrice - pos.stopLoss);
     const feeOffset = pos.remainingQty > 0 ? Math.min(riskDist * 0.25, (pos.feesUsdt + pos.slippageUsdt) / pos.remainingQty) : 0;
     const protStop = pos.entryPrice + dir * Math.min(curFavR * 0.25 * riskDist, feeOffset);
@@ -1220,6 +1303,43 @@ export async function executePartialSmartTakeProfit(params: {
       feeDelta: 0,
       fundingDelta: 0,
       note: `تحرير هامش ${pos.symbol} بعد جني الأرباح الذكي`,
+    });
+    await repo.upsertSignalAnalytics({
+      id: `sig-tr-${pos.id}`,
+      userId,
+      symbol: pos.symbol,
+      side: pos.side,
+      strategyMode: (pos.mode as any) || 'intraday',
+      entryKind: pos.entryKind || 'CONFIRMED_ENTRY',
+      entryStatus: 'CONFIRMED',
+      timeframe: String(pos.meta?.timeframe || '15m'),
+      regime: String(pos.meta?.regime || 'range'),
+      score: pos.score,
+      rawScore: pos.score,
+      signalPrice: pos.entryPrice,
+      entryPrice: pos.entryPrice,
+      fillPrice: pos.entryPrice,
+      distanceMovedPct: Number(pos.meta?.distanceMovedPct || 0),
+      stillValid: true,
+      earlyReason: String(pos.meta?.earlyReason || ''),
+      confirmFactors: Array.isArray(pos.meta?.confirmFactors) ? pos.meta.confirmFactors : [],
+      missingConfirmations: Array.isArray(pos.meta?.missingConfirmations) ? pos.meta.missingConfirmations : [],
+      scoreBreakdown:
+        pos.meta?.scoreBreakdown && typeof pos.meta.scoreBreakdown === 'object' ? pos.meta.scoreBreakdown : {},
+      takenByUserOrAuto: true,
+      positionId: pos.id,
+      outcome: 'SMART_PARTIAL_TP',
+      closeReason: reasonLabel,
+      netR: pos.rMultiple,
+      netPnlUsdt: pos.netPnlUsdt,
+      mfeR: pos.meta?.peakFavR ?? curFavR,
+      tp1Hit: Boolean(pos.tps[0]?.hit),
+      tp2Hit: Boolean(pos.tps[1]?.hit),
+      tp3Hit: Boolean(pos.tps[2]?.hit),
+      simulationRunId: pos.simulationRunId || 'run-1',
+      tradingMode: 'PAPER',
+      createdAt: pos.openedAt,
+      closedAt: pos.closedAt,
     });
   }
 

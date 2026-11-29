@@ -46,6 +46,66 @@ function nearlyZeroQty(n: number): boolean {
   return !Number.isFinite(n) || n <= QTY_EPS;
 }
 
+async function emitLivePositionTelemetry(params: {
+  pos: LivePositionRecord;
+  isClosed: boolean;
+  outcome?: string | null;
+  closeReason?: string | null;
+}) {
+  const { pos, isClosed } = params;
+  try {
+    const meta = (pos.meta || {}) as Record<string, any>;
+    const riskUsd =
+      pos.stopLoss && pos.stopLoss > 0
+        ? Math.abs(pos.entryPrice - pos.stopLoss) * pos.qty
+        : 0;
+    const netPnlUsdt = roundMoney(
+      (pos.realizedPnlUsdt || 0) - (pos.feesUsdt || 0) + (pos.fundingFeesUsdt || 0)
+    );
+    const netR =
+      isClosed && riskUsd > 0 ? +(netPnlUsdt / riskUsd).toFixed(3) : null;
+
+    await repo.upsertSignalAnalytics({
+      id: `sig-live-${pos.id}`,
+      userId: pos.userId,
+      symbol: pos.symbol,
+      side: pos.side,
+      strategyMode: (pos.strategyMode as any) || 'early',
+      entryKind: meta.entryKind || 'CONFIRMED_ENTRY',
+      entryStatus: 'CONFIRMED',
+      timeframe: String(meta.timeframe || '15m'),
+      regime: String(meta.regime || 'range'),
+      score: Number(pos.score || 0),
+      rawScore: Number(meta.rawScore || pos.score || 0),
+      signalPrice: Number(meta.signalPrice || pos.entryPrice),
+      entryPrice: pos.entryPrice,
+      fillPrice: pos.entryPrice,
+      distanceMovedPct: Number(meta.distanceMovedPct || 0),
+      delayMs: 0,
+      stillValid: true,
+      earlyReason: String(meta.earlyReason || ''),
+      confirmFactors: Array.isArray(meta.confirmFactors) ? meta.confirmFactors : [],
+      missingConfirmations: Array.isArray(meta.missingConfirmations) ? meta.missingConfirmations : [],
+      scoreBreakdown:
+        meta.scoreBreakdown && typeof meta.scoreBreakdown === 'object' ? meta.scoreBreakdown : {},
+      takenByUserOrAuto: true,
+      positionId: pos.id,
+      outcome: isClosed ? params.outcome || 'LIVE_CLOSED' : null,
+      closeReason: isClosed ? params.closeReason || String(meta.closeReason || 'LIVE_CLOSED') : null,
+      netR,
+      netPnlUsdt: isClosed ? netPnlUsdt : null,
+      tp1Hit: isClosed && (netR ?? 0) >= 1,
+      tp2Hit: isClosed && (netR ?? 0) >= 2,
+      tp3Hit: isClosed && (netR ?? 0) >= 3,
+      tradingMode: 'LIVE',
+      createdAt: pos.openedAt,
+      closedAt: isClosed ? pos.closedAt || new Date().toISOString() : null,
+    });
+  } catch {
+    // non-fatal telemetry failure must never disrupt live trading
+  }
+}
+
 function qtyTolerance(a: number, b: number): number {
   return Math.max(1e-6, Math.max(Math.abs(a), Math.abs(b)) * 0.002);
 }
@@ -622,6 +682,14 @@ async function reconcileExternalClose(params: {
   };
 
   await platformRepo.saveLivePosition(updatedPos);
+  if (nextStatus === 'CLOSED') {
+    await emitLivePositionTelemetry({
+      pos: updatedPos,
+      isClosed: true,
+      outcome: 'LIVE_EXTERNAL_CLOSED',
+      closeReason: String(updatedPos.meta?.closeReason || 'إغلاق خارجي على المنصة'),
+    });
+  }
 
   if (nextStatus === 'PARTIALLY_CLOSED' && connection && rules && updatedPos.stopLoss && updatedPos.stopLoss > 0) {
     const syncProt = await synchronizePositionProtection({
@@ -1034,6 +1102,12 @@ async function executeVerifiedClose(
         },
       };
       await platformRepo.saveLivePosition(closedPos);
+      await emitLivePositionTelemetry({
+        pos: closedPos,
+        isClosed: true,
+        outcome: isEmergency ? 'LIVE_EMERGENCY_CLOSED' : 'LIVE_CLOSED',
+        closeReason: String(closedPos.meta?.closeReason || reason || 'إغلاق حقيقي متحقق'),
+      });
 
       await platformRepo.appendAuditLog({
         actorUserId: userId,
@@ -1424,10 +1498,24 @@ export const liveEngine = {
         managedAfterLiveOff: liveCfg.manageOpenOnLiveOff,
         reconciliationStatus: feeUnknown ? 'NEEDS_RECONCILIATION' : 'SYNCED',
         openedAt: new Date().toISOString(),
-        meta: { entryOrderId: ord.id, source: planMeta.source || 'LIMIT_FILL' },
+        meta: {
+          entryOrderId: ord.id,
+          source: planMeta.source || 'LIMIT_FILL',
+          timeframe: planMeta.timeframe || '15m',
+          regime: planMeta.regime || 'range',
+          confirmFactors: Array.isArray(planMeta.confirmFactors) ? planMeta.confirmFactors : [],
+          missingConfirmations: Array.isArray(planMeta.missingConfirmations) ? planMeta.missingConfirmations : [],
+          scoreBreakdown: planMeta.scoreBreakdown || {},
+          distanceMovedPct: Number(planMeta.distanceMovedPct || 0),
+          earlyReason: String(planMeta.earlyReason || ''),
+          entryKind: planMeta.entryKind || 'CONFIRMED_ENTRY',
+          rawScore: Number(planMeta.rawScore || planMeta.score || 0),
+          signalPrice: Number(planMeta.signalPrice || fillPx),
+        },
       };
       await platformRepo.saveLivePosition(createdPos);
       positions.unshift(createdPos);
+      await emitLivePositionTelemetry({ pos: createdPos, isClosed: false });
 
       if (dec.connection.marketType === 'futures' && createdPos.stopLoss && createdPos.stopLoss > 0) {
         const protRes = await synchronizePositionProtection({
@@ -2019,6 +2107,7 @@ export const liveEngine = {
       clientOrderId?: string;
       customRiskPct?: number;
       customLeverage?: number;
+      adaptiveRiskMultiplier?: number;
       trigMs?: number;
       source?: 'MANUAL' | 'AUTO';
       workerLease?: {
@@ -2108,6 +2197,16 @@ export const liveEngine = {
       }
     }
 
+    const adaptiveMult =
+      params.adaptiveRiskMultiplier != null && Number.isFinite(params.adaptiveRiskMultiplier)
+        ? Math.max(0.55, Math.min(1, params.adaptiveRiskMultiplier))
+        : 1;
+    const baseRiskPct =
+      params.customRiskPct != null && Number.isFinite(params.customRiskPct)
+        ? Math.min(params.customRiskPct, liveSettings.riskPct)
+        : liveSettings.riskPct;
+    const effectiveCustomRiskPct = +(baseRiskPct * adaptiveMult).toFixed(4);
+
     const guard = evaluateLiveOrderGuard({
       access,
       liveSettings,
@@ -2124,7 +2223,7 @@ export const liveEngine = {
       vol24h: params.vol24h,
       spreadBps: params.spreadBps,
       clientOrderId,
-      customRiskPct: params.customRiskPct,
+      customRiskPct: effectiveCustomRiskPct,
       customLeverage: params.customLeverage,
     });
 
@@ -2217,6 +2316,19 @@ export const liveEngine = {
         leverage: comp.leverage,
         strategyMode: params.evaluation.strategyMode || 'early',
         score: params.evaluation.score,
+        rawScore: params.evaluation.rawScore,
+        signalPrice: params.evaluation.price,
+        timeframe: params.evaluation.tf?.trigger || '15m',
+        regime: params.evaluation.regime?.type || 'range',
+        confirmFactors:
+          params.evaluation.earlyEntry?.confirmFactors ||
+          params.evaluation.plan?.confirmBits ||
+          [],
+        missingConfirmations: params.evaluation.earlyEntry?.missingConfirmations || [],
+        scoreBreakdown: params.evaluation.earlyEntry?.breakdown || {},
+        distanceMovedPct: params.evaluation.earlyEntry?.distanceMovedPct ?? 0,
+        earlyReason: params.evaluation.earlyEntry?.earlyReason || '',
+        entryKind: params.evaluation.earlyEntry?.entryKind || 'CONFIRMED_ENTRY',
       },
     };
     const idempotencyRes = await platformRepo.reserveLiveOrderIdempotency(orderRecord);
@@ -2322,9 +2434,26 @@ export const liveEngine = {
         managedAfterLiveOff: liveSettings.manageOpenOnLiveOff,
         reconciliationStatus: res.feeUnknown ? 'NEEDS_RECONCILIATION' : 'SYNCED',
         openedAt: new Date().toISOString(),
-        meta: { entryOrderId: updatedOrder.id, source: params.source || 'MANUAL' },
+        meta: {
+          entryOrderId: updatedOrder.id,
+          source: params.source || 'MANUAL',
+          timeframe: params.evaluation.tf?.trigger || '15m',
+          regime: params.evaluation.regime?.type || 'range',
+          confirmFactors:
+            params.evaluation.earlyEntry?.confirmFactors ||
+            params.evaluation.plan?.confirmBits ||
+            [],
+          missingConfirmations: params.evaluation.earlyEntry?.missingConfirmations || [],
+          scoreBreakdown: params.evaluation.earlyEntry?.breakdown || {},
+          distanceMovedPct: params.evaluation.earlyEntry?.distanceMovedPct ?? 0,
+          earlyReason: params.evaluation.earlyEntry?.earlyReason || '',
+          entryKind: params.evaluation.earlyEntry?.entryKind || 'CONFIRMED_ENTRY',
+          rawScore: params.evaluation.rawScore,
+          signalPrice: params.evaluation.price,
+        },
       };
       await platformRepo.saveLivePosition(initialPos);
+      await emitLivePositionTelemetry({ pos: initialPos, isClosed: false });
 
       const slOutcome = await synchronizePositionProtection({
         userId: params.userId,

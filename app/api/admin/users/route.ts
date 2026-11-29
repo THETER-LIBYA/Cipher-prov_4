@@ -28,12 +28,12 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     // Explicitly block any attempt to modify user live exchange balances from admin panel
     if (body.balance !== undefined || body.totalBalanceUsdt !== undefined || body.action === 'edit_live_balance') {
       return NextResponse.json(
-        { ok: false, error: 'ممنوع: لا يمكن تعديل أرصدة المنصات الحقيقية للمستخدمين — القراءة من المنصة فقط.' },
+        { ok: false, error: 'Forbidden: User live exchange balances are strictly read-only from the exchange.' },
         { status: 403 }
       );
     }

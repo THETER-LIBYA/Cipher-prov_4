@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   ArrowDownUp,
-  ChevronLeft,
+  ChevronRight,
   Flame,
   Search,
   Target,
@@ -90,8 +90,7 @@ export default function MarketTab({
             <div className="cx-mkt-controls">
               <div className="cx-search-wrap cx-mkt-search">
                 <input
-                  className="cx-input-rtl"
-                  placeholder="بحث عن عملة…"
+                  placeholder="Search pair…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   style={{ paddingInlineStart: 34, paddingInlineEnd: query ? 36 : 12 }}
@@ -100,7 +99,7 @@ export default function MarketTab({
                 {query && (
                   <button
                     type="button"
-                    aria-label="مسح البحث"
+                    aria-label="Clear search"
                     onClick={() => setQuery('')}
                     className="cx-search-clear"
                   >
@@ -112,9 +111,9 @@ export default function MarketTab({
               <div className="chips" style={{ flex: 1 }}>
                 {(
                   [
-                    ['score', 'الدرجة'],
-                    ['vol', 'الحجم'],
-                    ['chg', 'التغير'],
+                    ['score', 'Score'],
+                    ['vol', 'Volume'],
+                    ['chg', 'Change'],
                   ] as const
                 ).map(([k, lbl]) => (
                   <button
@@ -128,7 +127,7 @@ export default function MarketTab({
                 ))}
               </div>
             </div>
-            <span className="b b-pend">بيانات محفوظة (دون اتصال)</span>
+            <span className="b b-pend">Cached Snapshot (Offline)</span>
           </div>
         </div>
 
@@ -161,15 +160,15 @@ export default function MarketTab({
           <table className="tbl">
             <thead>
               <tr>
-                <th>الرمز</th>
-                <th>السعر</th>
-                <th>24س</th>
-                <th>الدرجة</th>
-                <th>الاتجاه</th>
+                <th>Symbol</th>
+                <th>Price</th>
+                <th>24h</th>
+                <th>Score</th>
+                <th>Side</th>
                 <th>RSI</th>
                 <th>Funding</th>
-                <th>النظام</th>
-                <th>الحجم 24س</th>
+                <th>Regime</th>
+                <th>24h Vol</th>
               </tr>
             </thead>
             <tbody>
@@ -259,20 +258,20 @@ export default function MarketTab({
       <div className="cx-mkt-kpis">
         <div className="cx-kpi-box cx-card-cyan">
           <div className="cx-kpi-head">
-            <span>اتساع السوق</span>
+            <span>Market Breadth</span>
             <Activity size={15} color="#00e5ff" style={{ flexShrink: 0 }} />
           </div>
           <div className="cx-kpi-num">
             <span className="pos">{upCount}↑</span> / <span className="neg">{dnCount}↓</span>
             <div className="dim" style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>
-              متوسط {fmtPct(avgChg, 1)}
+              Avg {fmtPct(avgChg, 1)}
             </div>
           </div>
         </div>
 
         <div className="cx-kpi-box cx-card-green">
           <div className="cx-kpi-head">
-            <span>فرص GOOD+</span>
+            <span>GOOD+ Setups</span>
             <Target size={15} color="#00ff88" style={{ flexShrink: 0 }} />
           </div>
           <div className="cx-kpi-num" style={{ color: '#00ff88', fontSize: 24 }}>
@@ -282,7 +281,7 @@ export default function MarketTab({
 
         <div className="cx-kpi-box cx-card-gold">
           <div className="cx-kpi-head">
-            <span style={{ color: '#ffd700' }}>انضغاط TTM</span>
+            <span style={{ color: '#ffd700' }}>TTM Squeeze</span>
             <Flame size={15} color="#ffd700" style={{ flexShrink: 0 }} />
           </div>
           <div className="cx-kpi-num" style={{ color: '#ffd700', fontSize: 24 }}>
@@ -296,7 +295,7 @@ export default function MarketTab({
           onClick={() => topMover && onOpenChart(topMover.sym)}
         >
           <div className="cx-kpi-head">
-            <span>أكبر حركة 24س</span>
+            <span>Top 24h Mover</span>
             <TrendingUp size={15} color="#c084fc" style={{ flexShrink: 0 }} />
           </div>
           <div className="cx-kpi-num">
@@ -320,8 +319,7 @@ export default function MarketTab({
             <div className="cx-mkt-controls">
               <div className="cx-search-wrap cx-mkt-search">
                 <input
-                  className="cx-input-rtl"
-                  placeholder="بحث عن عملة…"
+                  placeholder="Search pair…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   style={{ paddingInlineStart: 34, paddingInlineEnd: query ? 36 : 12 }}
@@ -330,7 +328,7 @@ export default function MarketTab({
                 {query && (
                   <button
                     type="button"
-                    aria-label="مسح البحث"
+                    aria-label="Clear search"
                     onClick={() => setQuery('')}
                     className="cx-search-clear"
                   >
@@ -342,11 +340,11 @@ export default function MarketTab({
               <div className="chips" style={{ flex: 1 }}>
                 {(
                   [
-                    ['score', 'الدرجة'],
-                    ['vol', 'الحجم'],
-                    ['chg', 'التغير'],
+                    ['score', 'Score'],
+                    ['vol', 'Volume'],
+                    ['chg', '24h'],
                     ['funding', 'Funding'],
-                    ['oi', 'OI 4س'],
+                    ['oi', 'OI 4h'],
                   ] as const
                 ).map(([k, lbl]) => (
                   <button
@@ -362,10 +360,10 @@ export default function MarketTab({
                   type="button"
                   className="chip"
                   onClick={() => setSortAsc((v) => !v)}
-                  title="عكس الترتيب"
+                  title="Reverse sort order"
                 >
                   <ArrowDownUp size={12} />
-                  <span>{sortAsc ? 'تصاعدي' : 'تنازلي'}</span>
+                  <span>{sortAsc ? 'Asc' : 'Desc'}</span>
                 </button>
               </div>
             </div>
@@ -391,12 +389,12 @@ export default function MarketTab({
           <div className="chips" style={{ paddingBottom: 2 }}>
             {(
               [
-                ['all', `الكل (${readyRows.length})`],
-                ['ready', 'فرص GOOD+'],
-                ['fav', 'المفضلة ★'],
+                ['all', `All (${readyRows.length})`],
+                ['ready', 'GOOD+ Setups'],
+                ['fav', 'Favorites ★'],
                 ['long', 'LONG'],
                 ['short', 'SHORT'],
-                ['ttm', 'انضغاط TTM'],
+                ['ttm', 'TTM Squeeze'],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -414,8 +412,8 @@ export default function MarketTab({
         {sortedRows.length === 0 ? (
           <div className="empty" style={{ padding: 24 }}>
             {readyRows.length === 0
-              ? 'جارٍ تحميل بيانات السوق من Binance…'
-              : 'لا توجد عملات تطابق البحث أو الفلتر الحالي.'}
+              ? 'Loading live market data from Binance…'
+              : 'No pairs match your current search or filter.'}
             {readyRows.length > 0 && (
               <div style={{ marginTop: 12 }}>
                 <button
@@ -426,7 +424,7 @@ export default function MarketTab({
                     setQuickFilter('all');
                   }}
                 >
-                  عرض جميع العملات
+                  Show All Pairs
                 </button>
               </div>
             )}
@@ -478,7 +476,7 @@ export default function MarketTab({
                         <span className="num" style={{ fontWeight: 700, fontSize: 14 }}>
                           {fmtP(r.price, r.meta.tick)}
                         </span>
-                        <ChevronLeft size={14} color="var(--cyan)" />
+                        <ChevronRight size={14} color="var(--cyan)" />
                       </div>
                     </div>
 
@@ -487,7 +485,7 @@ export default function MarketTab({
                         24h: {fmtPct(r.chg)}
                       </span>
                       <span>
-                        الدرجة:{' '}
+                        Score:{' '}
                         <strong className="num" style={{ color: R ? scoreColor(R.score) : 'var(--tx2)' }}>
                           {R ? R.score : '—'}
                         </strong>
@@ -501,13 +499,13 @@ export default function MarketTab({
                       <div className="hint" style={{ marginTop: 4, fontSize: 11 }}>
                         {REG_MAP[R.regime.type] || ''}
                         {R.regime.squeezeFired
-                          ? ' · انفجار TTM!'
+                          ? ' · TTM Fired!'
                           : R.regime.ttmSqueeze
                             ? ' · TTM'
                             : R.regime.squeeze
-                              ? ' · انضغاط'
+                              ? ' · Squeeze'
                               : ''}
-                        {isN(r.funding) ? ` · تمويل ${(r.funding * 100).toFixed(4)}%` : ''}
+                        {isN(r.funding) ? ` · Funding ${(r.funding * 100).toFixed(4)}%` : ''}
                       </div>
                     )}
                   </div>
@@ -520,16 +518,16 @@ export default function MarketTab({
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>الرمز</th>
-                    <th>السعر</th>
-                    <th>24س</th>
-                    <th>الدرجة</th>
-                    <th>الاتجاه</th>
+                    <th>Symbol</th>
+                    <th>Price</th>
+                    <th>24h</th>
+                    <th>Score</th>
+                    <th>Bias</th>
                     <th>RSI {tfs.trigger}</th>
                     <th>Funding</th>
-                    <th>OI 4س</th>
-                    <th>النظام</th>
-                    <th>الحجم 24س</th>
+                    <th>OI 4h</th>
+                    <th>Regime</th>
+                    <th>24h Vol</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -605,11 +603,11 @@ export default function MarketTab({
                           {R
                             ? `${REG_MAP[R.regime.type] || ''}${
                                 R.regime.squeezeFired
-                                  ? ' · انفجار TTM!'
+                                  ? ' · TTM Fired!'
                                   : R.regime.ttmSqueeze
                                     ? ' · TTM'
                                     : R.regime.squeeze
-                                      ? ' · انضغاط'
+                                      ? ' · Squeeze'
                                       : ''
                               }`
                             : ''}
@@ -624,7 +622,7 @@ export default function MarketTab({
           </>
         )}
         <div className="hint" style={{ marginTop: 10 }}>
-          OI يظهر للمرشحين الأقوى فقط (توفيراً لحدود الطلبات). اضغط أي عملة لفتح التحليل والرسم البياني الكامل.
+          Open Interest (OI) is fetched for top-ranked candidates to preserve API rate limits. Click any pair to open the full analysis and chart.
         </div>
       </div>
     </div>

@@ -31,8 +31,9 @@ const ibmMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'CIPHER X PRO — إشارات Binance Futures والتداول التجريبي',
-  description: 'منصة CIPHER X PRO لتحليل عقود Binance Futures والتداول التجريبي الآلي المحمي',
+  title: 'CIPHER X PRO — Binance & MEXC Futures AI Signals & Auto Execution',
+  description:
+    'CIPHER X PRO institutional crypto futures signal engine, paper & live automated execution platform.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
@@ -48,13 +49,15 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: 'CIPHER X PRO',
-    description: 'منصة CIPHER X PRO لتحليل عقود Binance Futures والتداول التجريبي الآلي المحمي',
+    description:
+      'CIPHER X PRO institutional crypto futures signal engine, paper & live automated execution platform.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
     title: 'CIPHER X PRO',
-    description: 'منصة CIPHER X PRO لتحليل عقود Binance Futures والتداول التجريبي الآلي المحمي',
+    description:
+      'CIPHER X PRO institutional crypto futures signal engine, paper & live automated execution platform.',
   },
 };
 
@@ -68,8 +71,8 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
-      lang="ar"
-      dir="rtl"
+      lang="en"
+      dir="ltr"
       className={`${tajawal.variable} ${rajdhani.variable} ${orbitron.variable} ${ibmMono.variable}`}
     >
       <body suppressHydrationWarning>{children}</body>

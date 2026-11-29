@@ -6,10 +6,11 @@ import {
   type PaymentType,
   type SubscriptionPlan,
   type SubscriptionRecord,
+  type TelegramActivationConfig,
 } from '../../shared/cx-engine/types';
 import { revokeUserSessions } from './auth-guard';
 import { getBackgroundEngine } from './background-engine';
-import { platformRepo } from './platform-repo';
+import { buildPublicTelegramActivation, platformRepo } from './platform-repo';
 import { repo } from './repository';
 import { generateActivationCodesBatch } from './subscription-service';
 
@@ -23,8 +24,13 @@ export const adminService = {
       connections,
       livePositions,
       liveOrders,
+      liveSnapshots,
+      paperWallets,
+      paperTrades,
+      botSettingsList,
       payments,
       auditLogs,
+      telegramCfg,
     ] = await Promise.all([
       platformRepo.listProfiles(),
       platformRepo.listPlans(false),
@@ -33,8 +39,13 @@ export const adminService = {
       platformRepo.listAllConnectionsPublic(),
       platformRepo.listLivePositions(),
       platformRepo.listLiveOrders(undefined, 300),
+      platformRepo.listAllLiveSnapshots(),
+      repo.listAllWallets(),
+      repo.listAllTrades(false, 1500),
+      repo.listAllBotSettings(),
       platformRepo.listPayments(undefined, 300),
       platformRepo.listAuditLogs({ limit: 100 }),
+      platformRepo.getTelegramActivationConfig(),
     ]);
 
     const nowMs = Date.now();
@@ -56,7 +67,72 @@ export const adminService = {
     ).length;
 
     const liveModeUsers = await platformRepo.listAllLiveAutoUsers();
+    const liveModeUserSet = new Set(liveModeUsers);
+
+    // STRICT PAPER METRICS
+    const paperAutoUsers = botSettingsList.filter(
+      (s) => s.autoTradeEnabled && !liveModeUserSet.has(s.userId)
+    ).length;
+    const paperOpenTrades = paperTrades.filter((t) => t.status === 'OPEN');
+    const paperPendingTrades = paperTrades.filter((t) => t.status === 'PENDING');
+    const paperClosedTrades = paperTrades.filter(
+      (t) => t.status === 'CLOSED' || t.status === 'LIQUIDATED'
+    );
+    const paperWinning = paperClosedTrades.filter((t) => (t.netPnlUsdt || 0) > 0);
+    const paperLosing = paperClosedTrades.filter((t) => (t.netPnlUsdt || 0) < 0);
+    const paperWinPnl = paperWinning.reduce((a, t) => a + Number(t.netPnlUsdt || 0), 0);
+    const paperLossPnl = Math.abs(paperLosing.reduce((a, t) => a + Number(t.netPnlUsdt || 0), 0));
+    const paperWinRate =
+      paperClosedTrades.length > 0
+        ? +((paperWinning.length / paperClosedTrades.length) * 100).toFixed(1)
+        : 0;
+    const paperPF =
+      paperLossPnl > 0 ? +(paperWinPnl / paperLossPnl).toFixed(2) : paperWinPnl > 0 ? 99 : 0;
+    const paperTotalBalance = +paperWallets
+      .reduce((a, w) => a + Number(w.balanceUsdt || 0), 0)
+      .toFixed(2);
+    const paperInitialBalance = +paperWallets
+      .reduce((a, w) => a + Number(w.initialBalanceUsdt || 0), 0)
+      .toFixed(2);
+    const paperLockedMargin = +paperWallets
+      .reduce((a, w) => a + Number(w.lockedMarginUsdt || 0), 0)
+      .toFixed(2);
+    const paperRealizedPnl = +paperWallets
+      .reduce((a, w) => a + Number(w.realizedPnlUsdt || 0), 0)
+      .toFixed(2);
+
+    // STRICT LIVE METRICS
     const openLivePos = livePositions.filter((p) => isLivePositionActive(p.status));
+    const closedLivePos = livePositions.filter((p) => p.status === 'CLOSED');
+    const liveNetPnls = closedLivePos.map(
+      (p) => Number(p.realizedPnlUsdt || 0) - Number(p.feesUsdt || 0) + Number(p.fundingFeesUsdt || 0)
+    );
+    const liveWinningCount = liveNetPnls.filter((v) => v > 0).length;
+    const liveLosingCount = liveNetPnls.filter((v) => v < 0).length;
+    const liveWinPnl = liveNetPnls.filter((v) => v > 0).reduce((a, v) => a + v, 0);
+    const liveLossPnl = Math.abs(liveNetPnls.filter((v) => v < 0).reduce((a, v) => a + v, 0));
+    const liveWinRate =
+      closedLivePos.length > 0 ? +((liveWinningCount / closedLivePos.length) * 100).toFixed(1) : 0;
+    const livePF = liveLossPnl > 0 ? +(liveWinPnl / liveLossPnl).toFixed(2) : liveWinPnl > 0 ? 99 : 0;
+    const liveRealizedPnl = +liveNetPnls.reduce((a, v) => a + v, 0).toFixed(2);
+    const liveUnrealizedPnl = +openLivePos
+      .reduce((a, p) => a + Number(p.unrealizedPnlUsdt || 0), 0)
+      .toFixed(2);
+
+    const latestSnapByUser = new Map<string, (typeof liveSnapshots)[number]>();
+    for (const snap of liveSnapshots) {
+      const existing = latestSnapByUser.get(snap.userId);
+      if (!existing || existing.lastSyncAt < snap.lastSyncAt) {
+        latestSnapByUser.set(snap.userId, snap);
+      }
+    }
+    const totalLiveSnapshotEquity = +Array.from(latestSnapByUser.values())
+      .reduce((a, s) => a + Number(s.totalBalanceUsdt || 0), 0)
+      .toFixed(2);
+    const totalLiveAvailableUsdt = +Array.from(latestSnapByUser.values())
+      .reduce((a, s) => a + Number(s.availableBalanceUsdt || 0), 0)
+      .toFixed(2);
+
     const filledOrders = liveOrders.filter((o) => o.status === 'FILLED' || o.status === 'PARTIALLY_FILLED');
     const rejectedOrders = liveOrders.filter((o) => o.status === 'REJECTED');
 
@@ -80,6 +156,42 @@ export const adminService = {
     const engine = getBackgroundEngine();
     const supabaseStatus = await repo.inspectSupabase();
 
+    const paperMetrics = {
+      users: Math.max(0, profiles.length - liveModeUsers.length),
+      autoTradeUsers: paperAutoUsers,
+      totalBalanceUsdt: paperTotalBalance,
+      initialBalanceUsdt: paperInitialBalance,
+      lockedMarginUsdt: paperLockedMargin,
+      realizedPnlUsdt: paperRealizedPnl,
+      totalTrades: paperTrades.length,
+      openTrades: paperOpenTrades.length,
+      pendingTrades: paperPendingTrades.length,
+      closedTrades: paperClosedTrades.length,
+      winningTrades: paperWinning.length,
+      losingTrades: paperLosing.length,
+      winRate: paperWinRate,
+      profitFactor: paperPF,
+    };
+
+    const liveMetrics = {
+      users: liveModeUsers.length,
+      connectedExchanges: connectedExchanges.length,
+      totalSnapshotEquityUsdt: totalLiveSnapshotEquity,
+      availableUsdt: totalLiveAvailableUsdt,
+      unrealizedPnlUsdt: liveUnrealizedPnl,
+      realizedPnlUsdt: liveRealizedPnl,
+      totalPositions: livePositions.length,
+      openPositions: openLivePos.length,
+      closedPositions: closedLivePos.length,
+      winningPositions: liveWinningCount,
+      losingPositions: liveLosingCount,
+      winRate: liveWinRate,
+      profitFactor: livePF,
+      totalOrders: liveOrders.length,
+      filledOrders: filledOrders.length,
+      rejectedOrders: rejectedOrders.length,
+    };
+
     return {
       kpis: {
         totalUsers: profiles.length,
@@ -87,8 +199,8 @@ export const adminService = {
         suspendedUsers: profiles.filter((p) => p.status === 'suspended' || p.status === 'banned').length,
         activeSubscriptions: activeSubs.length,
         expiredSubscriptions: expiredSubs.length,
-        paperUsers: Math.max(0, profiles.length - liveModeUsers.length),
-        liveEnabledUsers: liveModeUsers.length,
+        paperUsers: paperMetrics.users,
+        liveEnabledUsers: liveMetrics.users,
         openLivePositions: openLivePos.length,
         totalLiveOrders: liveOrders.length,
         filledLiveOrders: filledOrders.length,
@@ -106,6 +218,8 @@ export const adminService = {
         revenueMonthUsd,
         revenueAllTimeUsd,
         refundedUsd,
+        paper: paperMetrics,
+        live: liveMetrics,
       },
       analytics: {
         plansBreakdown: plans.map((p) => ({
@@ -121,14 +235,32 @@ export const adminService = {
           used: codes.filter((c) => c.tierType === t && c.usesCount > 0).length,
         })),
         topSymbolsLive: Object.entries(
-          livePositions.reduce<Record<string, number>>((acc, p) => {
-            acc[p.symbol] = (acc[p.symbol] || 0) + 1;
+          livePositions.reduce<Record<string, { count: number; netPnl: number }>>((acc, p) => {
+            if (!acc[p.symbol]) acc[p.symbol] = { count: 0, netPnl: 0 };
+            acc[p.symbol].count += 1;
+            acc[p.symbol].netPnl +=
+              Number(p.realizedPnlUsdt || 0) - Number(p.feesUsdt || 0) + Number(p.fundingFeesUsdt || 0);
             return acc;
           }, {})
         )
-          .sort((a, b) => b[1] - a[1])
+          .sort((a, b) => b[1].count - a[1].count)
           .slice(0, 8)
-          .map(([symbol, count]) => ({ symbol, count })),
+          .map(([symbol, st]) => ({ symbol, count: st.count, netPnl: +st.netPnl.toFixed(2) })),
+        topSymbolsPaper: Object.entries(
+          paperTrades.reduce<Record<string, { count: number; netPnl: number }>>((acc, t) => {
+            if (!acc[t.symbol]) acc[t.symbol] = { count: 0, netPnl: 0 };
+            acc[t.symbol].count += 1;
+            acc[t.symbol].netPnl += Number(t.netPnlUsdt || 0);
+            return acc;
+          }, {})
+        )
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 8)
+          .map(([symbol, st]) => ({ symbol, count: st.count, netPnl: +st.netPnl.toFixed(2) })),
+        paperVsLiveSummary: {
+          paper: paperMetrics,
+          live: liveMetrics,
+        },
       },
       monitoring: {
         worker: engine.status,
@@ -143,18 +275,26 @@ export const adminService = {
           .filter((l) => l.outcome === 'ERROR' || l.outcome === 'DENIED')
           .slice(0, 20),
       },
+      telegramActivation: buildPublicTelegramActivation(telegramCfg),
     };
   },
 
   async listUsersDetailed() {
-    const [profiles, subs, plans, connections, livePositions, liveOrders] = await Promise.all([
-      platformRepo.listProfiles(),
-      platformRepo.listSubscriptions(),
-      platformRepo.listPlans(false),
-      platformRepo.listAllConnectionsPublic(),
-      platformRepo.listLivePositions(),
-      platformRepo.listLiveOrders(undefined, 500),
-    ]);
+    const [profiles, subs, plans, connections, livePositions, liveOrders, paperWallets, paperTrades, botSettingsList] =
+      await Promise.all([
+        platformRepo.listProfiles(),
+        platformRepo.listSubscriptions(),
+        platformRepo.listPlans(false),
+        platformRepo.listAllConnectionsPublic(),
+        platformRepo.listLivePositions(),
+        platformRepo.listLiveOrders(undefined, 500),
+        repo.listAllWallets(),
+        repo.listAllTrades(false, 1500),
+        repo.listAllBotSettings(),
+      ]);
+
+    const walletMap = new Map(paperWallets.map((w) => [w.userId, w]));
+    const settingsMap = new Map(botSettingsList.map((s) => [s.userId, s]));
 
     const out = [];
     for (const p of profiles) {
@@ -169,6 +309,28 @@ export const adminService = {
         ? await platformRepo.getLiveSnapshot(p.userId, liveCfg.activeConnectionId)
         : null;
 
+      // Strict Paper stats per user
+      const pWallet = walletMap.get(p.userId) || null;
+      const pSet = settingsMap.get(p.userId) || null;
+      const uPaperTrades = paperTrades.filter((t) => t.userId === p.userId);
+      const uPaperOpen = uPaperTrades.filter((t) => t.status === 'OPEN').length;
+      const uPaperPending = uPaperTrades.filter((t) => t.status === 'PENDING').length;
+      const uPaperClosed = uPaperTrades.filter((t) => t.status === 'CLOSED' || t.status === 'LIQUIDATED');
+      const uPaperWins = uPaperClosed.filter((t) => (t.netPnlUsdt || 0) > 0).length;
+
+      // Strict Live stats per user
+      const uLiveOpen = userLivePos.filter((x) => isLivePositionActive(x.status)).length;
+      const uLiveClosed = userLivePos.filter((x) => x.status === 'CLOSED');
+      const uLiveNetPnls = uLiveClosed.map(
+        (x) => Number(x.realizedPnlUsdt || 0) - Number(x.feesUsdt || 0) + Number(x.fundingFeesUsdt || 0)
+      );
+      const uLiveWins = uLiveNetPnls.filter((v) => v > 0).length;
+      const uLiveRealizedPnl = +uLiveNetPnls.reduce((a, v) => a + v, 0).toFixed(2);
+      const uLiveUnrealizedPnl = +userLivePos
+        .filter((x) => isLivePositionActive(x.status))
+        .reduce((a, x) => a + Number(x.unrealizedPnlUsdt || 0), 0)
+        .toFixed(2);
+
       out.push({
         profile: p,
         subscription: latestSub,
@@ -176,32 +338,92 @@ export const adminService = {
         tradingMode: liveCfg.tradingMode,
         liveEmergencyStopped: liveCfg.liveEmergencyStopped,
         connections: userConns,
-        openLivePositionsCount: userLivePos.filter((x) => isLivePositionActive(x.status)).length,
+        openLivePositionsCount: uLiveOpen,
         totalLiveOrdersCount: userLiveOrders.length,
         liveSnapshotBalanceUsdt: snapshot?.totalBalanceUsdt ?? null,
+        paper: {
+          balanceUsdt: pWallet?.balanceUsdt ?? null,
+          initialBalanceUsdt: pWallet?.initialBalanceUsdt ?? null,
+          lockedMarginUsdt: pWallet?.lockedMarginUsdt ?? 0,
+          realizedPnlUsdt: pWallet?.realizedPnlUsdt ?? 0,
+          openTradesCount: uPaperOpen,
+          pendingTradesCount: uPaperPending,
+          closedTradesCount: uPaperClosed.length,
+          winRate: uPaperClosed.length > 0 ? +((uPaperWins / uPaperClosed.length) * 100).toFixed(1) : 0,
+          autoTradeEnabled: Boolean(pSet?.autoTradeEnabled && liveCfg.tradingMode !== 'LIVE'),
+          emergencyStopped: Boolean(pSet?.emergencyStopped),
+        },
+        live: {
+          totalBalanceUsdt: snapshot?.totalBalanceUsdt ?? null,
+          availableBalanceUsdt: snapshot?.availableBalanceUsdt ?? null,
+          unrealizedPnlUsdt: uLiveUnrealizedPnl,
+          realizedPnlUsdt: uLiveRealizedPnl,
+          openPositionsCount: uLiveOpen,
+          closedPositionsCount: uLiveClosed.length,
+          winRate: uLiveClosed.length > 0 ? +((uLiveWins / uLiveClosed.length) * 100).toFixed(1) : 0,
+          totalOrdersCount: userLiveOrders.length,
+          autoTradeEnabled: Boolean(liveCfg.tradingMode === 'LIVE' && liveCfg.autoTradeEnabled),
+          emergencyStopped: Boolean(liveCfg.liveEmergencyStopped),
+          exchange: snapshot?.exchange || userConns[0]?.exchange || null,
+        },
       });
     }
     return out;
   },
 
   async getUserDeepDetails(userId: string) {
-    const [profile, subs, plans, connections, liveCfg, livePositions, liveOrders, activationEvents, auditLogs, payments] =
-      await Promise.all([
-        platformRepo.getOrCreateProfile(userId),
-        platformRepo.listSubscriptions(userId),
-        platformRepo.listPlans(false),
-        platformRepo.listPublicConnections(userId),
-        platformRepo.getLiveSettings(userId),
-        platformRepo.listLivePositions(userId),
-        platformRepo.listLiveOrders(userId, 100),
-        platformRepo.listActivationEvents(userId, 100),
-        platformRepo.listAuditLogs({ actorUserId: userId, limit: 100 }),
-        platformRepo.listPayments(userId, 100),
-      ]);
+    const [
+      profile,
+      subs,
+      plans,
+      connections,
+      liveCfg,
+      livePositions,
+      liveOrders,
+      activationEvents,
+      auditLogs,
+      payments,
+      paperWallet,
+      paperTrades,
+      paperLedger,
+      paperSettings,
+    ] = await Promise.all([
+      platformRepo.getOrCreateProfile(userId),
+      platformRepo.listSubscriptions(userId),
+      platformRepo.listPlans(false),
+      platformRepo.listPublicConnections(userId),
+      platformRepo.getLiveSettings(userId),
+      platformRepo.listLivePositions(userId),
+      platformRepo.listLiveOrders(userId, 100),
+      platformRepo.listActivationEvents(userId, 100),
+      platformRepo.listAuditLogs({ actorUserId: userId, limit: 100 }),
+      platformRepo.listPayments(userId, 100),
+      repo.getWallet(userId),
+      repo.getTrades(userId, false),
+      repo.getLedger(userId, 80),
+      repo.getBotSettings(userId),
+    ]);
 
     const snapshot = liveCfg.activeConnectionId
       ? await platformRepo.getLiveSnapshot(userId, liveCfg.activeConnectionId)
       : null;
+
+    const pOpen = paperTrades.filter((t) => t.status === 'OPEN');
+    const pPending = paperTrades.filter((t) => t.status === 'PENDING');
+    const pClosed = paperTrades.filter((t) => t.status === 'CLOSED' || t.status === 'LIQUIDATED');
+    const pWins = pClosed.filter((t) => (t.netPnlUsdt || 0) > 0);
+    const pWinUsd = pWins.reduce((a, t) => a + Number(t.netPnlUsdt || 0), 0);
+    const pLossUsd = Math.abs(
+      pClosed.filter((t) => (t.netPnlUsdt || 0) < 0).reduce((a, t) => a + Number(t.netPnlUsdt || 0), 0)
+    );
+
+    const lOpen = livePositions.filter((x) => isLivePositionActive(x.status));
+    const lClosed = livePositions.filter((x) => x.status === 'CLOSED');
+    const lNetPnls = lClosed.map(
+      (x) => Number(x.realizedPnlUsdt || 0) - Number(x.feesUsdt || 0) + Number(x.fundingFeesUsdt || 0)
+    );
+    const lWinUsd = lNetPnls.filter((v) => v > 0).reduce((a, v) => a + v, 0);
+    const lLossUsd = Math.abs(lNetPnls.filter((v) => v < 0).reduce((a, v) => a + v, 0));
 
     return {
       profile,
@@ -212,6 +434,26 @@ export const adminService = {
       snapshot,
       livePositions,
       liveOrders,
+      paperWallet,
+      paperTrades: paperTrades.slice(0, 60),
+      paperLedger: paperLedger.slice(0, 40),
+      paperSettings,
+      paperStats: {
+        openTrades: pOpen.length,
+        pendingTrades: pPending.length,
+        closedTrades: pClosed.length,
+        winRate: pClosed.length > 0 ? +((pWins.length / pClosed.length) * 100).toFixed(1) : 0,
+        profitFactor: pLossUsd > 0 ? +(pWinUsd / pLossUsd).toFixed(2) : pWinUsd > 0 ? 99 : 0,
+        realizedPnlUsdt: +paperWallet.realizedPnlUsdt.toFixed(2),
+      },
+      liveStats: {
+        openPositions: lOpen.length,
+        closedPositions: lClosed.length,
+        winRate: lClosed.length > 0 ? +((lNetPnls.filter((v) => v > 0).length / lClosed.length) * 100).toFixed(1) : 0,
+        profitFactor: lLossUsd > 0 ? +(lWinUsd / lLossUsd).toFixed(2) : lWinUsd > 0 ? 99 : 0,
+        realizedPnlUsdt: +lNetPnls.reduce((a, v) => a + v, 0).toFixed(2),
+        unrealizedPnlUsdt: +lOpen.reduce((a, p) => a + Number(p.unrealizedPnlUsdt || 0), 0).toFixed(2),
+      },
       activationEvents,
       auditLogs,
       payments,
@@ -576,4 +818,15 @@ export const adminService = {
     });
     return rec;
   },
+
+  async getTelegramActivationSettings() {
+    const cfg = await platformRepo.getTelegramActivationConfig();
+    return buildPublicTelegramActivation(cfg);
+  },
+
+  async updateTelegramActivationSettings(actorUserId: string, patch: Partial<TelegramActivationConfig>) {
+    const saved = await platformRepo.saveTelegramActivationConfig(patch, actorUserId);
+    return buildPublicTelegramActivation(saved);
+  },
 };
+

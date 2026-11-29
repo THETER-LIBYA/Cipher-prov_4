@@ -28,13 +28,13 @@ interface ExchangeConnectionsCardProps {
   onToast: (msg: string, kind?: 'long' | 'short' | 'bad' | 'info') => void;
 }
 
-const STATUS_AR: Record<string, { label: string; cls: string }> = {
-  CONNECTED: { label: 'متصل', cls: 'b-open' },
-  CONNECTING: { label: 'جارٍ الاتصال', cls: 'b-good' },
-  NOT_CONNECTED: { label: 'غير متصل', cls: 'b-watch' },
-  CONNECTION_ERROR: { label: 'خطأ اتصال', cls: 'b-pend' },
-  API_INVALID: { label: 'مفتاح API غير صالح', cls: 'b-short' },
-  PERMISSION_ERROR: { label: 'خطأ صلاحيات', cls: 'b-short' },
+const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
+  CONNECTED: { label: 'Connected', cls: 'b-open' },
+  CONNECTING: { label: 'Connecting', cls: 'b-good' },
+  NOT_CONNECTED: { label: 'Disconnected', cls: 'b-watch' },
+  CONNECTION_ERROR: { label: 'Connection Error', cls: 'b-pend' },
+  API_INVALID: { label: 'Invalid API Key', cls: 'b-short' },
+  PERMISSION_ERROR: { label: 'Permission Error', cls: 'b-short' },
 };
 
 export default function ExchangeConnectionsCard({
@@ -60,7 +60,7 @@ export default function ExchangeConnectionsCard({
 
   const handleTestOrSave = async (action: 'test_connection' | 'save_connection') => {
     if (!apiKey.trim() || !apiSecret.trim()) {
-      onToast('أدخل API Key و Secret Key أولاً', 'bad');
+      onToast('Enter API Key and Secret Key first', 'bad');
       return;
     }
     setBusy(true);
@@ -84,8 +84,8 @@ export default function ExchangeConnectionsCard({
       if (json.ok) {
         const msg =
           action === 'test_connection'
-            ? `تم التحقق بنجاح: ${exchange.toUpperCase()} (${marketType.toUpperCase()})`
-            : `تم تشفير وحفظ اتصال ${exchange.toUpperCase()} بأمان ✔`;
+            ? `Verified: ${exchange.toUpperCase()} (${marketType.toUpperCase()})`
+            : `Encrypted and saved ${exchange.toUpperCase()} connection ✔`;
         setTestBanner({ ok: true, msg, warning: tr?.permissions?.warning });
         onToast(msg, 'info');
         if (action === 'save_connection') {
@@ -95,12 +95,12 @@ export default function ExchangeConnectionsCard({
         }
         await onRefreshLive();
       } else {
-        const errMsg = json.error || tr?.error || 'فشل الاتصال بالمنصة';
+        const errMsg = json.error || tr?.error || 'Exchange connection failed';
         setTestBanner({ ok: false, msg: errMsg, warning: tr?.permissions?.warning });
         onToast(errMsg, 'bad');
       }
     } catch {
-      onToast('تعذر الاتصال بخادم المنصة', 'bad');
+      onToast('Unable to reach exchange server', 'bad');
     } finally {
       setBusy(false);
     }
@@ -116,9 +116,9 @@ export default function ExchangeConnectionsCard({
       });
       const json = await res.json();
       if (json.ok) {
-        onToast('نجح فحص الاتصال ومزامنة المنصة ✔', 'info');
+        onToast('Connection verified & synced ✔', 'info');
       } else {
-        onToast(json.error || 'فشل إعادة فحص الاتصال', 'bad');
+        onToast(json.error || 'Connection re-test failed', 'bad');
       }
       await onRefreshLive();
     } finally {
@@ -137,10 +137,10 @@ export default function ExchangeConnectionsCard({
       const json = await res.json();
       setConfirmDeleteId(null);
       if (json.ok) {
-        onToast('تم فصل المنصة ومسح المفاتيح المشفرة', 'info');
+        onToast('Exchange disconnected and encrypted keys wiped', 'info');
         await onRefreshLive();
       } else {
-        onToast(json.error || 'تعذر فصل الاتصال', 'bad');
+        onToast(json.error || 'Failed to disconnect', 'bad');
       }
     } finally {
       setBusy(false);
@@ -152,40 +152,40 @@ export default function ExchangeConnectionsCard({
       <div className="row sb wrap" style={{ marginBottom: 8 }}>
         <div className="row">
           <Link2 size={17} color="var(--cyan)" />
-          <h3 style={{ margin: 0 }}>ربط منصات التداول الرسمية (Binance & MEXC)</h3>
+          <h3 style={{ margin: 0 }}>Official Exchange Connections (Binance & MEXC)</h3>
         </div>
         <span className={`b ${allowLive ? 'b-open' : 'b-watch'}`}>
-          {allowLive ? 'اشتراك يدعم التداول الحقيقي' : 'تداول حقيقي غير مشمول بالباقة'}
+          {allowLive ? 'Live Trading Enabled' : 'Live Trading Not Included in Plan'}
         </span>
       </div>
 
       <p className="hint" style={{ marginBottom: 10 }}>
-        تُشفّر مفاتيح API على الخادم بتشفير AES-256-GCM ولا تُحفظ في المتصفح أو localStorage ولا تظهر بعد الحفظ. يُرجى تعطيل صلاحية السحب (Withdraw) دائماً.
+        API keys are encrypted server-side using AES-256-GCM, never stored in the browser or localStorage, and never revealed after saving. Always keep Withdraw permission disabled.
       </p>
 
       {/* New / Update Exchange Form */}
       <div className="grid g3" style={{ gap: 8 }}>
         <div>
-          <label className="f" style={{ marginTop: 0 }}>المنصة</label>
+          <label className="f" style={{ marginTop: 0 }}>Exchange</label>
           <select value={exchange} onChange={(e) => setExchange(e.target.value as ExchangeId)}>
             <option value="binance">Binance (Official REST)</option>
             <option value="mexc">MEXC (Official REST)</option>
           </select>
         </div>
         <div>
-          <label className="f" style={{ marginTop: 0 }}>نوع السوق</label>
+          <label className="f" style={{ marginTop: 0 }}>Market Type</label>
           <select value={marketType} onChange={(e) => setMarketType(e.target.value as ExchangeMarketType)}>
-            <option value="futures">العقود الآجلة (Futures)</option>
-            <option value="spot">الفوري (Spot)</option>
+            <option value="futures">Futures</option>
+            <option value="spot">Spot</option>
           </select>
         </div>
         <div>
-          <label className="f" style={{ marginTop: 0 }}>اسم تعريفي (اختياري)</label>
+          <label className="f" style={{ marginTop: 0 }}>Label (Optional)</label>
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder={`${exchange.toUpperCase()} ${marketType.toUpperCase()}`}
-            style={{ direction: 'rtl', textAlign: 'right' }}
+            style={{ direction: 'ltr', textAlign: 'left' }}
           />
         </div>
       </div>
@@ -193,8 +193,8 @@ export default function ExchangeConnectionsCard({
       {exchange === 'binance' && (
         <div className="tog" style={{ borderBottom: 0, paddingBottom: 2 }}>
           <div>
-            <b>بيئة Binance Testnet (اختبار بدون أموال حقيقية)</b>
-            <div className="hint">تُميّز بوضوح ولا تُعامل أبداً كأموال حقيقية</div>
+            <b>Binance Testnet Environment (Risk-Free Testing)</b>
+            <div className="hint">Clearly labeled and never treated as real funds</div>
           </div>
           <div className={`sw ${isTestnet ? 'on' : ''}`} onClick={() => setIsTestnet((v) => !v)} />
         </div>
@@ -202,13 +202,13 @@ export default function ExchangeConnectionsCard({
 
       {exchange === 'mexc' && (
         <div className="warn" style={{ marginTop: 6 }}>
-          ملاحظة MEXC: تعمل فقط ضد API الرسمي الحقيقي (Spot v3 / Contract v1) ولا توفر المنصة بيئة Testnet للتداول (تغذية السوق العامة للقراءة فقط، وللاختبار بدون أموال استخدم Binance Testnet).
+          MEXC Note: Connects strictly to the official production API (Spot v3 / Contract v1); MEXC does not provide a trading Testnet (public market feeds are read-only; use Binance Testnet for risk-free live order testing).
         </div>
       )}
 
       {!exchangePermitted && (
         <div className="warn" style={{ marginTop: 6 }}>
-          باقتك الحالية لا تدعم ربط {exchange.toUpperCase()}. يرجى الترقية أو استخدام المنصة المتاحة.
+          Your current subscription plan does not allow {exchange.toUpperCase()} connections. Upgrade or select an allowed exchange.
         </div>
       )}
 
@@ -220,7 +220,7 @@ export default function ExchangeConnectionsCard({
             autoComplete="off"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder="أدخل API Key"
+            placeholder="Enter API Key"
           />
         </div>
         <div>
@@ -230,7 +230,7 @@ export default function ExchangeConnectionsCard({
             autoComplete="off"
             value={apiSecret}
             onChange={(e) => setApiSecret(e.target.value)}
-            placeholder="أدخل Secret Key"
+            placeholder="Enter Secret Key"
           />
         </div>
       </div>
@@ -263,7 +263,7 @@ export default function ExchangeConnectionsCard({
           onClick={() => handleTestOrSave('test_connection')}
         >
           <RefreshCw size={13} />
-          <span>{busy ? 'جارٍ الفحص…' : 'TEST CONNECTION'}</span>
+          <span>{busy ? 'Testing…' : 'TEST CONNECTION'}</span>
         </button>
         <button
           type="button"
@@ -272,24 +272,24 @@ export default function ExchangeConnectionsCard({
           onClick={() => handleTestOrSave('save_connection')}
         >
           <CheckCircle2 size={13} />
-          <span>SAVE CONNECTION (تشفير وحفظ)</span>
+          <span>SAVE CONNECTION (Encrypt & Store)</span>
         </button>
       </div>
 
       {/* Saved Connections List */}
       <div className="sep" style={{ marginTop: 14 }} />
       <h3 style={{ fontSize: 12.5, marginBottom: 8 }}>
-        الحسابات المربوطة ({connections.length})
+        Connected Accounts ({connections.length})
       </h3>
 
       {connections.length === 0 ? (
         <div className="empty" style={{ padding: 12 }}>
-          لا توجد حسابات منصات مربوطة حتى الآن.
+          No exchange accounts connected yet.
         </div>
       ) : (
         <div className="grid" style={{ gap: 8 }}>
           {connections.map((c) => {
-            const st = STATUS_AR[c.status] || { label: c.status, cls: 'b-watch' };
+            const st = STATUS_LABEL[c.status] || { label: c.status, cls: 'b-watch' };
             const isActive = activeConnectionId === c.id;
             return (
               <div
@@ -305,7 +305,7 @@ export default function ExchangeConnectionsCard({
                     <b style={{ fontSize: 13 }}>{c.label}</b>
                     <span className={`b ${st.cls}`}>{st.label}</span>
                     {c.isTestnet && <span className="b b-pend">TESTNET</span>}
-                    {isActive && <span className="b b-strong">الحساب النشط</span>}
+                    {isActive && <span className="b b-strong">Active Account</span>}
                   </div>
                   <span className="num dim" style={{ fontSize: 11.5 }}>
                     {c.apiKeyMasked}
@@ -313,12 +313,12 @@ export default function ExchangeConnectionsCard({
                 </div>
 
                 <div className="row wrap hint" style={{ marginTop: 6, gap: 10, fontSize: 11 }}>
-                  <span>قراءة: {c.permissions.canRead ? 'نعم' : 'لا'}</span>
-                  <span>تداول: {c.permissions.canTrade ? 'نعم' : 'لا'}</span>
+                  <span>Read: {c.permissions.canRead ? 'Yes' : 'No'}</span>
+                  <span>Trade: {c.permissions.canTrade ? 'Yes' : 'No'}</span>
                   <span style={{ color: c.permissions.canWithdraw ? 'var(--red)' : 'var(--green)' }}>
-                    سحب: {c.permissions.canWithdraw ? 'مفعّل (خطر!)' : 'معطّل (آمن)'}
+                    Withdraw: {c.permissions.canWithdraw ? 'Enabled (Risk!)' : 'Disabled (Safe)'}
                   </span>
-                  {c.lastConnectedAt && <span>آخر مزامنة: {fmtDt(c.lastConnectedAt)}</span>}
+                  {c.lastConnectedAt && <span>Last sync: {fmtDt(c.lastConnectedAt)}</span>}
                 </div>
 
                 {c.permissions.warning && (
@@ -329,7 +329,7 @@ export default function ExchangeConnectionsCard({
                 )}
                 {c.lastError && (
                   <div className="hint neg" style={{ marginTop: 4 }}>
-                    آخر خطأ: {c.lastError}
+                    Last error: {c.lastError}
                   </div>
                 )}
 
@@ -341,7 +341,7 @@ export default function ExchangeConnectionsCard({
                       disabled={busy}
                       onClick={() => onSelectActiveConnection(c.id)}
                     >
-                      تحديد للحساب الحقيقي
+                      Set as Active Live Account
                     </button>
                   )}
                   <button
@@ -372,15 +372,15 @@ export default function ExchangeConnectionsCard({
       <NeonModal
         open={Boolean(confirmDeleteId)}
         onClose={() => setConfirmDeleteId(null)}
-        title="تأكيد فصل المنصة ومسح المفاتيح المشفرة"
-        subtitle="سيتم حذف API Key و Secret المشفرة نهائياً من الخادم"
+        title="Confirm Disconnect & Wipe Keys"
+        subtitle="The encrypted API Key and Secret will be permanently deleted from the server"
         icon={<ShieldAlert size={19} />}
         tone="red"
         maxWidth={420}
         footer={
           <>
             <button type="button" className="btn" onClick={() => setConfirmDeleteId(null)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -389,14 +389,14 @@ export default function ExchangeConnectionsCard({
               onClick={() => confirmDeleteId && handleDisconnect(confirmDeleteId)}
             >
               <Trash2 size={14} />
-              <span>تأكيد الفصل والحذف</span>
+              <span>Disconnect & Delete</span>
             </button>
           </>
         }
       >
         <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
           <div className="hint" style={{ color: '#ffd5de' }}>
-            بعد الفصل لن يتمكن النظام من إرسال أي أوامر جديدة لهذه المنصة حتى تقوم بإعادة ربطها.
+            Once disconnected, the engine will no longer send new orders to this exchange until you reconnect it.
           </div>
         </div>
       </NeonModal>

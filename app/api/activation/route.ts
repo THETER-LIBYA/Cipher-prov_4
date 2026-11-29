@@ -8,25 +8,39 @@ import {
   SESSION_COOKIE_NAME,
   signSessionToken,
 } from '@/backend/server/auth-guard';
-import { platformRepo } from '@/backend/server/platform-repo';
+import { buildPublicTelegramActivation, platformRepo } from '@/backend/server/platform-repo';
 import { activateCodeForUser, getUserAccessState } from '@/backend/server/subscription-service';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    if (req.nextUrl.searchParams.get('public') === '1') {
+      const tgCfg = await platformRepo.getTelegramActivationConfig();
+      return NextResponse.json({
+        ok: true,
+        telegramActivation: buildPublicTelegramActivation(tgCfg),
+      });
+    }
     const auth = await resolveAuthenticatedUser(req, req.nextUrl.searchParams.get('userId'));
     if (!auth.ok) {
       return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status || 401 });
     }
     const userId = auth.userId;
     const deviceId = req.nextUrl.searchParams.get('deviceId') || undefined;
-    const [access, plans, events] = await Promise.all([
+    const [access, plans, events, tgCfg] = await Promise.all([
       getUserAccessState(userId, { deviceId }),
       platformRepo.listPlans(true),
       platformRepo.listActivationEvents(userId, 20),
+      platformRepo.getTelegramActivationConfig(),
     ]);
-    return NextResponse.json({ ok: true, access, plans, events });
+    return NextResponse.json({
+      ok: true,
+      access,
+      plans,
+      events,
+      telegramActivation: buildPublicTelegramActivation(tgCfg),
+    });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
@@ -36,7 +50,7 @@ export async function POST(req: NextRequest) {
   try {
     if (!isSameOriginRequest(req)) {
       return NextResponse.json(
-        { ok: false, error: 'طلب مرفوض: مصدر الطلب (Origin) لا يطابق مضيف الخادم' },
+        { ok: false, error: 'Forbidden: Request Origin does not match server host' },
         { status: 403 }
       );
     }
@@ -45,7 +59,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const hasCookieOrBearer =
       Boolean(req.cookies.get(SESSION_COOKIE_NAME)?.value) ||
@@ -62,7 +76,7 @@ export async function POST(req: NextRequest) {
       const rl = checkSessionIssueRateLimit(req);
       if (!rl.allowed) {
         return NextResponse.json(
-          { ok: false, error: `تم تجاوز الحد الأقصى للمحاولات — أعد المحاولة بعد ${rl.retryAfterSec} ثانية` },
+          { ok: false, error: `Rate limit exceeded — try again in ${rl.retryAfterSec}s` },
           { status: 429, headers: rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : undefined }
         );
       }

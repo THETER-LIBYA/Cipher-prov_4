@@ -65,6 +65,7 @@ export function evaluateEarlyEntry(
   ctx: PreparedContext,
   i: number,
   opt?: {
+    sym?: string;
     price?: number;
     deriv?: DerivData | null;
     book?: OrderBookAnalysis | null;
@@ -103,11 +104,14 @@ export function evaluateEarlyEntry(
   const effMinVol = opt.minVolumeUsdt ?? cfg.minVolumeUsdt ?? 25_000_000;
   const effMaxSpread = opt.maxSpreadBps ?? cfg.maxSpreadBps ?? 8;
   const cancelChasedAtr = cfg.cancelChasedAtr ?? 2.4;
-  const weights = normalizeEarlyWeights(cfg.earlyWeights);
+  const weights = normalizeEarlyWeights(cfg.earlyWeights || cfg.adaptiveProfile?.earlyWeights);
   const useFvg = cfg.useFvgFilter !== false;
   const useOb = cfg.useObFilter !== false;
   const useChochBos = cfg.useChochBosFilter !== false;
   const useMomentum = cfg.useMomentumFilter !== false;
+  const useOrderFlow = cfg.useOrderFlowFilter !== false;
+  const useBtcFilter = cfg.btcFilterEnabled !== false;
+  const useBtcShock = cfg.btcShockBlock !== false;
 
   const stH = Hf && iH >= 30 ? tfState(Hf, iH) : null;
   const stT = tfState(Tr, iT);
@@ -157,12 +161,12 @@ export function evaluateEarlyEntry(
   let bullScoreHint = 0;
   let bearScoreHint = 0;
 
-  if (evT) {
+  if (useChochBos && evT) {
     const w = (evT.kind === 'CHoCH' ? 2.4 : 1.7) * Math.max(0.35, 1 - evT.ago / 14);
     if (evT.dir > 0) bullScoreHint += w;
     else bearScoreHint += w;
   }
-  if (evS) {
+  if (useChochBos && evS) {
     const w = (evS.kind === 'CHoCH' ? 1.8 : 1.2) * Math.max(0.35, 1 - evS.ago / 10);
     if (evS.dir > 0) bullScoreHint += w;
     else bearScoreHint += w;
@@ -174,8 +178,10 @@ export function evaluateEarlyEntry(
   }
   const mh = T.macdH[i];
   const mhp = T.macdH[i - 1];
-  if (mh > mhp && mh >= -0.05 * atr) bullScoreHint += 1.0;
-  if (mh < mhp && mh <= 0.05 * atr) bearScoreHint += 1.0;
+  if (useMomentum) {
+    if (mh > mhp && mh >= -0.05 * atr) bullScoreHint += 1.0;
+    if (mh < mhp && mh <= 0.05 * atr) bearScoreHint += 1.0;
+  }
 
   // Compression box over last 10 closed bars (excluding signal bar if breaking out)
   let boxHi = -Infinity;
@@ -196,8 +202,11 @@ export function evaluateEarlyEntry(
   if (price > boxHi && T.c[i] > T.o[i]) bullScoreHint += wasCompressed ? 2.1 : 1.0;
   if (price < boxLo && T.c[i] < T.o[i]) bearScoreHint += wasCompressed ? 2.1 : 1.0;
 
-  // Proximity to fresh OB / FVG / Breaker
-  const proxZones = [...zT.ob, ...zT.fvg, ...zT.brk, ...zS.ob, ...zS.fvg];
+  // Proximity to fresh OB / FVG / Breaker (filtered by user flags)
+  const proxZones = [
+    ...(useOb ? [...zT.ob, ...zT.brk, ...zS.ob] : []),
+    ...(useFvg ? [...zT.fvg, ...zS.fvg] : []),
+  ];
   for (const z of proxZones) {
     if (price >= z.bot - 0.8 * atr && price <= z.top + 0.8 * atr && (z.touches ?? 0) <= 1) {
       if (z.dir > 0) bullScoreHint += 1.2;
@@ -240,8 +249,10 @@ export function evaluateEarlyEntry(
       maxSpreadBps: effMaxSpread,
       dirHint: bullScoreHint >= bearScoreHint ? 1 : -1,
     });
-    if (preOrderFlow.netBias > 0.18) bullScoreHint += 1.1 * preOrderFlow.netBias;
-    if (preOrderFlow.netBias < -0.18) bearScoreHint += 1.1 * Math.abs(preOrderFlow.netBias);
+    if (useOrderFlow) {
+      if (preOrderFlow.netBias > 0.18) bullScoreHint += 1.1 * preOrderFlow.netBias;
+      if (preOrderFlow.netBias < -0.18) bearScoreHint += 1.1 * Math.abs(preOrderFlow.netBias);
+    }
   }
 
   const dir =
@@ -333,7 +344,7 @@ export function evaluateEarlyEntry(
   const zoneNotes: string[] = [];
   const allObs = [...(useOb ? zT.ob : []), ...(useOb ? zS.ob : [])].filter((z) => z.dir === dir && (z.touches ?? 0) <= 1);
   const allFvgs = [...(useFvg ? zT.fvg : []), ...(useFvg ? zS.fvg : [])].filter((z) => z.dir === dir && (z.fill ?? 0) < 0.78);
-  const allBrks = [...zT.brk, ...zS.brk].filter((z) => z.dir === dir && (z.touches ?? 0) <= 1);
+  const allBrks = [...(useOb ? zT.brk : []), ...(useOb ? zS.brk : [])].filter((z) => z.dir === dir && (z.touches ?? 0) <= 1);
 
   const nearOrInside = (z: { bot: number; top: number }, tolAtr = 0.85) =>
     price >= z.bot - tolAtr * atr && price <= z.top + tolAtr * atr;
@@ -436,7 +447,7 @@ export function evaluateEarlyEntry(
   // D. Liquidity & Micro OrderFlow Confirmation
   let liqNorm = 0;
   const liqNotes: string[] = [];
-  if (preOrderFlow) {
+  if (useOrderFlow && preOrderFlow) {
     const dirFlow = dir * preOrderFlow.netBias;
     if (preOrderFlow.absorption === (long ? 'BULL' : 'BEAR')) {
       liqNorm += 0.55;
@@ -480,11 +491,11 @@ export function evaluateEarlyEntry(
   }
 
   if (stH && sgn(stH.score) === dir) mtfNorm += 0.15;
-  if (BTC) {
+  if (useBtcFilter && BTC) {
     if (BTC.dir === dir) {
       mtfNorm += 0.15;
       confirmFactors.push('دعم اتجاه BTC');
-    } else if (BTC.shock && BTC.dir !== dir) {
+    } else if (useBtcShock && BTC.shock && BTC.dir !== dir) {
       mtfNorm -= 0.3;
     } else if (Math.abs(BTC.score) >= 0.5 && BTC.dir !== dir) {
       mtfNorm -= 0.08;
@@ -662,10 +673,28 @@ export function evaluateEarlyEntry(
   if (isN(opt.vol24h) && effMinVol > 0 && opt.vol24h < effMinVol) {
     capTo(58, `سيولة 24h منخفضة (${(opt.vol24h / 1e6).toFixed(1)}M$)`);
   }
-  if (BTC && BTC.shock && BTC.dir && BTC.dir !== dir) {
+  if (useBtcFilter && BTC && useBtcShock && BTC.shock && BTC.dir && BTC.dir !== dir) {
     capTo(64, `صدمة BTC الماكرو تعاكس الصفقة (${BTC.detail})`);
-  } else if (BTC && BTC.dir && BTC.dir !== dir && Math.abs(BTC.score) >= 0.5) {
+  } else if (useBtcFilter && BTC && BTC.dir && BTC.dir !== dir && Math.abs(BTC.score) >= 0.5) {
     warns.push(`سياق BTC معاكس (${BTC.detail}) — يُنصح بإدارة مخاطرة حذرة`);
+  }
+
+  // Empirical-Bayes & Drift Calibration (bounded [-4, +4])
+  if (cfg.adaptiveProfile) {
+    const ap = cfg.adaptiveProfile;
+    const symOffset = opt.sym ? (ap.symbolEdges[opt.sym]?.scoreOffset || 0) : 0;
+    const regOffset = ap.regimeEdges[rg.type]?.scoreOffset || 0;
+    const tfOffset = ap.timeframeEdges[T.tf]?.scoreOffset || 0;
+    const adj = Math.max(-4, Math.min(4, Math.round(symOffset * 0.6 + regOffset * 0.4 + tfOffset * 0.35)));
+    if (adj !== 0) {
+      rawScore = clamp(rawScore + adj, 0, 100);
+      warns.push(
+        `معايرة التعلم الذكي (${adj > 0 ? '+' : ''}${adj}): خبرة ${opt.sym || rg.type} (${ap.sampleCount} صفقة)`
+      );
+    }
+    if (ap.driftAlert) {
+      warns.push(ap.driftReason);
+    }
   }
 
   const score = Math.min(rawScore, cap);
@@ -690,11 +719,16 @@ export function evaluateEarlyEntry(
     entryStatus = 'EARLY';
   }
 
+  const adaptiveMult = cfg.adaptiveProfile
+    ? clamp(cfg.adaptiveProfile.riskMultiplier, 0.55, 1.05)
+    : 1;
+  const effRiskPct = +(cfg.riskPct * adaptiveMult).toFixed(3);
+
   const size = sizePosition({
     entry,
     stop,
     equity: cfg.equity,
-    riskPct: cfg.riskPct,
+    riskPct: effRiskPct,
     maxLev: cfg.maxLev,
     mmr: cfg.mmr,
     takerFee: cfg.takerFee,
@@ -851,9 +885,12 @@ export function evaluateEarlyEntry(
   const aligned = parts.filter((p) => Math.abs(p.raw) >= 0.4).length;
 
   let tier: SignalEvaluation['tier'] = 'NONE';
+  const minOff = cfg.adaptiveProfile?.minScoreOffset || 0;
+  const effMinScore = clamp(cfg.minScore + minOff, 50, 95);
+  const effStrongScore = clamp(cfg.strongScore + Math.max(0, minOff), effMinScore + 4, 98);
   if (plan.ok && stillValid) {
-    if (score >= cfg.strongScore && aligned >= 4) tier = 'STRONG';
-    else if (score >= cfg.minScore && aligned >= 3) tier = 'GOOD';
+    if (score >= effStrongScore && aligned >= 4) tier = 'STRONG';
+    else if (score >= effMinScore && aligned >= 3) tier = 'GOOD';
     else if (score >= cfg.watchScore) tier = 'WATCH';
   } else if (score >= cfg.watchScore && stillValid) {
     tier = 'WATCH';

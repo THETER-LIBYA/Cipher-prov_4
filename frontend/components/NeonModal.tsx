@@ -28,7 +28,7 @@ export default function NeonModal({
   icon,
   tone = 'cyan',
   maxWidth = 520,
-  dir = 'rtl',
+  dir = 'ltr',
   children,
   footer,
   disableBackdropClose = false,
@@ -79,7 +79,7 @@ export default function NeonModal({
                 type="button"
                 className="cx-icon-btn"
                 onClick={onClose}
-                aria-label="إغلاق"
+                aria-label="Close"
                 style={{ flexShrink: 0 }}
               >
                 <X size={17} />

@@ -1,17 +1,147 @@
 /* ============================================================
-   CIPHER X PRO — ENGINE E : محرك التحليل التطوري وتقييم جودة الإشارات
-   إحصائيات حقيقية + مقارنة EARLY vs CONFIRMED + اقتراح أوزان مع Walk-Forward
+   CIPHER X PRO — ENGINE E : محرك التحليل التطوري والتعلم الكمي الذكي
+   Empirical-Bayes Shrinkage + L2 Ridge Weight Optimization (Early & Classic)
+   + Walk-Forward OOS Validation + Drift/Drawdown Adaptive Intelligence
+   + Strict PAPER vs LIVE Telemetry Partitioning
    ============================================================ */
 import { DEFAULT_EARLY_WEIGHTS, normalizeEarlyWeights } from './early-entry';
 import type {
+  AdaptiveIntelligenceProfile,
+  ClassicFactorWeights,
   EarlyEntryWeights,
+  EmpiricalEdgeBucket,
   PerformanceBucketStats,
+  SignalEvaluation,
   SignalTelemetryRecord,
   StrategyPerformanceReport,
+  TradingMode,
   WeightTuningProposal,
 } from './types';
 
 export const MIN_TUNING_SAMPLES = 15;
+
+export const DEFAULT_CLASSIC_WEIGHTS: ClassicFactorWeights = {
+  htf: 10,
+  trend: 18,
+  setup: 14,
+  mom: 10,
+  smc: 20,
+  loc: 10,
+  flow: 14,
+  deriv: 14,
+  book: 4,
+};
+
+export const CLASSIC_WEIGHT_KEYS: (keyof ClassicFactorWeights)[] = [
+  'htf',
+  'trend',
+  'setup',
+  'mom',
+  'smc',
+  'loc',
+  'flow',
+  'deriv',
+  'book',
+];
+
+export function normalizeClassicWeights(
+  w?: Partial<ClassicFactorWeights> | null
+): ClassicFactorWeights {
+  const out: ClassicFactorWeights = {
+    htf: Math.max(4, Math.min(20, Number(w?.htf ?? DEFAULT_CLASSIC_WEIGHTS.htf))),
+    trend: Math.max(8, Math.min(30, Number(w?.trend ?? DEFAULT_CLASSIC_WEIGHTS.trend))),
+    setup: Math.max(6, Math.min(24, Number(w?.setup ?? DEFAULT_CLASSIC_WEIGHTS.setup))),
+    mom: Math.max(4, Math.min(18, Number(w?.mom ?? DEFAULT_CLASSIC_WEIGHTS.mom))),
+    smc: Math.max(8, Math.min(32, Number(w?.smc ?? DEFAULT_CLASSIC_WEIGHTS.smc))),
+    loc: Math.max(4, Math.min(18, Number(w?.loc ?? DEFAULT_CLASSIC_WEIGHTS.loc))),
+    flow: Math.max(5, Math.min(24, Number(w?.flow ?? DEFAULT_CLASSIC_WEIGHTS.flow))),
+    deriv: Math.max(5, Math.min(24, Number(w?.deriv ?? DEFAULT_CLASSIC_WEIGHTS.deriv))),
+    book: Math.max(1, Math.min(10, Number(w?.book ?? DEFAULT_CLASSIC_WEIGHTS.book))),
+  };
+  const baseSum = 114;
+  const curSum =
+    out.htf +
+    out.trend +
+    out.setup +
+    out.mom +
+    out.smc +
+    out.loc +
+    out.flow +
+    out.deriv +
+    out.book;
+  if (Math.abs(curSum - baseSum) < 0.05) return out;
+  const scale = baseSum / curSum;
+  for (const k of CLASSIC_WEIGHT_KEYS) {
+    out[k] = +(out[k] * scale).toFixed(2);
+  }
+  return out;
+}
+
+export function resolveTelemetryMode(r: SignalTelemetryRecord): TradingMode {
+  const metaMode = r.scoreBreakdown?.__meta?.tradingMode;
+  if (r.tradingMode === 'LIVE' || metaMode === 'LIVE') return 'LIVE';
+  if (r.positionId && String(r.positionId).startsWith('lpos-')) return 'LIVE';
+  return 'PAPER';
+}
+
+function wilsonLowerBound(wins: number, n: number, z = 1.96): number {
+  if (n <= 0) return 0;
+  const p = wins / n;
+  const denom = 1 + (z * z) / n;
+  const center = p + (z * z) / (2 * n);
+  const rad = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return Math.max(0, ((center - rad) / denom) * 100);
+}
+
+/**
+ * Empirical-Bayes Beta-Binomial & Normal-Gamma Shrinkage Estimator.
+ * Prevents overfitting when n is small by shrinking towards neutral prior
+ * (winRate = 50%, expectancyR = 0) proportional to pseudo-count M.
+ */
+export function computeEmpiricalEdge(
+  key: string,
+  items: SignalTelemetryRecord[],
+  priorWeight = 8
+): EmpiricalEdgeBucket {
+  const closed = items.filter((r) => r.takenByUserOrAuto && typeof r.netR === 'number');
+  let effN = 0;
+  let effWins = 0;
+  let effSumR = 0;
+  let rawWins = 0;
+
+  for (const r of closed) {
+    const modeW = resolveTelemetryMode(r) === 'LIVE' ? 1.5 : 1.0;
+    const netR = r.netR ?? 0;
+    effN += modeW;
+    if (netR > 0) {
+      effWins += modeW;
+      rawWins += 1;
+    }
+    // Winsorize extreme R outliers [-3, +5] for stable edge inference
+    effSumR += Math.max(-3, Math.min(5, netR)) * modeW;
+  }
+
+  const posteriorWinRate = ((effWins + priorWeight * 0.5) / (effN + priorWeight)) * 100;
+  const posteriorExpectancyR = effSumR / (effN + priorWeight);
+  const wilsonL = wilsonLowerBound(rawWins, closed.length);
+
+  // Bounded score offset [-3, +3] scaled by shrinkage confidence
+  let scoreOffset = 0;
+  if (closed.length >= 4) {
+    const rawOffset = posteriorExpectancyR * 6 + ((posteriorWinRate - 50) / 100) * 4;
+    scoreOffset = Math.max(-3, Math.min(3, Math.round(rawOffset * 10) / 10));
+  }
+
+  return {
+    key,
+    n: closed.length,
+    wins: rawWins,
+    posteriorWinRate: +posteriorWinRate.toFixed(1),
+    posteriorExpectancyR: +posteriorExpectancyR.toFixed(3),
+    wilsonLower95: +wilsonL.toFixed(1),
+    scoreOffset,
+  };
+}
 
 function computeBucketStats(
   key: string,
@@ -63,7 +193,6 @@ function calcMaxDrawdownPct(closed: SignalTelemetryRecord[]): number {
   let peak = 100;
   let maxDd = 0;
   for (const t of ordered) {
-    // Approximate 1R = 1% equity if pnlUsdt absent
     const stepPct = typeof t.netR === 'number' ? t.netR * 1.0 : 0;
     eq += stepPct;
     if (eq > peak) peak = eq;
@@ -82,7 +211,7 @@ const COMP_MAX: Record<keyof EarlyEntryWeights, number> = {
   stopRrQuality: 10,
 };
 
-function rescoreWithWeights(
+function rescoreEarlyWithWeights(
   rec: SignalTelemetryRecord,
   weights: EarlyEntryWeights
 ): number {
@@ -97,6 +226,32 @@ function rescoreWithWeights(
   return sum;
 }
 
+function extractClassicFeatureRatio(
+  rec: SignalTelemetryRecord,
+  key: keyof ClassicFactorWeights
+): number | null {
+  const bd = rec.scoreBreakdown;
+  if (!bd) return null;
+  const nested = bd.classicParts || bd;
+  const v = nested?.[key];
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null;
+}
+
+function rescoreClassicWithWeights(
+  rec: SignalTelemetryRecord,
+  weights: ClassicFactorWeights
+): number {
+  let num = 0;
+  let den = 0;
+  for (const k of CLASSIC_WEIGHT_KEYS) {
+    const ratio = extractClassicFeatureRatio(rec, k);
+    if (ratio == null) continue;
+    num += ratio * weights[k];
+    den += weights[k];
+  }
+  return den > 0 ? (num / den) * 100 : rec.score;
+}
+
 export function evaluateWeightTuningProposal(
   records: SignalTelemetryRecord[],
   currentWeights?: Partial<EarlyEntryWeights> | null,
@@ -109,7 +264,8 @@ export function evaluateWeightTuningProposal(
         r.takenByUserOrAuto &&
         typeof r.netR === 'number' &&
         r.scoreBreakdown &&
-        Object.keys(r.scoreBreakdown).length >= 4
+        (typeof r.scoreBreakdown.zoneQuality === 'number' ||
+          typeof r.scoreBreakdown.structureShift === 'number')
     )
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
@@ -133,60 +289,90 @@ export function evaluateWeightTuningProposal(
     };
   }
 
-  // Split 60% train / 40% walk-forward holdout
+  // Time-ordered 60% train / 40% walk-forward holdout
   const splitIdx = Math.max(8, Math.floor(earlyClosed.length * 0.6));
   const train = earlyClosed.slice(0, splitIdx);
   const holdout = earlyClosed.slice(splitIdx);
 
-  const wins = train.filter((t) => (t.netR ?? 0) > 0);
-  const losses = train.filter((t) => (t.netR ?? 0) <= 0);
   const draft: EarlyEntryWeights = { ...cur };
   const reasons: string[] = [];
 
-  if (wins.length >= 3 && losses.length >= 3) {
-    const labels: Record<keyof EarlyEntryWeights, string> = {
-      zoneQuality: 'جودة المنطقة (OB/FVG)',
-      structureShift: 'تحول الهيكل (CHoCH/BOS)',
-      momentumVolume: 'الزخم والحجم',
-      liquidityConfirm: 'رادار السيولة والأوامر',
-      mtfAlignment: 'توافق الأطر و BTC',
-      stopRrQuality: 'جودة الوقف والعائد',
-    };
-    (Object.keys(COMP_MAX) as (keyof EarlyEntryWeights)[]).forEach((k) => {
-      const avgWin =
-        wins.reduce((s, x) => s + Number(x.scoreBreakdown?.[k] ?? 0) / COMP_MAX[k], 0) / wins.length;
-      const avgLoss =
-        losses.reduce((s, x) => s + Number(x.scoreBreakdown?.[k] ?? 0) / COMP_MAX[k], 0) / losses.length;
-      const edge = avgWin - avgLoss; // positive means winning trades scored higher on this factor
-      if (edge >= 0.08) {
-        const delta = Math.min(2.5, +(edge * 10).toFixed(1));
-        draft[k] = +(cur[k] + delta).toFixed(2);
-        reasons.push(`زيادة وزن «${labels[k]}» (+${delta}) لارتفاع تفريقه بين الصفقات الرابحة والخاسرة.`);
-      } else if (edge <= -0.08) {
-        const delta = Math.min(2.5, +(Math.abs(edge) * 10).toFixed(1));
-        draft[k] = Math.max(4, +(cur[k] - delta).toFixed(2));
-        reasons.push(`تخفيض وزن «${labels[k]}» (-${delta}) لضعف ارتباطه بجودة النتيجة.`);
+  const labels: Record<keyof EarlyEntryWeights, string> = {
+    zoneQuality: 'جودة المنطقة (OB/FVG)',
+    structureShift: 'تحول الهيكل (CHoCH/BOS)',
+    momentumVolume: 'الزخم والحجم',
+    liquidityConfirm: 'رادار السيولة والأوامر',
+    mtfAlignment: 'توافق الأطر و BTC',
+    stopRrQuality: 'جودة الوقف والعائد',
+  };
+
+  // L2-Regularized Ridge Gradient Step on Expectancy R
+  const lambda = 0.35;
+  const eta = 3.2;
+  (Object.keys(COMP_MAX) as (keyof EarlyEntryWeights)[]).forEach((k) => {
+    let weightedSum = 0;
+    let wCount = 0;
+    const xs: number[] = [];
+    const ys: number[] = [];
+
+    for (const r of train) {
+      const x = Math.max(0, Math.min(1, Number(r.scoreBreakdown?.[k] ?? 0) / COMP_MAX[k]));
+      const y = Math.max(-2.5, Math.min(3.5, r.netR ?? 0));
+      const modeW = resolveTelemetryMode(r) === 'LIVE' ? 1.4 : 1.0;
+      xs.push(x);
+      ys.push(y);
+      weightedSum += x * modeW;
+      wCount += modeW;
+    }
+
+    const xMean = wCount > 0 ? weightedSum / wCount : 0.5;
+    const yMean = ys.length > 0 ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
+
+    let cov = 0;
+    let varX = 0;
+    for (let idx = 0; idx < xs.length; idx++) {
+      const dx = xs[idx] - xMean;
+      cov += dx * (ys[idx] - yMean);
+      varX += dx * dx;
+    }
+
+    // Regularized ridge slope shrunk toward zero
+    const slope = cov / (varX + lambda * xs.length);
+    const priorAnchor = (cur[k] - DEFAULT_EARLY_WEIGHTS[k]) * 0.12;
+    const rawDelta = Math.max(-3.0, Math.min(3.0, eta * slope - priorAnchor));
+
+    if (Math.abs(rawDelta) >= 0.45) {
+      const nextVal = Math.max(4, Math.min(32, +(cur[k] + rawDelta).toFixed(2)));
+      draft[k] = nextVal;
+      if (rawDelta > 0) {
+        reasons.push(`تعزيز وزن «${labels[k]}» (+${rawDelta.toFixed(1)}) وفق انحدار Ridge المرتبط بعائد R.`);
+      } else {
+        reasons.push(`تقليص وزن «${labels[k]}» (${rawDelta.toFixed(1)}) لضعف أثره على توقع R.`);
       }
-    });
-  }
+    }
+  });
 
   const proposed = normalizeEarlyWeights(draft);
   if (reasons.length === 0) {
-    reasons.push('الأوزان الحالية متوازنة عبر العينة التدريبية ولا تتطلب تغييراً حاداً.');
+    reasons.push('الأوزان الحالية متوازنة عبر خوارزمية Ridge ولا تتطلب تغييراً حاداً.');
   }
 
-  // Walk-forward holdout validation: select top-half signals by score and compare PF
-  const evalPf = (list: SignalTelemetryRecord[], w: EarlyEntryWeights) => {
-    const scored = list.map((r) => ({ r, s: rescoreWithWeights(r, w) })).sort((a, b) => b.s - a.s);
+  // Walk-forward holdout validation: compare top 65% selected signals Profit Factor & Expectancy
+  const evalHoldout = (list: SignalTelemetryRecord[], w: EarlyEntryWeights) => {
+    const scored = list.map((r) => ({ r, s: rescoreEarlyWithWeights(r, w) })).sort((a, b) => b.s - a.s);
     const topHalf = scored.slice(0, Math.max(3, Math.ceil(scored.length * 0.65))).map((x) => x.r);
     const gw = topHalf.reduce((s, x) => s + Math.max(0, x.netR ?? 0), 0);
     const gl = topHalf.reduce((s, x) => s + Math.abs(Math.min(0, x.netR ?? 0)), 0);
-    return gl > 0 ? +(gw / gl).toFixed(2) : gw > 0 ? 3.0 : 1.0;
+    const pf = gl > 0 ? +(gw / gl).toFixed(2) : gw > 0 ? 3.0 : 1.0;
+    const exp = topHalf.length > 0 ? (gw - gl) / topHalf.length : 0;
+    return { pf, exp };
   };
 
-  const wfBase = holdout.length >= 4 ? evalPf(holdout, cur) : 1.0;
-  const wfProp = holdout.length >= 4 ? evalPf(holdout, proposed) : 1.0;
-  const walkForwardPassed = wfProp >= wfBase;
+  const wfBaseRes = holdout.length >= 4 ? evalHoldout(holdout, cur) : { pf: 1.0, exp: 0 };
+  const wfPropRes = holdout.length >= 4 ? evalHoldout(holdout, proposed) : { pf: 1.0, exp: 0 };
+  const walkForwardPassed =
+    wfPropRes.pf > wfBaseRes.pf ||
+    (wfPropRes.pf === wfBaseRes.pf && wfPropRes.exp >= wfBaseRes.exp);
 
   return {
     id: baseId,
@@ -198,19 +384,278 @@ export function evaluateWeightTuningProposal(
     proposedWeights: proposed,
     reasons,
     expectedImprovementNote: walkForwardPassed
-      ? `اجتاز التحقق الخلفي Out-of-Sample (PF ${wfBase} → ${wfProp}) مع الحفاظ الكامل على حدود المخاطرة.`
-      : `لم يتفوق التعديل في التحقق الخلفي (${wfBase} → ${wfProp}) — يُنصح بالإبقاء على الأوزان الحالية حتى تتجمع عينة أكبر.`,
-    walkForwardBaselinePF: wfBase,
-    walkForwardProposedPF: wfProp,
+      ? `اجتاز التحقق الخلفي Ridge Out-of-Sample (PF ${wfBaseRes.pf} → ${wfPropRes.pf}) مع الالتزام الكامل بحدود المخاطرة.`
+      : `لم يتفوق التعديل في التحقق الخلفي (${wfBaseRes.pf} → ${wfPropRes.pf}) — يُنصح بالإبقاء على الأوزان الحالية حتى تتجمع عينة أكبر.`,
+    walkForwardBaselinePF: wfBaseRes.pf,
+    walkForwardProposedPF: wfPropRes.pf,
     walkForwardPassed,
     status: 'PENDING',
   };
 }
 
+export function evaluateClassicWeightTuning(
+  records: SignalTelemetryRecord[],
+  currentWeights?: Partial<ClassicFactorWeights> | null,
+  minSamples = MIN_TUNING_SAMPLES
+) {
+  const cur = normalizeClassicWeights(currentWeights || DEFAULT_CLASSIC_WEIGHTS);
+  const classicClosed = records
+    .filter(
+      (r) =>
+        r.takenByUserOrAuto &&
+        typeof r.netR === 'number' &&
+        CLASSIC_WEIGHT_KEYS.some((k) => extractClassicFeatureRatio(r, k) !== null)
+    )
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+  if (classicClosed.length < minSamples) {
+    return {
+      sampleCount: classicClosed.length,
+      sufficientSample: false,
+      currentWeights: cur,
+      proposedWeights: cur,
+      reasons: [
+        `عينة التحليل الكلاسيكي (${classicClosed.length}/${minSamples}) قيد التجميع لتفعيل معايرة Ridge التلقائية.`,
+      ],
+      walkForwardBaselinePF: 1.0,
+      walkForwardProposedPF: 1.0,
+      walkForwardPassed: false,
+    };
+  }
+
+  const splitIdx = Math.max(8, Math.floor(classicClosed.length * 0.6));
+  const train = classicClosed.slice(0, splitIdx);
+  const holdout = classicClosed.slice(splitIdx);
+
+  const labels: Record<keyof ClassicFactorWeights, string> = {
+    htf: 'الإطار الأعلى HTF',
+    trend: 'الاتجاه Trend',
+    setup: 'الإعداد Setup',
+    mom: 'الزخم Momentum',
+    smc: 'الهيكل SMC',
+    loc: 'الموقع Location',
+    flow: 'رادار السيولة Flow',
+    deriv: 'المشتقات Derivatives',
+    book: 'دفتر الأوامر OrderBook',
+  };
+
+  const draft: ClassicFactorWeights = { ...cur };
+  const reasons: string[] = [];
+  const lambda = 0.4;
+  const eta = 2.6;
+
+  for (const k of CLASSIC_WEIGHT_KEYS) {
+    const pairs: { x: number; y: number }[] = [];
+    for (const r of train) {
+      const ratio = extractClassicFeatureRatio(r, k);
+      if (ratio == null) continue;
+      pairs.push({ x: ratio, y: Math.max(-2.5, Math.min(3.5, r.netR ?? 0)) });
+    }
+    if (pairs.length < 5) continue;
+
+    const xMean = pairs.reduce((s, p) => s + p.x, 0) / pairs.length;
+    const yMean = pairs.reduce((s, p) => s + p.y, 0) / pairs.length;
+    let cov = 0;
+    let varX = 0;
+    for (const p of pairs) {
+      const dx = p.x - xMean;
+      cov += dx * (p.y - yMean);
+      varX += dx * dx;
+    }
+    const slope = cov / (varX + lambda * pairs.length);
+    const delta = Math.max(-2.5, Math.min(2.5, eta * slope));
+    if (Math.abs(delta) >= 0.4) {
+      draft[k] = +(cur[k] + delta).toFixed(2);
+      reasons.push(
+        `${delta > 0 ? 'رفع' : 'خفض'} وزن «${labels[k]}» (${delta > 0 ? '+' : ''}${delta.toFixed(1)})`
+      );
+    }
+  }
+
+  const proposed = normalizeClassicWeights(draft);
+  if (!reasons.length) {
+    reasons.push('أوزان التحليل الكلاسيكي مستقرة إحصائياً عبر النوافذ الزمنية.');
+  }
+
+  const evalHoldout = (list: SignalTelemetryRecord[], w: ClassicFactorWeights) => {
+    const scored = list.map((r) => ({ r, s: rescoreClassicWithWeights(r, w) })).sort((a, b) => b.s - a.s);
+    const topHalf = scored.slice(0, Math.max(3, Math.ceil(scored.length * 0.65))).map((x) => x.r);
+    const gw = topHalf.reduce((s, x) => s + Math.max(0, x.netR ?? 0), 0);
+    const gl = topHalf.reduce((s, x) => s + Math.abs(Math.min(0, x.netR ?? 0)), 0);
+    return gl > 0 ? +(gw / gl).toFixed(2) : gw > 0 ? 3.0 : 1.0;
+  };
+
+  const wfBase = holdout.length >= 4 ? evalHoldout(holdout, cur) : 1.0;
+  const wfProp = holdout.length >= 4 ? evalHoldout(holdout, proposed) : 1.0;
+
+  return {
+    sampleCount: classicClosed.length,
+    sufficientSample: true,
+    currentWeights: cur,
+    proposedWeights: proposed,
+    reasons,
+    walkForwardBaselinePF: wfBase,
+    walkForwardProposedPF: wfProp,
+    walkForwardPassed: wfProp >= wfBase,
+  };
+}
+
+/**
+ * Builds the live AdaptiveIntelligenceProfile fed directly back into:
+ * 1) analyzer.ts / early-entry.ts (score calibration & factor weighting)
+ * 2) background-engine.ts (candidate priority ranking & sleeve sizing)
+ * 3) portfolio-guard.ts / live-engine.ts (drift/drawdown risk dampening)
+ */
+export function buildAdaptiveIntelligenceProfile(
+  records: SignalTelemetryRecord[],
+  currentEarlyWeights?: Partial<EarlyEntryWeights> | null,
+  currentClassicWeights?: Partial<ClassicFactorWeights> | null
+): AdaptiveIntelligenceProfile {
+  const orderedClosed = records
+    .filter((r) => r.takenByUserOrAuto && typeof r.netR === 'number')
+    .sort((a, b) => new Date(a.closedAt || a.createdAt).getTime() - new Date(b.closedAt || b.createdAt).getTime());
+
+  const paperList = records.filter((r) => resolveTelemetryMode(r) === 'PAPER');
+  const liveList = records.filter((r) => resolveTelemetryMode(r) === 'LIVE');
+  const paperBucket = computeBucketStats('PAPER', 'PAPER', paperList);
+  const liveBucket = computeBucketStats('LIVE', 'LIVE', liveList);
+
+  const lifetimeExpectancyR =
+    orderedClosed.length > 0
+      ? orderedClosed.reduce((s, r) => s + (r.netR ?? 0), 0) / orderedClosed.length
+      : 0;
+
+  const recentSlice = orderedClosed.slice(-12);
+  const recentExpectancyR =
+    recentSlice.length > 0
+      ? recentSlice.reduce((s, r) => s + (r.netR ?? 0), 0) / recentSlice.length
+      : 0;
+
+  // Recent peak-to-trough R drawdown & losing streak
+  let eqR = 0;
+  let peakR = 0;
+  let recentDrawdownR = 0;
+  for (const r of orderedClosed.slice(-20)) {
+    eqR += r.netR ?? 0;
+    if (eqR > peakR) peakR = eqR;
+    const dd = peakR - eqR;
+    if (dd > recentDrawdownR) recentDrawdownR = dd;
+  }
+
+  let lossStreak = 0;
+  for (let idx = orderedClosed.length - 1; idx >= 0; idx--) {
+    if ((orderedClosed[idx].netR ?? 0) <= 0) lossStreak += 1;
+    else break;
+  }
+
+  let riskMultiplier = 1.0;
+  let minScoreOffset = 0;
+  let driftAlert = false;
+  let driftReason = 'الأداء متزن — معامل المخاطرة القياسي 1.00x نشط.';
+
+  if (orderedClosed.length >= 6) {
+    const driftDecay = recentExpectancyR < -0.22 && (lifetimeExpectancyR > 0 || recentSlice.length >= 6);
+    if (recentDrawdownR >= 4.0 || lossStreak >= 4 || driftDecay) {
+      driftAlert = true;
+      const penalty = Math.min(0.45, recentDrawdownR * 0.06 + lossStreak * 0.05 + (driftDecay ? 0.12 : 0));
+      riskMultiplier = Math.max(0.55, +(1.0 - penalty).toFixed(2));
+      minScoreOffset = Math.min(5, Math.max(2, Math.round(recentDrawdownR * 0.6 + lossStreak * 0.5)));
+      driftReason = `انخفاض الكفاءة اللحظية (تراجع -${recentDrawdownR.toFixed(1)}R · سلسلة خسائر ${lossStreak}) — تم خفض المخاطرة إلى ${riskMultiplier}x ورفع عتبة الجودة +${minScoreOffset}`;
+    } else if (recentExpectancyR >= 0.35 && recentSlice.length >= 8 && lossStreak === 0) {
+      riskMultiplier = 1.08;
+      minScoreOffset = -1;
+      driftReason = `زخم نتائج إيجابي (+${recentExpectancyR.toFixed(2)}R حديثاً) — تعزيز الانتقائية بمرونة ${riskMultiplier}x`;
+    }
+  }
+
+  const groupMap = (pick: (r: SignalTelemetryRecord) => string, prior = 8) => {
+    const byKey = new Map<string, SignalTelemetryRecord[]>();
+    for (const r of orderedClosed) {
+      const k = pick(r);
+      if (!k) continue;
+      byKey.set(k, [...(byKey.get(k) || []), r]);
+    }
+    const res: Record<string, EmpiricalEdgeBucket> = {};
+    for (const [k, list] of byKey.entries()) {
+      res[k] = computeEmpiricalEdge(k, list, prior);
+    }
+    return res;
+  };
+
+  const earlyProp = evaluateWeightTuningProposal(records, currentEarlyWeights, MIN_TUNING_SAMPLES);
+  const classicProp = evaluateClassicWeightTuning(records, currentClassicWeights, MIN_TUNING_SAMPLES);
+
+  return {
+    riskMultiplier,
+    minScoreOffset,
+    driftAlert,
+    driftReason,
+    recentExpectancyR: +recentExpectancyR.toFixed(3),
+    lifetimeExpectancyR: +lifetimeExpectancyR.toFixed(3),
+    recentDrawdownR: +recentDrawdownR.toFixed(2),
+    sampleCount: orderedClosed.length,
+    symbolEdges: groupMap((r) => r.symbol, 8),
+    regimeEdges: groupMap((r) => r.regime, 10),
+    timeframeEdges: groupMap((r) => r.timeframe, 10),
+    earlyWeights:
+      earlyProp.sufficientSample && earlyProp.walkForwardPassed
+        ? earlyProp.proposedWeights
+        : normalizeEarlyWeights(currentEarlyWeights || DEFAULT_EARLY_WEIGHTS),
+    classicWeights:
+      classicProp.sufficientSample && classicProp.walkForwardPassed
+        ? classicProp.proposedWeights
+        : normalizeClassicWeights(currentClassicWeights || DEFAULT_CLASSIC_WEIGHTS),
+    byMode: {
+      paper: {
+        count: paperBucket.count,
+        closed: paperBucket.closedCount,
+        winRate: paperBucket.winRate,
+        expectancyR: paperBucket.expectancyR,
+      },
+      live: {
+        count: liveBucket.count,
+        closed: liveBucket.closedCount,
+        winRate: liveBucket.winRate,
+        expectancyR: liveBucket.expectancyR,
+      },
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Combines signal score, R:R quality, liquidity orderflow confirmation, and Bayesian empirical edge
+ * to rank multiple concurrent candidates consistently across server & client.
+ */
+export function computeCandidatePriority(
+  ev: SignalEvaluation,
+  symbol?: string,
+  adaptive?: AdaptiveIntelligenceProfile | null
+): number {
+  let priority = ev.score || 0;
+  const rr1 = ev.plan?.rr1 ?? 0;
+  priority += Math.min(8, Math.max(0, rr1 - 1) * 4);
+  if (ev.orderFlow?.verdict === 'CONFIRMED' || ev.orderFlow?.verdict === 'ABSORPTION') {
+    priority += 3;
+  } else if (ev.orderFlow?.verdict === 'COUNTER_FLOW') {
+    priority -= 6;
+  }
+  if (adaptive) {
+    const symEdge = symbol ? adaptive.symbolEdges[symbol] : undefined;
+    const regEdge = ev.regime?.type ? adaptive.regimeEdges[ev.regime.type] : undefined;
+    const tfEdge = ev.tf?.trigger ? adaptive.timeframeEdges[ev.tf.trigger] : undefined;
+    priority += (symEdge?.scoreOffset || 0) * 1.1;
+    priority += (regEdge?.scoreOffset || 0) * 0.9;
+    priority += (tfEdge?.scoreOffset || 0) * 0.6;
+  }
+  return +priority.toFixed(2);
+}
+
 export function buildStrategyPerformanceReport(
   records: SignalTelemetryRecord[],
   currentWeights?: Partial<EarlyEntryWeights> | null,
-  minSamples = MIN_TUNING_SAMPLES
+  minSamples = MIN_TUNING_SAMPLES,
+  currentClassicWeights?: Partial<ClassicFactorWeights> | null
 ): StrategyPerformanceReport {
   const taken = records.filter((r) => r.takenByUserOrAuto);
   const closed = taken.filter((r) => typeof r.netR === 'number');
@@ -218,6 +663,8 @@ export function buildStrategyPerformanceReport(
 
   const earlyItems = records.filter((r) => r.entryKind === 'EARLY_ENTRY');
   const confItems = records.filter((r) => r.entryKind === 'CONFIRMED_ENTRY');
+  const paperItems = records.filter((r) => resolveTelemetryMode(r) === 'PAPER');
+  const liveItems = records.filter((r) => resolveTelemetryMode(r) === 'LIVE');
 
   const strategyMap = new Map<string, SignalTelemetryRecord[]>();
   const tfMap = new Map<string, SignalTelemetryRecord[]>();
@@ -247,7 +694,6 @@ export function buildStrategyPerformanceReport(
   const byTimeframe = [...tfMap.entries()].map(([k, list]) => computeBucketStats(k, k, list));
   const byRegime = [...regimeMap.entries()].map(([k, list]) => computeBucketStats(k, k, list));
 
-  // Loss causes
   const losing = closed.filter((r) => (r.netR ?? 0) <= 0);
   const causeCounts = new Map<string, number>();
   for (const l of losing) {
@@ -266,7 +712,6 @@ export function buildStrategyPerformanceReport(
     }))
     .sort((a, b) => b.count - a.count);
 
-  // Score calibration buckets
   const ranges = [
     { label: '60-69', lo: 0, hi: 69.9 },
     { label: '70-79', lo: 70, hi: 79.9 },
@@ -285,6 +730,9 @@ export function buildStrategyPerformanceReport(
   });
 
   const missed = records.filter((r) => r.missedOpportunity || r.outcome === 'EXPIRED' || r.outcome === 'MISSED');
+  const proposal = evaluateWeightTuningProposal(records, currentWeights, minSamples);
+  const classicProposal = evaluateClassicWeightTuning(records, currentClassicWeights, minSamples);
+  const adaptiveProfile = buildAdaptiveIntelligenceProfile(records, currentWeights, currentClassicWeights);
 
   return {
     totalSignals: records.length,
@@ -300,11 +748,17 @@ export function buildStrategyPerformanceReport(
       early: computeBucketStats('EARLY_ENTRY', 'الدخول المبكر (EARLY)', earlyItems),
       confirmed: computeBucketStats('CONFIRMED_ENTRY', 'الدخول المؤكد (CONFIRMED)', confItems),
     },
+    byMode: {
+      paper: computeBucketStats('PAPER', 'التداول التجريبي (PAPER)', paperItems),
+      live: computeBucketStats('LIVE', 'التداول الحقيقي (LIVE)', liveItems),
+    },
     byStrategy,
     byTimeframe,
     byRegime,
     lossCauses,
     scoreCalibration,
-    proposal: evaluateWeightTuningProposal(records, currentWeights, minSamples),
+    proposal,
+    classicProposal,
+    adaptiveProfile,
   };
 }

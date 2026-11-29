@@ -1,21 +1,40 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bot,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   Languages,
   Lock,
+  Send,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ResolvedAccessState } from '@/backend/server/subscription-service';
+import type { PublicTelegramActivationConfig } from '../../shared/cx-engine/types';
 
 interface ActivationGateProps {
   access: ResolvedAccessState | null;
   onActivated: () => Promise<void>;
+  telegramActivation?: PublicTelegramActivationConfig | null;
+}
+
+function getSafeTelegramHref(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:' && (host === 't.me' || host === 'www.t.me' || host === 'telegram.me')) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function getOrCreateDeviceId(): string {
@@ -33,14 +52,34 @@ function getOrCreateDeviceId(): string {
   }
 }
 
-export default function ActivationGate({ access, onActivated }: ActivationGateProps) {
-  const [lang, setLang] = useState<'ar' | 'en'>('ar');
+export default function ActivationGate({ access, onActivated, telegramActivation }: ActivationGateProps) {
+  const [lang, setLang] = useState<'ar' | 'en'>('en');
   const [code, setCode] = useState('');
   const [displayName, setDisplayName] = useState(access?.profile?.displayName || '');
   const [email, setEmail] = useState(access?.profile?.email || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [fetchedTg, setFetchedTg] = useState<PublicTelegramActivationConfig | null>(null);
+
+  useEffect(() => {
+    if (telegramActivation) return;
+    let active = true;
+    fetch('/api/activation?public=1')
+      .then((r) => r.json())
+      .then((j) => {
+        if (active && j?.ok && j.telegramActivation) {
+          setFetchedTg(j.telegramActivation);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [telegramActivation]);
+
+  const tgConfig = telegramActivation || fetchedTg;
+  const safeTelegramUrl = tgConfig?.enabled ? getSafeTelegramHref(tgConfig.resolvedUrl) : null;
 
   const isEn = lang === 'en';
   const reason = access?.gateReason || 'NO_SUBSCRIPTION';
@@ -140,7 +179,7 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
             title="Language"
           >
             <Languages size={14} />
-            <span>{isEn ? 'عربي' : 'EN'}</span>
+            <span>{isEn ? 'AR' : 'EN'}</span>
           </button>
         </div>
 
@@ -295,6 +334,52 @@ export default function ActivationGate({ access, onActivated }: ActivationGatePr
             </span>
           </button>
         </form>
+
+        {safeTelegramUrl && tgConfig && (
+          <div
+            className="card"
+            style={{
+              marginTop: 14,
+              marginBottom: 0,
+              padding: 12,
+              background: 'linear-gradient(135deg, rgba(0, 148, 255, 0.14), rgba(0, 229, 255, 0.08))',
+              borderColor: 'rgba(0, 229, 255, 0.44)',
+            }}
+          >
+            <div className="row sb wrap" style={{ gap: 8, marginBottom: 8 }}>
+              <div className="row" style={{ gap: 7 }}>
+                <Bot size={16} style={{ color: 'var(--cyan)' }} />
+                <strong style={{ fontSize: 12.5, color: '#eef6ff' }}>
+                  {isEn ? 'Official Activation Bot' : 'بوت التفعيل الرسمي'}
+                </strong>
+              </div>
+              {tgConfig.botUsername && (
+                <span className="b b-good mono" style={{ fontSize: 11 }}>
+                  @{tgConfig.botUsername}
+                </span>
+              )}
+            </div>
+            <p className="hint" style={{ fontSize: 11.5, margin: '0 0 10px' }}>
+              {isEn ? tgConfig.helperTextEn : tgConfig.helperTextAr}
+            </p>
+            <a
+              href={safeTelegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn green"
+              style={{ width: '100%', textDecoration: 'none' }}
+            >
+              <Send size={15} />
+              <span>{isEn ? tgConfig.buttonLabelEn : tgConfig.buttonLabelAr}</span>
+              <ExternalLink size={13} />
+            </a>
+            {tgConfig.supportHandle && (
+              <div className="hint mono" style={{ marginTop: 8, fontSize: 11, textAlign: 'center' }}>
+                {isEn ? `Support: @${tgConfig.supportHandle}` : `الدعم الفني: @${tgConfig.supportHandle}`}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="sep" style={{ marginTop: 18 }} />
         <div className="row sb wrap" style={{ gap: 8 }}>

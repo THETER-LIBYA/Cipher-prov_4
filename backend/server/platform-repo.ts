@@ -16,8 +16,10 @@ import {
   type LivePositionStatus,
   type LiveTradingSettings,
   type PaymentRecord,
+  type PublicTelegramActivationConfig,
   type SubscriptionPlan,
   type SubscriptionRecord,
+  type TelegramActivationConfig,
   type UserProfile,
 } from '../../shared/cx-engine/types';
 import { decryptSecret, encryptSecret, maskApiKey, needsKeyRotationReencrypt } from './crypto-vault';
@@ -41,6 +43,7 @@ interface PlatformLocalStore {
   liveOrders: LiveOrderRecord[];
   payments: PaymentRecord[];
   auditLogs: AuditLogEntry[];
+  telegramActivation?: TelegramActivationConfig;
 }
 
 const DATA_DIR =
@@ -239,6 +242,9 @@ function loadLocalPlatform(): PlatformLocalStore {
         liveOrders: parsed.liveOrders || [],
         payments: parsed.payments || [],
         auditLogs: parsed.auditLogs || [],
+        telegramActivation: parsed.telegramActivation
+          ? sanitizeTelegramActivationConfig(parsed.telegramActivation, { strict: false })
+          : undefined,
       };
     }
   } catch {
@@ -1326,6 +1332,19 @@ export const platformRepo = {
     return entries[0] || null;
   },
 
+  async listAllLiveSnapshots(): Promise<LiveAccountSnapshot[]> {
+    const sb = await canUseSupabaseV4();
+    if (sb) {
+      const { data, error } = await sb
+        .from('cx_live_account_snapshots')
+        .select('*')
+        .order('last_sync_at', { ascending: false })
+        .limit(1000);
+      if (!error && data) return data.map(mapLiveSnapshotRow);
+    }
+    return Object.values(getLocal().liveSnapshots).sort((a, b) => (a.lastSyncAt < b.lastSyncAt ? 1 : -1));
+  },
+
   async listLivePositions(userId?: string): Promise<LivePositionRecord[]> {
     const sb = await canUseSupabaseV4();
     if (sb) {
@@ -1720,4 +1739,188 @@ export const platformRepo = {
       })
       .slice(0, limit);
   },
+
+  // ---------------- Platform Telegram Activation Config ----------------
+  async getTelegramActivationConfig(): Promise<TelegramActivationConfig> {
+    const sb = await canUseSupabaseV4();
+    if (sb) {
+      const { data, error } = await sb
+        .from('cx_audit_logs')
+        .select('meta_json, created_at, actor_user_id')
+        .eq('action', 'ADMIN_TELEGRAM_BOT_UPDATED')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (!error && data && data[0]?.meta_json?.config) {
+        const cfg = sanitizeTelegramActivationConfig(data[0].meta_json.config, { strict: false });
+        const store = getLocal();
+        store.telegramActivation = cfg;
+        saveLocalPlatform(store);
+        return cfg;
+      }
+    }
+    const local = getLocal().telegramActivation;
+    return sanitizeTelegramActivationConfig(local || DEFAULT_TELEGRAM_ACTIVATION_CONFIG, { strict: false });
+  },
+
+  async saveTelegramActivationConfig(
+    input: Partial<TelegramActivationConfig>,
+    actorUserId: string
+  ): Promise<TelegramActivationConfig> {
+    const existing = await this.getTelegramActivationConfig();
+    const merged: Partial<TelegramActivationConfig> = {
+      ...existing,
+      ...input,
+      updatedAt: new Date().toISOString(),
+      updatedBy: actorUserId,
+    };
+    const next = sanitizeTelegramActivationConfig(merged, { strict: true });
+
+    const store = getLocal();
+    store.telegramActivation = next;
+    saveLocalPlatform(store);
+
+    await this.appendAuditLog({
+      actorUserId,
+      actorRole: 'admin',
+      action: 'ADMIN_TELEGRAM_BOT_UPDATED',
+      targetType: 'platform_settings',
+      targetId: 'telegram_activation',
+      outcome: 'SUCCESS',
+      reason: next.enabled
+        ? `Enabled Telegram activation bot (${next.botUsername ? '@' + next.botUsername : next.botUrl})`
+        : 'Disabled Telegram activation bot button',
+      meta: { config: next },
+    });
+
+    return next;
+  },
 };
+
+export const DEFAULT_TELEGRAM_ACTIVATION_CONFIG: TelegramActivationConfig = {
+  enabled: false,
+  botUsername: '',
+  botUrl: '',
+  startParam: 'activate',
+  buttonLabelEn: 'Get Activation Code via Telegram Bot',
+  buttonLabelAr: 'الحصول على كود التفعيل عبر بوت تيليجرام',
+  helperTextEn: 'Open our official Telegram bot to request or purchase an activation key.',
+  helperTextAr: 'افتح بوت تيليجرام الرسمي لطلب أو شراء كود التفعيل.',
+  supportHandle: '',
+  updatedAt: new Date(0).toISOString(),
+  updatedBy: null,
+};
+
+const ALLOWED_TELEGRAM_HOSTS = new Set(['t.me', 'www.t.me', 'telegram.me']);
+
+export function sanitizeTelegramBotUrl(raw: unknown, strict = false): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(s);
+  } catch {
+    if (strict) throw new Error('Invalid Telegram bot URL format. Use https://t.me/YourBot');
+    return '';
+  }
+  if (parsed.protocol !== 'https:' || !ALLOWED_TELEGRAM_HOSTS.has(parsed.hostname.toLowerCase())) {
+    if (strict) {
+      throw new Error('Telegram Bot URL must use https://t.me/... or https://telegram.me/...');
+    }
+    return '';
+  }
+  if (parsed.username || parsed.password) {
+    if (strict) throw new Error('Telegram Bot URL must not contain embedded credentials');
+    return '';
+  }
+  parsed.hash = '';
+  return parsed.toString();
+}
+
+export function sanitizeTelegramUsername(raw: unknown, strict = false): string {
+  const cleaned = String(raw || '').trim().replace(/^@+/, '');
+  if (!cleaned) return '';
+  if (!/^[a-zA-Z0-9_]{3,64}$/.test(cleaned)) {
+    if (strict) {
+      throw new Error('Bot username must be 3-64 characters using letters, numbers, or underscores only');
+    }
+    return '';
+  }
+  return cleaned;
+}
+
+export function sanitizeTelegramStartParam(raw: unknown, strict = false): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(cleaned)) {
+    if (strict) {
+      throw new Error('Start parameter must be 1-64 characters using letters, numbers, underscores, or hyphens');
+    }
+    return '';
+  }
+  return cleaned;
+}
+
+function clampText(raw: unknown, fallback: string, maxLen = 180): string {
+  const cleaned = String(raw ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!cleaned) return fallback;
+  return cleaned.slice(0, maxLen);
+}
+
+export function sanitizeTelegramActivationConfig(
+  input: Partial<TelegramActivationConfig> | undefined | null,
+  opts?: { strict?: boolean }
+): TelegramActivationConfig {
+  const strict = Boolean(opts?.strict);
+  const src = input || {};
+  const enabled = Boolean(src.enabled);
+  const botUsername = sanitizeTelegramUsername(src.botUsername, strict);
+  const botUrl = sanitizeTelegramBotUrl(src.botUrl, strict);
+  const startParam = sanitizeTelegramStartParam(src.startParam, strict);
+  const supportHandle = String(src.supportHandle || '').trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64);
+
+  if (strict && enabled && !botUsername && !botUrl) {
+    throw new Error('Provide either a valid Telegram Bot Username or https://t.me/ URL before enabling');
+  }
+
+  return {
+    enabled,
+    botUsername,
+    botUrl,
+    startParam,
+    buttonLabelEn: clampText(src.buttonLabelEn, DEFAULT_TELEGRAM_ACTIVATION_CONFIG.buttonLabelEn, 80),
+    buttonLabelAr: clampText(src.buttonLabelAr, DEFAULT_TELEGRAM_ACTIVATION_CONFIG.buttonLabelAr, 80),
+    helperTextEn: clampText(src.helperTextEn, DEFAULT_TELEGRAM_ACTIVATION_CONFIG.helperTextEn, 220),
+    helperTextAr: clampText(src.helperTextAr, DEFAULT_TELEGRAM_ACTIVATION_CONFIG.helperTextAr, 220),
+    supportHandle,
+    updatedAt: typeof src.updatedAt === 'string' && src.updatedAt ? src.updatedAt : new Date().toISOString(),
+    updatedBy: src.updatedBy ?? null,
+  };
+}
+
+export function buildPublicTelegramActivation(cfg: TelegramActivationConfig): PublicTelegramActivationConfig {
+  const safeCfg = sanitizeTelegramActivationConfig(cfg, { strict: false });
+  let resolvedUrl: string | null = null;
+  if (safeCfg.enabled) {
+    if (safeCfg.botUrl) {
+      try {
+        const u = new URL(safeCfg.botUrl);
+        if (safeCfg.startParam && !u.searchParams.has('start') && !u.pathname.startsWith('/+')) {
+          u.searchParams.set('start', safeCfg.startParam);
+        }
+        resolvedUrl = sanitizeTelegramBotUrl(u.toString(), false) || null;
+      } catch {
+        resolvedUrl = null;
+      }
+    } else if (safeCfg.botUsername) {
+      const base = `https://t.me/${safeCfg.botUsername}`;
+      resolvedUrl = safeCfg.startParam
+        ? `${base}?start=${encodeURIComponent(safeCfg.startParam)}`
+        : base;
+    }
+  }
+  return {
+    ...safeCfg,
+    resolvedUrl,
+  };
+}
+

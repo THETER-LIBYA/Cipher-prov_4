@@ -3,9 +3,15 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import fs from 'fs';
 import path from 'path';
 import { DEFAULT_EARLY_WEIGHTS, normalizeEarlyWeights } from '../../shared/cx-engine/early-entry';
+import {
+  DEFAULT_CLASSIC_WEIGHTS,
+  normalizeClassicWeights,
+  resolveTelemetryMode,
+} from '../../shared/cx-engine/analytics';
 import type {
   AppNotification,
   BotSettings,
+  ClassicFactorWeights,
   EarlyEntryWeights,
   EngineLogEntry,
   PaperPosition,
@@ -121,6 +127,7 @@ export const defaultBotSettings = (userId: string): BotSettings => ({
   allowReentry: true,
   reentryCooldownBars: 6,
   trailingStopEnabled: true,
+  liquidityRadarGate: true,
   filterFlags: {
     useFvg: true,
     useOb: true,
@@ -128,6 +135,7 @@ export const defaultBotSettings = (userId: string): BotSettings => ({
     useMomentum: true,
     useOrderFlow: true,
     btcShockBlock: true,
+    liquidityRadarGate: true,
   },
   notifyPrefs: {
     browser: true,
@@ -139,6 +147,7 @@ export const defaultBotSettings = (userId: string): BotSettings => ({
     onError: true,
   },
   earlyWeights: { ...DEFAULT_EARLY_WEIGHTS },
+  classicWeights: { ...DEFAULT_CLASSIC_WEIGHTS },
   smartProfitShield: true,
   smartTakeProfitEnabled: true,
   smartTakeProfitMinR: 0.6,
@@ -435,9 +444,37 @@ const mapSettingsRow = (r: any, localFallback?: BotSettings): BotSettings => {
       r.trailing_stop_enabled != null
         ? Boolean(r.trailing_stop_enabled)
         : (localFallback?.trailingStopEnabled ?? true),
-    filterFlags: r.filter_flags_json || localFallback?.filterFlags || defaultBotSettings(r.user_id).filterFlags,
+    liquidityRadarGate: (() => {
+      const raw = (r.filter_flags_json && typeof r.filter_flags_json === 'object') ? r.filter_flags_json : {};
+      if (typeof raw.__liquidityRadarGate === 'boolean') return raw.__liquidityRadarGate;
+      if (typeof raw.liquidityRadarGate === 'boolean') return raw.liquidityRadarGate;
+      return localFallback?.liquidityRadarGate ?? true;
+    })(),
+    filterFlags: (() => {
+      const defaults = defaultBotSettings(r.user_id).filterFlags;
+      const raw = (r.filter_flags_json && typeof r.filter_flags_json === 'object') ? r.filter_flags_json : {};
+      const { __liquidityRadarGate, __classicWeights, ...cleanRaw } = raw;
+      const radar =
+        typeof __liquidityRadarGate === 'boolean'
+          ? __liquidityRadarGate
+          : typeof cleanRaw.liquidityRadarGate === 'boolean'
+            ? cleanRaw.liquidityRadarGate
+            : (localFallback?.liquidityRadarGate ?? true);
+      return {
+        ...defaults,
+        ...(localFallback?.filterFlags || {}),
+        ...cleanRaw,
+        liquidityRadarGate: radar,
+      };
+    })(),
     notifyPrefs: r.notify_prefs_json || localFallback?.notifyPrefs || defaultBotSettings(r.user_id).notifyPrefs,
     earlyWeights: normalizeEarlyWeights(r.early_weights_json || localFallback?.earlyWeights || DEFAULT_EARLY_WEIGHTS),
+    classicWeights: (() => {
+      const raw = (r.filter_flags_json && typeof r.filter_flags_json === 'object') ? r.filter_flags_json : {};
+      return normalizeClassicWeights(
+        raw.__classicWeights || localFallback?.classicWeights || DEFAULT_CLASSIC_WEIGHTS
+      );
+    })(),
     smartProfitShield:
       r.smart_profit_shield != null
         ? Boolean(r.smart_profit_shield)
@@ -1158,6 +1195,28 @@ export const repo = {
   async saveBotSettings(s: BotSettings): Promise<BotSettings> {
     assertUserId(s.userId);
     s.updatedAt = new Date().toISOString();
+    const radar =
+      typeof s.liquidityRadarGate === 'boolean'
+        ? s.liquidityRadarGate
+        : typeof s.filterFlags?.liquidityRadarGate === 'boolean'
+          ? s.filterFlags.liquidityRadarGate
+          : true;
+    s.liquidityRadarGate = radar;
+    const defFlags = defaultBotSettings(s.userId).filterFlags!;
+    const rawFlags: Partial<NonNullable<BotSettings['filterFlags']>> = s.filterFlags || {};
+    const cleanFlags: NonNullable<BotSettings['filterFlags']> = {
+      useFvg: rawFlags.useFvg ?? defFlags.useFvg,
+      useOb: rawFlags.useOb ?? defFlags.useOb,
+      useChochBos: rawFlags.useChochBos ?? defFlags.useChochBos,
+      useMomentum: rawFlags.useMomentum ?? defFlags.useMomentum,
+      useOrderFlow: rawFlags.useOrderFlow ?? defFlags.useOrderFlow,
+      btcShockBlock: rawFlags.btcShockBlock ?? defFlags.btcShockBlock,
+      liquidityRadarGate: radar,
+    };
+    s.filterFlags = cleanFlags;
+    s.classicWeights = normalizeClassicWeights(s.classicWeights || DEFAULT_CLASSIC_WEIGHTS);
+    s.earlyWeights = normalizeEarlyWeights(s.earlyWeights || DEFAULT_EARLY_WEIGHTS);
+
     // Synchronize executionMode and autoTradeEnabled strictly
     if (s.executionMode === 'AUTO' || s.executionMode === 'MANUAL') {
       s.autoTradeEnabled = s.executionMode === 'AUTO';
@@ -1202,7 +1261,11 @@ export const repo = {
         allow_reentry: s.allowReentry !== false,
         reentry_cooldown_bars: s.reentryCooldownBars ?? 6,
         trailing_stop_enabled: s.trailingStopEnabled !== false,
-        filter_flags_json: s.filterFlags || defaultBotSettings(s.userId).filterFlags,
+        filter_flags_json: {
+          ...cleanFlags,
+          __liquidityRadarGate: radar,
+          __classicWeights: s.classicWeights,
+        },
         notify_prefs_json: s.notifyPrefs || defaultBotSettings(s.userId).notifyPrefs,
         early_weights_json: s.earlyWeights || DEFAULT_EARLY_WEIGHTS,
         smart_profit_shield: s.smartProfitShield !== false,
@@ -1244,6 +1307,49 @@ export const repo = {
     store.settings[s.userId] = s;
     saveLocalStore(store);
     return s;
+  },
+
+  async listAllWallets(): Promise<PaperWallet[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb.from('cx_paper_wallets').select('*').limit(1000);
+      if (assertSupabaseOk('listAllWallets', error) && data) {
+        const localWallets = getLocal().wallets;
+        return data.map((r: any) => mapWalletRow(r, localWallets[String(r.user_id)]));
+      }
+    }
+    return Object.values(getLocal().wallets);
+  },
+
+  async listAllTrades(includeArchived = false, limit = 1500): Promise<PaperPosition[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('cx_paper_trades')
+        .select('*')
+        .order('opened_at', { ascending: false })
+        .limit(limit);
+      if (assertSupabaseOk('listAllTrades', error) && data) {
+        const mapped = data.map(mapTradeRow);
+        return includeArchived ? mapped : mapped.filter((t) => !t.archivedAt);
+      }
+    }
+    const local = getLocal()
+      .trades.filter((t) => (includeArchived ? true : !t.archivedAt))
+      .sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1));
+    return local.slice(0, limit);
+  },
+
+  async listAllBotSettings(): Promise<BotSettings[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb.from('cx_bot_settings').select('*').limit(1000);
+      if (assertSupabaseOk('listAllBotSettings', error) && data) {
+        const localSettings = getLocal().settings;
+        return data.map((r: any) => mapSettingsRow(r, localSettings[String(r.user_id)]));
+      }
+    }
+    return Object.values(getLocal().settings);
   },
 
   async addNotification(n: AppNotification): Promise<void> {
@@ -1996,53 +2102,67 @@ export const repo = {
   // ---------- Signal Analytics & Adaptive Strategy Weights ----------
   async upsertSignalAnalytics(rec: SignalTelemetryRecord): Promise<void> {
     assertUserId(rec.userId);
+    const modeResolved = resolveTelemetryMode(rec);
+    const normalizedRec: SignalTelemetryRecord = {
+      ...rec,
+      tradingMode: modeResolved,
+    };
+    const packedBreakdown: Record<string, any> = {
+      ...(rec.scoreBreakdown || {}),
+      __meta: {
+        ...((rec.scoreBreakdown as any)?.__meta || {}),
+        tradingMode: modeResolved,
+      },
+    };
     const sb = getSupabaseAdmin();
     if (sb) {
       const { error } = await sb.from('cx_signal_analytics').upsert({
-        id: rec.id,
-        user_id: rec.userId,
-        symbol: rec.symbol,
-        side: rec.side,
-        strategy_mode: rec.strategyMode,
-        entry_kind: rec.entryKind,
-        entry_status: rec.entryStatus,
-        timeframe: rec.timeframe,
-        regime: rec.regime,
-        score: rec.score,
-        raw_score: rec.rawScore,
-        signal_price: rec.signalPrice,
-        entry_price: rec.entryPrice,
-        fill_price: rec.fillPrice ?? null,
-        distance_moved_pct: rec.distanceMovedPct,
-        delay_ms: rec.delayMs ?? null,
-        still_valid: rec.stillValid,
-        early_reason: rec.earlyReason,
-        confirm_factors_json: rec.confirmFactors || [],
-        missing_confirmations_json: rec.missingConfirmations || [],
-        score_breakdown_json: rec.scoreBreakdown || {},
-        taken_by_user_or_auto: rec.takenByUserOrAuto,
-        position_id: rec.positionId ?? null,
-        outcome: rec.outcome ?? null,
-        close_reason: rec.closeReason ?? null,
-        net_r: rec.netR ?? null,
-        net_pnl_usdt: rec.netPnlUsdt ?? null,
-        mfe_r: rec.mfeR ?? null,
-        mae_r: rec.maeR ?? null,
-        tp1_hit: Boolean(rec.tp1Hit),
-        tp2_hit: Boolean(rec.tp2Hit),
-        tp3_hit: Boolean(rec.tp3Hit),
-        was_late_entry: Boolean(rec.wasLateEntry),
-        missed_opportunity: Boolean(rec.missedOpportunity),
-        simulation_run_id: rec.simulationRunId ?? null,
-        created_at: rec.createdAt,
-        closed_at: rec.closedAt ?? null,
+        id: normalizedRec.id,
+        user_id: normalizedRec.userId,
+        symbol: normalizedRec.symbol,
+        side: normalizedRec.side,
+        strategy_mode: normalizedRec.strategyMode,
+        entry_kind: normalizedRec.entryKind,
+        entry_status: normalizedRec.entryStatus,
+        timeframe: normalizedRec.timeframe,
+        regime: normalizedRec.regime,
+        score: normalizedRec.score,
+        raw_score: normalizedRec.rawScore,
+        signal_price: normalizedRec.signalPrice,
+        entry_price: normalizedRec.entryPrice,
+        fill_price: normalizedRec.fillPrice ?? null,
+        distance_moved_pct: normalizedRec.distanceMovedPct,
+        delay_ms: normalizedRec.delayMs ?? null,
+        still_valid: normalizedRec.stillValid,
+        early_reason: normalizedRec.earlyReason,
+        confirm_factors_json: normalizedRec.confirmFactors || [],
+        missing_confirmations_json: normalizedRec.missingConfirmations || [],
+        score_breakdown_json: packedBreakdown,
+        taken_by_user_or_auto: normalizedRec.takenByUserOrAuto,
+        position_id: normalizedRec.positionId ?? null,
+        outcome: normalizedRec.outcome ?? null,
+        close_reason: normalizedRec.closeReason ?? null,
+        net_r: normalizedRec.netR ?? null,
+        net_pnl_usdt: normalizedRec.netPnlUsdt ?? null,
+        mfe_r: normalizedRec.mfeR ?? null,
+        mae_r: normalizedRec.maeR ?? null,
+        tp1_hit: Boolean(normalizedRec.tp1Hit),
+        tp2_hit: Boolean(normalizedRec.tp2Hit),
+        tp3_hit: Boolean(normalizedRec.tp3Hit),
+        was_late_entry: Boolean(normalizedRec.wasLateEntry),
+        missed_opportunity: Boolean(normalizedRec.missedOpportunity),
+        simulation_run_id: normalizedRec.simulationRunId ?? null,
+        created_at: normalizedRec.createdAt,
+        closed_at: normalizedRec.closedAt ?? null,
       });
       assertSupabaseOk('upsertSignalAnalytics', error);
     }
     const store = getLocal();
-    const idx = store.signalAnalytics.findIndex((x) => x.id === rec.id || (rec.positionId && x.positionId === rec.positionId));
-    if (idx >= 0) store.signalAnalytics[idx] = { ...store.signalAnalytics[idx], ...rec };
-    else store.signalAnalytics.unshift(rec);
+    const idx = store.signalAnalytics.findIndex(
+      (x) => x.id === normalizedRec.id || (normalizedRec.positionId && x.positionId === normalizedRec.positionId)
+    );
+    if (idx >= 0) store.signalAnalytics[idx] = { ...store.signalAnalytics[idx], ...normalizedRec };
+    else store.signalAnalytics.unshift(normalizedRec);
     if (store.signalAnalytics.length > 600) store.signalAnalytics.length = 600;
     saveLocalStore(store);
   },
@@ -2058,48 +2178,58 @@ export const repo = {
         .order('created_at', { ascending: false })
         .limit(limit);
       if (assertSupabaseOk('getSignalAnalytics', error) && data) {
-        return data.map((r: any) => ({
-          id: r.id,
-          userId: r.user_id,
-          symbol: r.symbol,
-          side: r.side,
-          strategyMode: r.strategy_mode,
-          entryKind: r.entry_kind,
-          entryStatus: r.entry_status,
-          timeframe: r.timeframe,
-          regime: r.regime,
-          score: Number(r.score),
-          rawScore: Number(r.raw_score),
-          signalPrice: Number(r.signal_price),
-          entryPrice: Number(r.entry_price),
-          fillPrice: r.fill_price != null ? Number(r.fill_price) : null,
-          distanceMovedPct: Number(r.distance_moved_pct || 0),
-          delayMs: r.delay_ms != null ? Number(r.delay_ms) : null,
-          stillValid: Boolean(r.still_valid),
-          earlyReason: r.early_reason || '',
-          confirmFactors: Array.isArray(r.confirm_factors_json) ? r.confirm_factors_json : [],
-          missingConfirmations: Array.isArray(r.missing_confirmations_json) ? r.missing_confirmations_json : [],
-          scoreBreakdown: r.score_breakdown_json || {},
-          takenByUserOrAuto: Boolean(r.taken_by_user_or_auto),
-          positionId: r.position_id ?? null,
-          outcome: r.outcome ?? null,
-          closeReason: r.close_reason ?? null,
-          netR: r.net_r != null ? Number(r.net_r) : null,
-          netPnlUsdt: r.net_pnl_usdt != null ? Number(r.net_pnl_usdt) : null,
-          mfeR: r.mfe_r != null ? Number(r.mfe_r) : null,
-          maeR: r.mae_r != null ? Number(r.mae_r) : null,
-          tp1Hit: Boolean(r.tp1_hit),
-          tp2Hit: Boolean(r.tp2_hit),
-          tp3Hit: Boolean(r.tp3_hit),
-          wasLateEntry: Boolean(r.was_late_entry),
-          missedOpportunity: Boolean(r.missed_opportunity),
-          simulationRunId: r.simulation_run_id ?? null,
-          createdAt: String(r.created_at),
-          closedAt: r.closed_at ? String(r.closed_at) : null,
-        }));
+        return data.map((r: any) => {
+          const rawBreakdown = r.score_breakdown_json || {};
+          const { __meta, ...cleanBreakdown } = typeof rawBreakdown === 'object' && rawBreakdown ? rawBreakdown : {};
+          const partial: SignalTelemetryRecord = {
+            id: r.id,
+            userId: r.user_id,
+            symbol: r.symbol,
+            side: r.side,
+            strategyMode: r.strategy_mode,
+            entryKind: r.entry_kind,
+            entryStatus: r.entry_status,
+            timeframe: r.timeframe,
+            regime: r.regime,
+            score: Number(r.score),
+            rawScore: Number(r.raw_score),
+            signalPrice: Number(r.signal_price),
+            entryPrice: Number(r.entry_price),
+            fillPrice: r.fill_price != null ? Number(r.fill_price) : null,
+            distanceMovedPct: Number(r.distance_moved_pct || 0),
+            delayMs: r.delay_ms != null ? Number(r.delay_ms) : null,
+            stillValid: Boolean(r.still_valid),
+            earlyReason: r.early_reason || '',
+            confirmFactors: Array.isArray(r.confirm_factors_json) ? r.confirm_factors_json : [],
+            missingConfirmations: Array.isArray(r.missing_confirmations_json) ? r.missing_confirmations_json : [],
+            scoreBreakdown: cleanBreakdown,
+            takenByUserOrAuto: Boolean(r.taken_by_user_or_auto),
+            positionId: r.position_id ?? null,
+            outcome: r.outcome ?? null,
+            closeReason: r.close_reason ?? null,
+            netR: r.net_r != null ? Number(r.net_r) : null,
+            netPnlUsdt: r.net_pnl_usdt != null ? Number(r.net_pnl_usdt) : null,
+            mfeR: r.mfe_r != null ? Number(r.mfe_r) : null,
+            maeR: r.mae_r != null ? Number(r.mae_r) : null,
+            tp1Hit: Boolean(r.tp1_hit),
+            tp2Hit: Boolean(r.tp2_hit),
+            tp3Hit: Boolean(r.tp3_hit),
+            wasLateEntry: Boolean(r.was_late_entry),
+            missedOpportunity: Boolean(r.missed_opportunity),
+            simulationRunId: r.simulation_run_id ?? null,
+            tradingMode: __meta?.tradingMode === 'LIVE' || __meta?.tradingMode === 'PAPER' ? __meta.tradingMode : undefined,
+            createdAt: String(r.created_at),
+            closedAt: r.closed_at ? String(r.closed_at) : null,
+          };
+          partial.tradingMode = resolveTelemetryMode(partial);
+          return partial;
+        });
       }
     }
-    return getLocal().signalAnalytics.filter((x) => x.userId === userId).slice(0, limit);
+    return getLocal()
+      .signalAnalytics.filter((x) => x.userId === userId)
+      .slice(0, limit)
+      .map((x) => ({ ...x, tradingMode: resolveTelemetryMode(x) }));
   },
 
   async getStrategyWeightHistory(userId: string): Promise<StrategyWeightSnapshot[]> {

@@ -32,6 +32,7 @@ import { sizePosition } from '@/shared/cx-engine/planner';
 import { unrealizedR } from '@/shared/cx-engine/backtest';
 import type {
   BotSettings,
+  LiveAccountSnapshot,
   PaperPosition,
   PaperWallet,
   TradingMode,
@@ -57,6 +58,7 @@ interface SignalsTabProps {
   botSettings?: BotSettings | null;
   openPositions?: PaperPosition[];
   tradingMode?: TradingMode;
+  liveSnapshot?: LiveAccountSnapshot | null;
   restCls?: string;
   wsCls?: string;
   workerState?: WorkerStatusRecord | null;
@@ -93,6 +95,7 @@ export default function SignalsTab({
   botSettings,
   openPositions = [],
   tradingMode = 'PAPER',
+  liveSnapshot,
   restCls = '',
   wsCls = '',
   workerState = null,
@@ -188,9 +191,9 @@ export default function SignalsTab({
   const copyText = async (txt: string) => {
     try {
       await navigator.clipboard.writeText(txt);
-      onToast('تم النسخ ✔', 'info');
+      onToast('Copied to clipboard ✔', 'info');
     } catch {
-      onToast('تعذر النسخ إلى الحافظة', 'bad');
+      onToast('Unable to copy to clipboard', 'bad');
     }
   };
 
@@ -215,7 +218,7 @@ export default function SignalsTab({
 
   const exportSignalsCsv = () => {
     if (!allSignals.length) {
-      onToast('لا توجد إشارات للتصدير بعد', 'bad');
+      onToast('No signals available to export yet', 'bad');
       return;
     }
     const headers = ['ID', 'Symbol', 'Side', 'Tier', 'Score', 'Type', 'Status', 'Entry', 'Stop', 'Exit', 'R', 'Outcome', 'Regime', 'Time'];
@@ -236,25 +239,33 @@ export default function SignalsTab({
       new Date(s.t0).toISOString(),
     ]);
     downloadCsv(`cipherx-signals-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-    onToast('تم تصدير سجل الإشارات CSV ✔', 'info');
+    onToast('Exported signals CSV ✔', 'info');
   };
 
   const exportSignalsJson = () => {
     if (!allSignals.length) {
-      onToast('لا توجد إشارات للتصدير بعد', 'bad');
+      onToast('No signals available to export yet', 'bad');
       return;
     }
     downloadJson(`cipherx-signals-${new Date().toISOString().slice(0, 10)}.json`, allSignals);
-    onToast('تم تصدير سجل الإشارات JSON ✔', 'info');
+    onToast('Exported signals JSON ✔', 'info');
   };
 
   const toggleLiquidityGate = () => {
     const nextGate = !cfg.liquidityRadarGate;
     engine.setSettings({ liquidityRadarGate: nextGate });
+    fetch('/api/auto-trade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_settings',
+        settings: { liquidityRadarGate: nextGate },
+      }),
+    }).catch(() => undefined);
     onToast(
       nextGate
-        ? 'تم تفعيل بوابة الدقة (رادار السيولة) في إصدار الإشارات ✔'
-        : 'تم تحويل بوابة الدقة إلى وضع المراقبة الاستشاري',
+        ? 'Liquidity Radar precision gate enforced on signal emission ✔'
+        : 'Liquidity precision gate set to advisory mode',
       'info'
     );
   };
@@ -262,7 +273,15 @@ export default function SignalsTab({
   const toggleMinTier = () => {
     const nextTier = cfg.minTier === 'STRONG' ? 'GOOD' : 'STRONG';
     engine.setSettings({ minTier: nextTier });
-    onToast(`تم ضبط حد الإصدار على ${nextTier === 'STRONG' ? 'STRONG فقط' : 'GOOD+'} ✔`, 'info');
+    fetch('/api/auto-trade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_settings',
+        settings: { minTier: nextTier },
+      }),
+    }).catch(() => undefined);
+    onToast(`Minimum signal threshold set to ${nextTier === 'STRONG' ? 'STRONG only' : 'GOOD+'} ✔`, 'info');
   };
 
   const renderSignalCard = (s: TrackedSignal) => {
@@ -277,26 +296,32 @@ export default function SignalsTab({
     const liveFlow = r.report?.orderFlow || s.evalSnapshot?.orderFlow;
     const ee = s.earlyEntry || s.evalSnapshot?.earlyEntry || null;
     const isEarlyEntry = ee?.entryKind === 'EARLY_ENTRY';
-    const eeStatusAr =
+    const eeStatusLabel =
       ee?.entryStatus === 'EARLY'
-        ? 'دخول مبكر'
+        ? 'Early Entry'
         : ee?.entryStatus === 'WAIT_RETEST'
-          ? 'انتظار إعادة اختبار'
+          ? 'Wait Retest'
           : ee?.entryStatus === 'CANCELLED'
-            ? 'ملغى (تمت المطاردة)'
-            : 'مؤكد';
+            ? 'Cancelled (Chased)'
+            : 'Confirmed';
 
     const rows: { k: string; n: string; p: number; extra?: string; r?: number; pct?: number; hit?: boolean }[] = [
-      { k: 'sl', n: 'الوقف', p: s.stopCur, extra: s.stopCur !== s.stop ? '(متحرك)' : '' },
-      { k: 'entry', n: 'الدخول', p: s.entry },
+      { k: 'sl', n: 'Stop', p: s.stopCur, extra: s.stopCur !== s.stop ? '(Trailing)' : '' },
+      { k: 'entry', n: 'Entry', p: s.entry },
     ];
     s.tps.forEach((t, k) =>
       rows.push({ k: 'tp', hit: t.hit, n: `TP${k + 1}`, p: t.p, r: s.rr[k], pct: t.pct })
     );
-    if (isN(price)) rows.push({ k: 'now', n: 'الآن', p: price });
+    if (isN(price)) rows.push({ k: 'now', n: 'Now', p: price });
     rows.sort((a, b) => b.p - a.p);
 
-    const effEquity = wallet?.balanceUsdt ?? cfg.equity;
+    const effEquity =
+      tradingMode === 'LIVE' &&
+      liveSnapshot &&
+      isN(liveSnapshot.totalBalanceUsdt) &&
+      liveSnapshot.totalBalanceUsdt > 0
+        ? liveSnapshot.totalBalanceUsdt
+        : (wallet?.balanceUsdt ?? cfg.equity);
     const sz = sizePosition({
       entry: s.entry,
       stop: s.stop,
@@ -352,18 +377,18 @@ export default function SignalsTab({
                           : 'b-open'
                   }`}
                 >
-                  {eeStatusAr}
+                  {eeStatusLabel}
                 </span>
               )}
             </div>
             <div className="hint">
-              {fmtAgo(s.t0)} · {s.tfs.trigger}/{s.tfs.setup}/{s.tfs.trend} · {s.aligned} عوامل متوافقة · نظام{' '}
+              {fmtAgo(s.t0)} · {s.tfs.trigger}/{s.tfs.setup}/{s.tfs.trend} · {s.aligned} aligned factors ·{' '}
               {REG_MAP[s.regime] || s.regime}
             </div>
           </div>
-          <div style={{ textAlign: 'left' }}>
+          <div style={{ textAlign: 'right' }}>
             <span className={`b ${open ? 'b-open' : 'b-pend'}`}>
-              {open ? 'مفتوحة' : 'بانتظار التنفيذ'}
+              {open ? 'OPEN' : 'PENDING'}
             </span>
             {open && isN(ur) && (
               <>
@@ -372,7 +397,7 @@ export default function SignalsTab({
                   {ur!.toFixed(2)}R
                 </div>
                 <div className="hint" style={{ fontSize: 10.5 }}>
-                  قبل الرسوم {ur! + s.feeR >= 0 ? '+' : ''}
+                  Gross {ur! + s.feeR >= 0 ? '+' : ''}
                   {(ur! + s.feeR).toFixed(2)}R
                 </div>
               </>
@@ -402,7 +427,7 @@ export default function SignalsTab({
                 </span>
                 {x.k === 'entry' && (
                   <span className={`b ${s.type === 'MARKET' ? 'b-open' : 'b-pend'}`}>
-                    {s.type === 'MARKET' ? 'سوقي الآن' : 'Limit'}
+                    {s.type === 'MARKET' ? 'Market Now' : 'Limit'}
                   </span>
                 )}
                 <span className="r">{rrTxt}</span>
@@ -413,18 +438,18 @@ export default function SignalsTab({
 
         {s.status === 'PENDING' && isN(price) && s.entry > 0 && (
           <div className="hint">
-            السعر الحالي {P(price)} · يبعد {((100 * Math.abs(price - s.entry)) / s.entry).toFixed(2)}% عن
-            أمر الدخول · ينتهي خلال {nowMs > 0 ? fmtCountdown(s.expireAt - nowMs) : '—'}
+            Current price {P(price)} · {((100 * Math.abs(price - s.entry)) / s.entry).toFixed(2)}% from
+            entry · expires in {nowMs > 0 ? fmtCountdown(s.expireAt - nowMs) : '—'}
           </div>
         )}
 
         <div className="hint">
-          الوقف خلف <b>{s.stopRef}</b> · {s.riskATR.toFixed(2)}×ATR · منطقة القيمة {P(s.zone.lo)} –{' '}
+          Stop behind <b>{s.stopRef}</b> · {s.riskATR.toFixed(2)}×ATR · Value zone {P(s.zone.lo)} –{' '}
           {P(s.zone.hi)} ({s.zone.labels.slice(0, 3).join(' + ')})
           {liveFlow && (
             <>
               {' '}
-              · تدفق السيولة:{' '}
+              · Liquidity Flow:{' '}
               <span
                 className={
                   liveFlow.verdict === 'CONFIRMED' || liveFlow.verdict === 'ABSORPTION'
@@ -435,19 +460,19 @@ export default function SignalsTab({
                 }
               >
                 {liveFlow.verdict === 'CONFIRMED'
-                  ? 'مؤكد'
+                  ? 'Confirmed'
                   : liveFlow.verdict === 'ABSORPTION'
-                    ? 'امتصاص'
+                    ? 'Absorption'
                     : liveFlow.verdict === 'COUNTER_FLOW'
-                      ? 'معاكس'
+                      ? 'Counter-Flow'
                       : liveFlow.verdict === 'ILLIQUID'
-                        ? 'سيولة ضعيفة'
-                        : 'متوازن'}
+                        ? 'Thin Liquidity'
+                        : 'Balanced'}
               </span>
             </>
           )}
           {s.meta?.smartTpPartialDone && (
-            <span className="pos"> · جني ذكي جزئي (+{Number(s.meta.smartTpPartialR || 0).toFixed(2)}R)</span>
+            <span className="pos"> · Smart Partial TP (+{Number(s.meta.smartTpPartialR || 0).toFixed(2)}R)</span>
           )}
         </div>
 
@@ -455,10 +480,10 @@ export default function SignalsTab({
           <div className="tile" style={{ marginTop: 8, padding: '8px 10px' }}>
             <div className="row sb wrap" style={{ gap: 6 }}>
               <span className="hint" style={{ color: 'var(--cyan)', fontWeight: 700 }}>
-                {isEarlyEntry ? 'سبب الاقتناص المبكر:' : 'جودة توقيت الدخول:'} {ee.earlyReason}
+                {isEarlyEntry ? 'Early Capture Trigger:' : 'Entry Timing Quality:'} {ee.earlyReason}
               </span>
               <span className="num hint">
-                تحرك {ee.distanceMovedPct.toFixed(2)}% · متبقي {ee.remainingRR1.toFixed(2)}R
+                Moved {ee.distanceMovedPct.toFixed(2)}% · Remaining {ee.remainingRR1.toFixed(2)}R
               </span>
             </div>
             {(ee.confirmFactors.length > 0 || ee.missingConfirmations.length > 0) && (
@@ -481,8 +506,8 @@ export default function SignalsTab({
         <details>
           <summary>
             {s.type === 'MARKET'
-              ? 'لماذا السعر الحالي هو سعر الدخول؟'
-              : 'لماذا الدخول عند هذا السعر وليس الحالي؟'}
+              ? 'Why is the current price the entry price?'
+              : 'Why wait for this limit entry instead of market?'}
           </summary>
           <div>
             {s.checks.map((c, idx) => (
@@ -500,7 +525,7 @@ export default function SignalsTab({
         </details>
 
         <details>
-          <summary>أسباب الإشارة ({s.reasons.length})</summary>
+          <summary>Signal Reasons ({s.reasons.length})</summary>
           <div>
             {s.reasons.map((x, idx) => (
               <div key={idx} className="part">
@@ -517,7 +542,7 @@ export default function SignalsTab({
             {(s.against || []).map((x, idx) => (
               <div key={`ag-${idx}`} className="part">
                 <div className="ph">
-                  <b className="neg">ضد الإشارة: {x.label}</b>
+                  <b className="neg">Opposing Factor: {x.label}</b>
                 </div>
                 <div className="pd">{x.detail}</div>
               </div>
@@ -537,45 +562,45 @@ export default function SignalsTab({
 
         <details>
           <summary>
-            حجم المركز والرافعة (رصيد {effEquity.toFixed(0)}$ · مخاطرة {cfg.riskPct}%)
+            Position Sizing & Leverage (Equity ${effEquity.toFixed(0)} · Risk {cfg.riskPct}%)
           </summary>
           {sz.ok ? (
             <div>
               <div className="grid g2" style={{ gap: 6, marginTop: 6 }}>
                 <div className="tile">
-                  <div className="l">الكمية</div>
+                  <div className="l">Quantity</div>
                   <div className="v">{sz.qty}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">الرافعة المقترحة</div>
+                  <div className="l">Suggested Leverage</div>
                   <div className="v">{sz.lev}x</div>
                 </div>
                 <div className="tile">
-                  <div className="l">قيمة المركز</div>
-                  <div className="v">{sz.notional.toFixed(1)}$</div>
+                  <div className="l">Notional Value</div>
+                  <div className="v">${sz.notional.toFixed(1)}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">الهامش</div>
-                  <div className="v">{sz.margin.toFixed(1)}$</div>
+                  <div className="l">Margin Required</div>
+                  <div className="v">${sz.margin.toFixed(1)}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">المخاطرة الفعلية</div>
+                  <div className="l">Effective Risk</div>
                   <div className="v neg">
-                    {sz.effRiskUsd.toFixed(2)}$ ({sz.effRiskPct.toFixed(2)}%)
+                    ${sz.effRiskUsd.toFixed(2)} ({sz.effRiskPct.toFixed(2)}%)
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">سعر التصفية (هامش أمان {sz.safetyBufferPct.toFixed(0)}%)</div>
+                  <div className="l">Liquidation Price ({sz.safetyBufferPct.toFixed(0)}% buffer)</div>
                   <div className="v">{P(sz.liq)}</div>
                 </div>
               </div>
               <div className="hint" style={{ marginTop: 6 }}>
-                أقصى رافعة آمنة لهذا الوقف: {sz.safeMax}x (الوقف يسبق التصفية دائماً بهامش أمان محمي).{' '}
+                Max safe leverage for this stop: {sz.safeMax}x (Stop always triggers safely ahead of liquidation).{' '}
                 {sz.note}
               </div>
             </div>
           ) : (
-            <div className="warn">{sz.note || 'تعذر الحساب'}</div>
+            <div className="warn">{sz.note || 'Unable to compute sizing'}</div>
           )}
         </details>
 
@@ -588,13 +613,13 @@ export default function SignalsTab({
               onClick={() => setConfirmLiveSigId(s.id)}
             >
               <PlayCircle size={13} />
-              <span>تنفيذ حقيقي (LIVE)</span>
+              <span>Execute LIVE</span>
             </button>
           ) : activePaper ? (
             <button type="button" className="btn sm pri" onClick={() => onOpenWallet?.()}>
               <Wallet size={13} />
               <span>
-                {activePaper.status === 'OPEN' ? 'مفتوحة في المحفظة' : 'أمر معلق بالمحفظة'}
+                {activePaper.status === 'OPEN' ? 'Open in Wallet' : 'Pending in Wallet'}
               </span>
             </button>
           ) : (
@@ -612,14 +637,14 @@ export default function SignalsTab({
               }}
             >
               <PlayCircle size={13} />
-              <span>{executingId === s.id ? 'جارٍ التنفيذ…' : 'تنفيذ تجريبي'}</span>
+              <span>{executingId === s.id ? 'Executing…' : 'Paper Execute'}</span>
             </button>
           )}
           <button type="button" className="btn sm" onClick={() => onOpenChart(s.sym)}>
-            فتح التحليل
+            Open Chart
           </button>
           <button type="button" className="btn sm" onClick={() => copyText(engine.signalText(s))}>
-            نسخ الخطة
+            Copy Plan
           </button>
           <button
             type="button"
@@ -629,13 +654,13 @@ export default function SignalsTab({
                 .telegram(engine.signalText(s))
                 .then((res) =>
                   onToast(
-                    res.ok ? 'أُرسلت إلى تيليجرام ✔' : `تعذر الإرسال: ${res.err || ''}`,
+                    res.ok ? 'Sent to Telegram ✔' : `Telegram failed: ${res.err || ''}`,
                     res.ok ? 'info' : 'bad'
                   )
                 )
             }
           >
-            إرسال تيليجرام
+            Send Telegram
           </button>
           {confirmCloseId === s.id ? (
             <div className="row" style={{ gap: 4 }}>
@@ -647,15 +672,15 @@ export default function SignalsTab({
                   setConfirmCloseId(null);
                 }}
               >
-                تأكيد الإغلاق
+                Confirm Close
               </button>
               <button type="button" className="btn sm" onClick={() => setConfirmCloseId(null)}>
-                تراجع
+                Cancel
               </button>
             </div>
           ) : (
             <button type="button" className="btn sm red" onClick={() => setConfirmCloseId(s.id)}>
-              {open ? 'إغلاق يدوي' : 'إلغاء'}
+              {open ? 'Manual Close' : 'Cancel'}
             </button>
           )}
         </div>
@@ -674,14 +699,14 @@ export default function SignalsTab({
           type="button"
           className="cx-mini-card"
           onClick={() => onOpenSettings?.()}
-          title="الإعدادات والأطر الزمنية"
+          title="Settings & Timeframes"
         >
           <span className="cx-mini-icon">
             <Zap size={18} color="#ffb300" />
           </span>
           <span className="cx-mini-body">
             <div className="cx-mini-top">
-              {cfg.mode === 'early' ? 'مبكر' : MODES[cfg.mode]?.label || cfg.mode}
+              {cfg.mode === 'early' ? 'Early' : MODES[cfg.mode]?.label || cfg.mode}
             </div>
             <div className="cx-mini-sub num">{tfs.trigger}</div>
           </span>
@@ -691,13 +716,13 @@ export default function SignalsTab({
           type="button"
           className="cx-mini-card"
           onClick={() => onToggleAutoMode?.()}
-          title="تبديل التشغيل الآلي / اليدوي"
+          title="Toggle Auto / Manual Execution"
         >
           <span className="cx-mini-icon">
             <Bot size={18} color="#00e5ff" />
           </span>
           <span className="cx-mini-body">
-            <div className="cx-mini-top">{isAuto ? 'آلي' : 'يدوي'}</div>
+            <div className="cx-mini-top">{isAuto ? 'Auto' : 'Manual'}</div>
             <div
               className="cx-mini-sub num"
               style={{ color: tradingMode === 'LIVE' ? '#ff5e7a' : '#00ff88' }}
@@ -711,7 +736,7 @@ export default function SignalsTab({
           type="button"
           className="cx-mini-card"
           onClick={() => onOpenMarket?.()}
-          title="عرض جميع العملات في السوق"
+          title="View all scanned market pairs"
         >
           <span className="cx-mini-icon">
             <Coins size={18} color="#ffd700" />
@@ -719,7 +744,7 @@ export default function SignalsTab({
           <span className="cx-mini-body">
             <div className="cx-mini-top num">{S.universe.length}</div>
             <div className="cx-mini-sub" style={{ color: '#e2efff' }}>
-              عملة
+              Pairs
             </div>
           </span>
         </button>
@@ -740,13 +765,13 @@ export default function SignalsTab({
         </div>
       </div>
 
-      {/* 2. Hero Bento: 2x2 KPI Grid (Right in RTL) + Live Neon Green Radar (Left in RTL) */}
+      {/* 2. Hero Bento: 2x2 KPI Grid + Live Neon Green Radar */}
       <div className="cx-hero-bento">
         <div className="cx-kpi-bento">
           <div className="cx-kpi-box cx-card-cyan">
             <div className="cx-kpi-head">
               <Target size={16} color="#00e5ff" />
-              <span>عملات تحت المسح</span>
+              <span>Scanned Pairs</span>
             </div>
             <div className="cx-kpi-val" style={{ color: '#ffffff' }}>
               {S.universe.length}
@@ -756,7 +781,7 @@ export default function SignalsTab({
           <div className="cx-kpi-box cx-card-cyan">
             <div className="cx-kpi-head">
               <Activity size={16} color="#00ff88" />
-              <span>إشارات نشطة</span>
+              <span>Active Signals</span>
             </div>
             <div className="cx-kpi-val" style={{ color: '#00ff88' }}>
               {nLive}
@@ -770,7 +795,7 @@ export default function SignalsTab({
           >
             <div className="cx-kpi-head">
               <Trophy size={16} color="#ffd700" />
-              <span style={{ color: '#ffd700' }}>أفضل مرشح</span>
+              <span style={{ color: '#ffd700' }}>Top Candidate</span>
             </div>
             <div className="cx-kpi-val" style={{ fontSize: 'clamp(18px, 4vw, 24px)' }}>
               {best ? (
@@ -787,7 +812,7 @@ export default function SignalsTab({
           <div className="cx-kpi-box cx-card-cyan">
             <div className="cx-kpi-head">
               <Timer size={16} color="#00e5ff" />
-              <span>المسح القادم بعد</span>
+              <span>Next Scan In</span>
             </div>
             <div
               className="cx-kpi-val"
@@ -799,7 +824,7 @@ export default function SignalsTab({
         </div>
 
         <div className="cx-radar-panel">
-          <div className="cx-radar" aria-label="رادار المسح الحي">
+          <div className="cx-radar" aria-label="Live Scan Radar">
             <div className="cx-radar-ring" style={{ inset: '14%' }} />
             <div className="cx-radar-ring" style={{ inset: '30%' }} />
             <div className="cx-radar-ring" style={{ inset: '46%' }} />
@@ -809,7 +834,7 @@ export default function SignalsTab({
           <div className="cx-radar-status">
             <span className={`dot ${engineRunning ? 'ok' : 'warn'}`} />
             <span>
-              {scan.busy ? 'جارٍ المسح…' : engineRunning ? 'المحرك يعمل' : 'في الانتظار'}
+              {scan.busy ? 'Scanning…' : engineRunning ? 'Engine Online' : 'Standby'}
             </span>
           </div>
         </div>
@@ -820,12 +845,12 @@ export default function SignalsTab({
         className="cx-btc-card cx-card-cyan"
         onClick={() => onOpenChart('BTCUSDT')}
         style={{ cursor: 'pointer' }}
-        title="انقر لفتح تحليل BTCUSDT"
+        title="Click to open BTCUSDT analysis"
       >
         <div className="cx-btc-badge">₿</div>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 700, fontSize: 14, color: '#f3f8ff', whiteSpace: 'nowrap' }}>
-            BTC {btcUp ? 'صاعد' : 'هابط'}{' '}
+            BTC {btcUp ? 'Bullish' : 'Bearish'}{' '}
             <span className="num">({btcScorePct}%)</span>
           </div>
           <div className="row" style={{ gap: 8, marginTop: 2 }}>
@@ -857,7 +882,7 @@ export default function SignalsTab({
             </svg>
           ) : (
             <div className="hint" style={{ textAlign: 'left', paddingTop: 12 }}>
-              جارٍ تحميل بيانات BTC…
+              Loading BTC data…
             </div>
           )}
         </div>
@@ -869,11 +894,11 @@ export default function SignalsTab({
           type="button"
           className="cx-gate-tile"
           onClick={toggleLiquidityGate}
-          title="تبديل بوابة دقة السيولة"
+          title="Toggle Liquidity Precision Gate"
         >
           <ShieldCheck size={18} color={cfg.liquidityRadarGate ? '#00ff88' : '#8aa8cc'} />
           <span style={{ flex: 1 }}>
-            <div style={{ fontSize: 11, color: '#dce9fa' }}>بوابة الدقة</div>
+            <div style={{ fontSize: 11, color: '#dce9fa' }}>Precision Gate</div>
             <div
               style={{
                 fontSize: 12.5,
@@ -881,7 +906,7 @@ export default function SignalsTab({
                 color: cfg.liquidityRadarGate ? '#00ff88' : '#ff8c00',
               }}
             >
-              {cfg.liquidityRadarGate ? 'مفعّلة' : 'استشاري'}
+              {cfg.liquidityRadarGate ? 'Enforced' : 'Advisory'}
             </div>
           </span>
         </button>
@@ -890,11 +915,11 @@ export default function SignalsTab({
           type="button"
           className="cx-gate-tile"
           onClick={toggleMinTier}
-          title="تبديل حد الإصدار"
+          title="Toggle Minimum Tier"
         >
           <Star size={18} color="#ffd700" />
           <span style={{ flex: 1 }}>
-            <div style={{ fontSize: 11, color: '#dce9fa' }}>حد الإصدار</div>
+            <div style={{ fontSize: 11, color: '#dce9fa' }}>Min Tier</div>
             <div className="num" style={{ fontSize: 12.5, fontWeight: 700, color: '#ffd700' }}>
               {cfg.minTier === 'STRONG' ? 'STRONG' : 'GOOD+'}
             </div>
@@ -905,11 +930,11 @@ export default function SignalsTab({
           type="button"
           className="cx-gate-tile"
           onClick={() => onOpenSettings?.()}
-          title="إطار المسح"
+          title="Trigger Timeframe"
         >
           <Clock size={18} color="#00e5ff" />
           <span style={{ flex: 1 }}>
-            <div style={{ fontSize: 11, color: '#dce9fa' }}>الإطار</div>
+            <div style={{ fontSize: 11, color: '#dce9fa' }}>Timeframe</div>
             <div className="num" style={{ fontSize: 12.5, fontWeight: 700, color: '#f4f9ff' }}>
               {tfs.trigger}
             </div>
@@ -924,15 +949,15 @@ export default function SignalsTab({
             type="button"
             disabled={scan.busy || scan.phase !== 'ready'}
             onClick={() => engine.cycle()}
-            style={{ flex: 1, textAlign: 'right', display: 'flex', alignItems: 'center', gap: 8 }}
+            style={{ flex: 1, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8 }}
           >
             <RefreshCw size={16} />
             <span>
               <div style={{ fontSize: 13.5, fontWeight: 700 }}>
-                {scan.busy ? 'جارٍ المسح…' : 'فحص الآن'}
+                {scan.busy ? 'Scanning…' : 'Scan Now'}
               </div>
               <div className="num" style={{ fontSize: 10.5, opacity: 0.9 }}>
-                {allSignals.length} إشارات محفوظة
+                {allSignals.length} logged signals
               </div>
             </span>
           </button>
@@ -948,7 +973,7 @@ export default function SignalsTab({
                 borderColor: 'rgba(255,255,255,0.28)',
                 color: '#fff',
               }}
-              title="تصدير CSV"
+              title="Export CSV"
             >
               <FileSpreadsheet size={12} />
               <span>CSV</span>
@@ -964,7 +989,7 @@ export default function SignalsTab({
                 borderColor: 'rgba(255,255,255,0.28)',
                 color: '#fff',
               }}
-              title="تصدير JSON"
+              title="Export JSON"
             >
               <Download size={12} />
               <span>JSON</span>
@@ -978,10 +1003,10 @@ export default function SignalsTab({
           disabled={autoToggleBusy}
           onClick={() => onToggleAutoMode?.()}
         >
-          <span style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 12, opacity: 0.92 }}>التشغيل</div>
+          <span style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: 12, opacity: 0.92 }}>Execution</div>
             <div style={{ fontSize: 13.5, fontWeight: 800 }}>
-              {isAuto ? 'آلي AUTO' : 'يدوي MANUAL'}
+              {isAuto ? 'AUTO Bot' : 'MANUAL'}
             </div>
           </span>
           <Play size={18} fill={isAuto ? '#00ff88' : '#ffd700'} color={isAuto ? '#00ff88' : '#ffd700'} />
@@ -994,7 +1019,7 @@ export default function SignalsTab({
           <div className="chips">
             {(
               [
-                ['all', 'الكل'],
+                ['all', 'All'],
                 ['long', 'LONG'],
                 ['short', 'SHORT'],
                 ['early', 'EARLY'],
@@ -1031,7 +1056,7 @@ export default function SignalsTab({
           <Crosshair size={46} color="#00e5ff" style={{ margin: '0 auto' }} />
           <div style={{ textAlign: 'center' }}>
             <b style={{ fontSize: 15, color: '#ffffff' }}>
-              لا توجد إشارات مطابقة للفلتر الحالي ({nLive} إشارات نشطة مخفية)
+              No signals match the current filter ({nLive} active signal{nLive === 1 ? '' : 's'} hidden)
             </b>
             <div style={{ marginTop: 10 }}>
               <button
@@ -1043,7 +1068,7 @@ export default function SignalsTab({
                   setOnlyLiquidityConfirmed(false);
                 }}
               >
-                عرض جميع الإشارات
+                Show All Signals
               </button>
             </div>
           </div>
@@ -1068,11 +1093,10 @@ export default function SignalsTab({
 
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: 17, fontWeight: 800, color: '#ffffff', marginBottom: 4 }}>
-              لا توجد إشارات نشطة الآن
+              No Active Signals Right Now
             </div>
             <div className="hint" style={{ color: '#c6d6f0' }}>
-              المحرك يمسح {S.universe.length} عقداً عند إغلاق كل شمعة {tfs.trigger} ولا يُصدر إشارة
-              إلا إذا اجتمع: درجة ≥ {cfg.minScore} و 4 عوامل متوافقة.
+              The engine scans {S.universe.length} perpetual contracts on every {tfs.trigger} candle close and emits setups only when Score ≥ {cfg.minScore} with 4+ aligned factors.
             </div>
           </div>
 
@@ -1115,18 +1139,18 @@ export default function SignalsTab({
         <div className="card cx-card-cyan" style={{ marginBottom: 0 }}>
           <h3>
             <History size={16} color="#00e5ff" />
-            <span>آخر الإشارات المغلقة</span>
+            <span>Recent Closed Signals</span>
           </h3>
           {done.length > 0 ? (
             <div className="tblw">
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>الرمز</th>
-                    <th>الدخول</th>
-                    <th>الخروج</th>
-                    <th>النتيجة</th>
-                    <th>السبب</th>
+                    <th>Symbol</th>
+                    <th>Entry</th>
+                    <th>Exit</th>
+                    <th>Result</th>
+                    <th>Outcome</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1150,7 +1174,7 @@ export default function SignalsTab({
             </div>
           ) : (
             <div className="empty" style={{ padding: 18 }}>
-              لا توجد إشارات مغلقة في السجل حتى الآن.
+              No closed signals recorded yet.
             </div>
           )}
         </div>
@@ -1158,32 +1182,32 @@ export default function SignalsTab({
         <div className="card cx-card-purple" style={{ marginBottom: 0 }}>
           <h3>
             <Lightbulb size={16} color="#ffd700" />
-            <span>ملاحظات المحرك</span>
+            <span>Engine Rules</span>
           </h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
             <div className="row" style={{ gap: 8 }}>
               <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
               <span style={{ color: nLive === 0 ? '#00ff88' : '#eef6ff', fontWeight: 700 }}>
-                {nLive === 0 ? 'لا توجد إشارات نشطة الآن' : `${nLive} إشارات نشطة قيد المتابعة`}
+                {nLive === 0 ? 'No active signals right now' : `${nLive} active signal${nLive === 1 ? '' : 's'} tracked`}
               </span>
             </div>
             <div className="row" style={{ gap: 8 }}>
               <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
               <span>
-                يمسح المحرك {S.universe.length} عقداً عند إغلاق كل شمعة {tfs.trigger}
+                Scanning {S.universe.length} contracts on each {tfs.trigger} candle close
               </span>
             </div>
             <div className="row" style={{ gap: 8 }}>
               <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
-              <span>درجة الجودة المطلوبة ≥ {cfg.minScore}</span>
+              <span>Required quality score ≥ {cfg.minScore}</span>
             </div>
             <div className="row" style={{ gap: 8 }}>
               <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
-              <span>4 عوامل متوافقة على الأقل</span>
+              <span>Minimum 4 aligned confluence factors</span>
             </div>
             <div className="row" style={{ gap: 8 }}>
               <CheckCircle2 size={15} color="#00ff88" style={{ flexShrink: 0 }} />
-              <span>منطقة دخول مبررة + عائد/مخاطرة ≥ 1.0</span>
+              <span>Justified entry zone + R/R ≥ 1.0</span>
             </div>
           </div>
         </div>
@@ -1193,8 +1217,8 @@ export default function SignalsTab({
       <div className="card cx-card-cyan">
         <h3>
           <Target size={16} color="#00e5ff" />
-          <span>مرشحون قيد المراقبة</span>
-          <span className="sub">درجة ≥ {cfg.watchScore} · ليست إشارات بعد</span>
+          <span>Watchlist Candidates</span>
+          <span className="sub">Score ≥ {cfg.watchScore} · Forming setups</span>
         </h3>
         {cands.length ? (
           <div className="candl">
@@ -1203,14 +1227,14 @@ export default function SignalsTab({
               const P = R.plan;
               const why =
                 P && P.ok
-                  ? `منطقة ${fmtP(P.zone!.lo, r.meta.tick)}–${fmtP(P.zone!.hi, r.meta.tick)} · ${
+                  ? `Zone ${fmtP(P.zone!.lo, r.meta.tick)}–${fmtP(P.zone!.hi, r.meta.tick)} · ${
                       P.type === 'LIMIT'
-                        ? `Limit عند ${fmtP(P.entry, r.meta.tick)}`
-                        : 'دخول سوقي'
-                    }${R.tier === 'WATCH' ? ' · الدرجة دون حد الإصدار' : ''}`
+                        ? `Limit @ ${fmtP(P.entry, r.meta.tick)}`
+                        : 'Market Entry'
+                    }${R.tier === 'WATCH' ? ' · Below signal threshold' : ''}`
                   : P
-                    ? P.why || 'لا خطة'
-                    : 'لا خطة';
+                    ? P.why || 'No plan'
+                    : 'No plan';
               return (
                 <div key={r.sym} className="cand" onClick={() => onOpenChart(r.sym)}>
                   <div className="row">
@@ -1236,12 +1260,12 @@ export default function SignalsTab({
                         }`}
                       >
                         {R.orderFlow.verdict === 'CONFIRMED'
-                          ? 'سيولة مؤكدة'
+                          ? 'Flow Confirmed'
                           : R.orderFlow.verdict === 'ABSORPTION'
-                            ? 'امتصاص'
+                            ? 'Absorption'
                             : R.orderFlow.verdict === 'COUNTER_FLOW'
-                              ? 'تدفق معاكس'
-                              : 'سيولة ضعيفة'}
+                              ? 'Counter-Flow'
+                              : 'Thin Liquidity'}
                       </span>
                     )}
                     <span
@@ -1262,14 +1286,13 @@ export default function SignalsTab({
           </div>
         ) : (
           <div className="empty" style={{ padding: 12 }}>
-            لا مرشحين الآن — السوق بلا التقاء كافٍ.
+            No candidates right now — market lacks sufficient confluence.
           </div>
         )}
       </div>
 
       <div className="hint" style={{ textAlign: 'center', margin: '8px 0' }}>
-        إشارات تحليلية وتداول تجريبي افتراضي (PAPER) بدون أموال حقيقية — وفي وضع (LIVE) تُنفّذ الأوامر
-        فعلياً على المنصة المربوطة؛ راجع صفحة «الأداء» قبل أي تداول حقيقي.
+        Analytical signals and isolated PAPER sandbox without real funds — in LIVE mode orders execute directly on your connected exchange; review the Performance tab before trading live.
       </div>
 
       {/* LIVE Signal Execution Confirmation Modal */}
@@ -1279,7 +1302,7 @@ export default function SignalsTab({
           <NeonModal
             open={Boolean(targetSig)}
             onClose={() => setConfirmLiveSigId(null)}
-            title="تأكيد إرسال أمر تداول حقيقي (LIVE)"
+            title="Confirm LIVE Exchange Order"
             subtitle={targetSig ? `${shortSym(targetSig.sym)} · ${targetSig.dir > 0 ? 'LONG' : 'SHORT'}` : ''}
             icon={<ShieldAlert size={19} />}
             tone="red"
@@ -1288,7 +1311,7 @@ export default function SignalsTab({
               targetSig && (
                 <>
                   <button type="button" className="btn" onClick={() => setConfirmLiveSigId(null)}>
-                    إلغاء
+                    Cancel
                   </button>
                   <button
                     type="button"
@@ -1305,7 +1328,7 @@ export default function SignalsTab({
                     }}
                   >
                     <PlayCircle size={15} />
-                    <span>{executingId === targetSig.id ? 'جارٍ الإرسال للمنصة…' : 'تأكيد تنفيذ LIVE الآن'}</span>
+                    <span>{executingId === targetSig.id ? 'Submitting to Exchange…' : 'Confirm LIVE Execution'}</span>
                   </button>
                 </>
               )
@@ -1315,17 +1338,17 @@ export default function SignalsTab({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
                   <div className="hint" style={{ color: '#ffd5de' }}>
-                    سيتم إرسال أمر حقيقي فعلي إلى المنصة المربوطة بحسابك مع وقف خسارة محمي عند{' '}
+                    A real order will be submitted to your connected exchange account with a protected stop loss at{' '}
                     <strong className="num">{fmtP(targetSig.stopCur || targetSig.stop, targetSig.tick)}</strong>.
                   </div>
                 </div>
                 <div className="grid g2" style={{ gap: 8 }}>
                   <div className="tile">
-                    <div className="l">الدخول</div>
+                    <div className="l">Entry</div>
                     <div className="v num">{fmtP(targetSig.entry, targetSig.tick)}</div>
                   </div>
                   <div className="tile">
-                    <div className="l">الدرجة</div>
+                    <div className="l">Score</div>
                     <div className="v num">{targetSig.score} ({targetSig.tier})</div>
                   </div>
                 </div>

@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
     try {
       body = (await req.json()) || {};
     } catch {
-      return NextResponse.json({ ok: false, error: 'صيغة JSON غير صالحة' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
     const auth = await resolveAuthenticatedUser(req, body.userId);
     if (!auth.ok) {
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error: 'الوضع النشط حالياً هو LIVE — نفّذ الصفقة عبر مسار التداول الحقيقي أو حوّل إلى PAPER أولاً.',
+            error: 'Current mode is LIVE — execute via Live Trading or switch to PAPER mode first.',
           },
           { status: 400 }
         );
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
       const cap = Number(body.initialCapitalUsdt);
       if (!Number.isFinite(cap) || cap < 10 || cap > 100_000_000) {
         return NextResponse.json(
-          { ok: false, error: 'رأس المال يجب أن يكون بين 10 و 100,000,000 USDT' },
+          { ok: false, error: 'Capital must be between 10 and 100,000,000 USDT' },
           { status: 400 }
         );
       }
@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
         level: 'INFO',
         category: 'CAPITAL',
         symbol: null,
-        message: `تم تحديث رأس المال الافتراضي للمحفظة التجريبية إلى ${cap.toFixed(2)} USDT دون المساس بسجل الصفقات التاريخي.`,
+        message: `Paper virtual initial capital updated to ${cap.toFixed(2)} USDT without altering historical trades.`,
       });
       const [trades, ledger, settings] = await Promise.all([
         repo.getTrades(userId),
@@ -127,7 +127,7 @@ export async function POST(req: NextRequest) {
       const newCap = body.newInitialCapital != null ? Number(body.newInitialCapital) : undefined;
       if (newCap != null && (!Number.isFinite(newCap) || newCap < 10 || newCap > 100_000_000)) {
         return NextResponse.json(
-          { ok: false, error: 'رأس المال غير صالح' },
+          { ok: false, error: 'Invalid capital amount' },
           { status: 400 }
         );
       }
@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
         level: 'WARN',
         category: 'CAPITAL',
         symbol: null,
-        message: `إعادة تعيين المحفظة التجريبية إلى ${wallet.initialBalanceUsdt.toFixed(2)} USDT (${archiveHistory ? 'مع أرشفة السجل السابق' : 'مسح سريع'}).`,
+        message: `Paper wallet reset to ${wallet.initialBalanceUsdt.toFixed(2)} USDT (${archiveHistory ? 'previous history archived' : 'quick wipe'}).`,
       });
       const [trades, ledger, settings] = await Promise.all([
         repo.getTrades(userId),
@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
       const trades = await repo.getTrades(userId);
       const pos = trades.find((t) => t.id === positionId && t.userId === userId);
       if (!pos) {
-        return NextResponse.json({ ok: false, error: 'المركز غير موجود أو غير مصرح به' }, { status: 404 });
+        return NextResponse.json({ ok: false, error: 'Position not found or unauthorized' }, { status: 404 });
       }
       let exitPrice = Number(body.exitPrice);
       if (!Number.isFinite(exitPrice) || exitPrice <= 0) {
@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
         position: pos,
         exitPrice,
         outcome: pos.status === 'PENDING' ? 'CANCELLED_MANUAL' : 'MANUAL',
-        reasonLabel: pos.status === 'PENDING' ? 'إلغاء يدوي للأمر المعلق' : 'إغلاق يدوي من المحفظة التجريبية',
+        reasonLabel: pos.status === 'PENDING' ? 'Manual pending order cancel' : 'Manual close from Paper Wallet',
       });
       const [wallet, updatedTrades, ledger, settings] = await Promise.all([
         repo.getWallet(userId),
@@ -190,10 +190,19 @@ export async function POST(req: NextRequest) {
     if (action === 'open_manual') {
       const symbol = String(body.symbol || '').toUpperCase();
       if (!symbol || !/^[A-Z0-9]+$/.test(symbol)) {
-        return NextResponse.json({ ok: false, error: 'رمز العملة غير صالح' }, { status: 400 });
+        return NextResponse.json({ ok: false, error: 'Invalid symbol format' }, { status: 400 });
       }
-      const settings = await repo.getBotSettings(userId);
-      const wallet = await repo.getWallet(userId);
+      const [settings, wallet, userTelemetry] = await Promise.all([
+        repo.getBotSettings(userId),
+        repo.getWallet(userId),
+        repo.getSignalAnalytics(userId, 200).catch(() => []),
+      ]);
+      const { buildAdaptiveIntelligenceProfile, DEFAULT_CLASSIC_WEIGHTS } = await import('@/shared/cx-engine/analytics');
+      const adaptiveProfile = buildAdaptiveIntelligenceProfile(
+        userTelemetry,
+        settings.earlyWeights,
+        settings.classicWeights || DEFAULT_CLASSIC_WEIGHTS
+      );
       const metaAll = await binanceServer.exchangeInfo();
       const meta = metaAll[symbol] || {};
       const pm = await binanceServer.premium().catch(() => ({} as Record<string, any>));
@@ -222,14 +231,26 @@ export async function POST(req: NextRequest) {
         makerFee: settings.makerFee,
         slip: settings.slippage,
         minLiqSafetyPct: settings.minLiqSafetyPct,
+        minVolumeUsdt: settings.minVolumeUsdt,
+        maxSpreadBps: settings.maxSpreadBps,
         tpPcts: settings.tpPcts,
         limitExpireBars: settings.limitExpireBars,
         cancelChasedAtr: settings.cancelChasedAtr,
+        useFvgFilter: settings.filterFlags?.useFvg ?? true,
+        useObFilter: settings.filterFlags?.useOb ?? true,
+        useChochBosFilter: settings.filterFlags?.useChochBos ?? true,
+        useMomentumFilter: settings.filterFlags?.useMomentum ?? true,
+        useOrderFlowFilter: settings.filterFlags?.useOrderFlow ?? true,
+        btcFilterEnabled: settings.btcFilterEnabled !== false,
+        btcShockBlock: settings.filterFlags?.btcShockBlock ?? true,
+        liquidityRadarGate: settings.liquidityRadarGate ?? settings.filterFlags?.liquidityRadarGate ?? true,
         earlyWeights: settings.earlyWeights,
+        classicWeights: settings.classicWeights || DEFAULT_CLASSIC_WEIGHTS,
+        adaptiveProfile,
       });
       const T = ctx.B.trigger;
       if (!T) {
-        return NextResponse.json({ ok: false, error: 'بيانات الشموع غير كافية' }, { status: 400 });
+        return NextResponse.json({ ok: false, error: 'Insufficient candle history' }, { status: 400 });
       }
       const livePx = await binanceServer.tickerPrice(symbol).catch(() => T.c[T.n - 1]);
       const deriv: DerivData = pInfo
@@ -255,6 +276,7 @@ export async function POST(req: NextRequest) {
       if (tkRes.status === 'fulfilled' && tkRes.value[symbol]) vol24h = tkRes.value[symbol].vol;
 
       const evaluation = evaluate(ctx, T.n - 1, {
+        sym: symbol,
         price: livePx,
         deriv,
         book,
@@ -269,7 +291,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            reason: evaluation?.plan?.why || 'لا توجد فرصة صالحة للتنفيذ وفق تقييم الخادم الحالي',
+            reason: evaluation?.plan?.why || 'No valid execution setup per current server evaluation',
           },
           { status: 400 }
         );
@@ -281,8 +303,11 @@ export async function POST(req: NextRequest) {
         evaluation,
         meta,
         markPrice: pInfo?.mark ?? evaluation?.price,
+        vol24h,
+        spreadBps: book?.spreadBps,
         expireBars: evaluation?.plan?.expireBars,
         triggerMs: trigMs,
+        adaptiveRiskMultiplier: adaptiveProfile.riskMultiplier,
         idempotencyKey: body.idempotencyKey,
         source: 'MANUAL',
       });
@@ -309,7 +334,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ok: false, error: 'عملية غير معروفة' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Unknown action' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: String(err?.message || err) },

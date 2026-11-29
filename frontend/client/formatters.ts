@@ -2,29 +2,29 @@ import { isN, util } from '../../shared/cx-engine/indicators';
 import type { PaperPosition } from '../../shared/cx-engine/types';
 
 export const REG_MAP: Record<string, string> = {
-  trend: 'اتجاه',
-  range: 'عرضي',
-  mixed: 'مختلط',
+  trend: 'Trend',
+  range: 'Range',
+  mixed: 'Mixed',
 };
 
 export const OUT_MAP: Record<string, string> = {
-  SL: 'وقف خسارة',
+  SL: 'Stop Loss',
   TP1: 'TP1',
   TP2: 'TP2',
-  TP3: 'TP3 كامل',
-  'TP1+BE': 'TP1 ثم تعادل',
-  'TP2+BE': 'TP2 ثم وقف',
+  TP3: 'Full TP3',
+  'TP1+BE': 'TP1 + Breakeven',
+  'TP2+BE': 'TP2 + Trail Stop',
   'TP3+BE': 'TP3',
-  TRAIL_PROFIT: 'حماية أرباح ديناميكية',
-  SMART_EXIT: 'خروج ذكي (انعكاس السيولة)',
-  SMART_PARTIAL_TP: 'جني أرباح ذكي جزئي',
-  MANUAL: 'إغلاق يدوي',
-  EXPIRED: 'انتهت',
-  MISSED: 'فاتت',
-  LIQUIDATED: 'تصفية',
-  EMERGENCY_STOP: 'إيقاف طارئ',
-  WALLET_RESET: 'إعادة ضبط المحفظة',
-  CANCELLED_MANUAL: 'إلغاء يدوي',
+  TRAIL_PROFIT: 'Dynamic Profit Shield',
+  SMART_EXIT: 'Smart Exit (Flow Reversal)',
+  SMART_PARTIAL_TP: 'Smart Partial TP',
+  MANUAL: 'Manual Close',
+  EXPIRED: 'Expired',
+  MISSED: 'Missed',
+  LIQUIDATED: 'Liquidated',
+  EMERGENCY_STOP: 'Emergency Stop',
+  WALLET_RESET: 'Wallet Reset',
+  CANCELLED_MANUAL: 'Manual Cancel',
 };
 
 export const fmtP = (p: number | null | undefined, tick?: number) =>
@@ -52,19 +52,19 @@ export const fmtAgo = (t: number | string) => {
   const ms = typeof t === 'string' ? new Date(t).getTime() : t;
   const s = Math.max(0, (Date.now() - ms) / 1000);
   return s < 60
-    ? 'الآن'
+    ? 'Just now'
     : s < 3600
-      ? `منذ ${Math.floor(s / 60)} د`
+      ? `${Math.floor(s / 60)}m ago`
       : s < 86400
-        ? `منذ ${Math.floor(s / 3600)} س`
-        : `منذ ${Math.floor(s / 86400)} يوم`;
+        ? `${Math.floor(s / 3600)}h ago`
+        : `${Math.floor(s / 86400)}d ago`;
 };
 
 export const fmtClock = (t: number | string) =>
-  new Date(t).toLocaleTimeString('ar-LY', { hour: '2-digit', minute: '2-digit', hour12: false });
+  new Date(t).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 export const fmtDt = (t: number | string) =>
-  new Date(t).toLocaleString('ar-LY', {
+  new Date(t).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

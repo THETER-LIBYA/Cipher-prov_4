@@ -80,7 +80,7 @@ export default function LiveTradingPanel({
       await onRefreshLive();
       return { ok: res.ok && json.ok, json };
     } catch {
-      return { ok: false, json: { error: 'تعذر الاتصال بخادم التداول الحقيقي' } };
+      return { ok: false, json: { error: 'Unable to reach live trading server' } };
     } finally {
       setBusy(false);
     }
@@ -88,8 +88,8 @@ export default function LiveTradingPanel({
 
   const handleSync = async (connId?: string) => {
     const r = await callLiveApi({ action: 'sync_account', connectionId: connId });
-    if (r.ok) onToast('تمت مزامنة رصيد ومراكز المنصة الحقيقية ✔', 'info');
-    else onToast(r.json?.error || 'فشل المزامنة', 'bad');
+    if (r.ok) onToast('Synced live exchange balance & positions ✔', 'info');
+    else onToast(r.json?.error || 'Sync failed', 'bad');
   };
 
   const handleConfirmSwitchToLive = async () => {
@@ -101,9 +101,9 @@ export default function LiveTradingPanel({
     });
     if (r.ok) {
       setShowLiveConfirmModal(false);
-      onToast('تم تفعيل وضع التداول الحقيقي (LIVE) بنجاح — جميع الصفقات الآن على المنصة المرتبطة!', 'long');
+      onToast('LIVE Trading Mode enabled — all orders now route to your connected exchange!', 'long');
     } else {
-      onToast(r.json?.error || 'لم تكتمل شروط التحويل إلى LIVE', 'bad');
+      onToast(r.json?.error || 'Pre-flight requirements incomplete for LIVE mode', 'bad');
     }
   };
 
@@ -115,9 +115,9 @@ export default function LiveTradingPanel({
     });
     setShowPaperSwitchModal(false);
     if (r.ok) {
-      onToast(r.json?.message || 'تم التحويل إلى وضع PAPER التجريبي بأمان ✔', 'info');
+      onToast(r.json?.message || 'Safely switched to PAPER Sandbox mode ✔', 'info');
     } else {
-      onToast(r.json?.error || 'تعذر التحويل إلى PAPER', 'bad');
+      onToast(r.json?.error || 'Unable to switch to PAPER mode', 'bad');
     }
   };
 
@@ -125,16 +125,16 @@ export default function LiveTradingPanel({
     const r = await callLiveApi({
       action: 'emergency_stop',
       closeOpenPositions: closeOpenOnEmergency,
-      reason: 'إيقاف طارئ يدوي للتداول الحقيقي (LIVE EMERGENCY STOP)',
+      reason: 'Manual LIVE EMERGENCY STOP triggered',
     });
     setShowEmergencyModal(false);
     if (r.ok) {
       onToast(
-        `LIVE EMERGENCY STOP: تم حجب الدخول وإلغاء ${r.json.cancelledOrdersCount || 0} أمر معلق`,
+        `LIVE EMERGENCY STOP: New entries blocked, ${r.json.cancelledOrdersCount || 0} pending orders cancelled`,
         'bad'
       );
     } else {
-      onToast(r.json?.error || 'فشل الإيقاف الطارئ', 'bad');
+      onToast(r.json?.error || 'Emergency stop failed', 'bad');
     }
   };
 
@@ -143,9 +143,9 @@ export default function LiveTradingPanel({
     const r = await callLiveApi({ action: 'update_live_settings', settings: payload });
     if (r.ok) {
       setDraft(null);
-      onToast('تم حفظ إعدادات المخاطرة الحقيقية ✔', 'info');
+      onToast('Live risk settings saved ✔', 'info');
     } else {
-      onToast(r.json?.error || 'تعذر حفظ إعدادات Live', 'bad');
+      onToast(r.json?.error || 'Failed to save Live settings', 'bad');
     }
   };
 
@@ -157,7 +157,7 @@ export default function LiveTradingPanel({
           <div className="row">
             <ShieldCheck size={18} color={isLive ? 'var(--red)' : 'var(--cyan)'} />
             <h3 style={{ margin: 0, color: isLive ? '#ff8ba0' : 'var(--cyan)' }}>
-              نمط الحساب والتنفيذ (TRADING MODE — PAPER / LIVE)
+              TRADING MODE — PAPER / LIVE
             </h3>
           </div>
           <div className="row wrap" style={{ gap: 6 }}>
@@ -188,7 +188,7 @@ export default function LiveTradingPanel({
               }
             }}
           >
-            PAPER TRADING (تجريبي معزول)
+            PAPER TRADING (Isolated Sandbox)
           </button>
           <button
             type="button"
@@ -201,7 +201,7 @@ export default function LiveTradingPanel({
               setShowLiveConfirmModal(true);
             }}
           >
-            LIVE TRADING (حقيقي — Binance / MEXC)
+            LIVE TRADING (Real — Binance / MEXC)
           </button>
         </div>
 
@@ -213,21 +213,21 @@ export default function LiveTradingPanel({
             onClick={() => setSection('overview')}
           >
             <Wallet size={13} />
-            <span>محفظة ومراكز LIVE ({openLivePositions.length})</span>
+            <span>LIVE Wallet & Positions ({openLivePositions.length})</span>
           </button>
           <button
             type="button"
             className={`btn sm ${section === 'exchanges' ? 'pri' : ''}`}
             onClick={() => setSection('exchanges')}
           >
-            <span>المنصات المربوطة ({connections.length})</span>
+            <span>Connected Exchanges ({connections.length})</span>
           </button>
           <button
             type="button"
             className={`btn sm ${section === 'settings' ? 'pri' : ''}`}
             onClick={() => setSection('settings')}
           >
-            <span>حدود مخاطر LIVE</span>
+            <span>LIVE Risk Limits</span>
           </button>
           {activeConn && (
             <button
@@ -237,7 +237,7 @@ export default function LiveTradingPanel({
               onClick={() => handleSync(activeConn.id)}
             >
               <RefreshCw size={13} />
-              <span>مزامنة الحساب الحقيقي</span>
+              <span>Sync Exchange Account</span>
             </button>
           )}
         </div>
@@ -246,7 +246,7 @@ export default function LiveTradingPanel({
           <div className="warn" style={{ marginTop: 10, borderColor: 'rgba(255,45,85,0.5)', color: '#ffb0bf' }}>
             <div className="row sb wrap" style={{ gap: 8 }}>
               <div>
-                <strong>وضع LIVE نشط ({activeConn?.label || 'غير محدد'}):</strong> أي صفقة آلية أو يدوية من الإشارات تُرسل بأموال حقيقية {activeConn?.isTestnet ? '(Testnet)' : '(Real Funds)'} ولا تمس المحفظة التجريبية نهائياً.
+                <strong>LIVE Mode Active ({activeConn?.label || 'Unassigned'}):</strong> Any auto or manual signal trade executes with real funds {activeConn?.isTestnet ? '(Testnet)' : '(Real Funds)'} and stays strictly isolated from Paper simulation.
               </div>
               <div className="row wrap" style={{ gap: 6 }}>
                 <button
@@ -258,7 +258,7 @@ export default function LiveTradingPanel({
                   }
                 >
                   {liveSettings?.autoTradeEnabled ? <PauseCircle size={13} /> : <PlayCircle size={13} />}
-                  <span>{liveSettings?.autoTradeEnabled ? 'إيقاف الآلي الحقيقي' : 'تفعيل الآلي الحقيقي'}</span>
+                  <span>{liveSettings?.autoTradeEnabled ? 'Pause Live Auto' : 'Enable Live Auto'}</span>
                 </button>
                 {liveSettings?.liveEmergencyStopped ? (
                   <button
@@ -267,7 +267,7 @@ export default function LiveTradingPanel({
                     disabled={busy}
                     onClick={() => callLiveApi({ action: 'clear_emergency' })}
                   >
-                    رفع الإيقاف الطارئ الحقيقي
+                    Clear Live Emergency Stop
                   </button>
                 ) : (
                   <button
@@ -290,15 +290,15 @@ export default function LiveTradingPanel({
       <NeonModal
         open={showLiveConfirmModal}
         onClose={() => setShowLiveConfirmModal(false)}
-        title="فحص الأمان الإلزامي (12 خطوة) قبل التحويل إلى LIVE"
-        subtitle="التحويل إلى التداول الحقيقي يربط الإشارات والتنفيذ بحسابك الفعلي في المنصة"
+        title="Mandatory 12-Point Pre-Flight Check Before LIVE Mode"
+        subtitle="Switching to LIVE connects signals and execution directly to your exchange account"
         icon={<ShieldAlert size={19} />}
         tone="red"
         maxWidth={680}
         footer={
           <>
             <button type="button" className="btn" onClick={() => setShowLiveConfirmModal(false)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -308,7 +308,7 @@ export default function LiveTradingPanel({
                 setSection('exchanges');
               }}
             >
-              إعداد / مزامنة المنصة أولاً
+              Configure / Sync Exchange First
             </button>
             <button
               type="button"
@@ -317,7 +317,7 @@ export default function LiveTradingPanel({
               onClick={handleConfirmSwitchToLive}
             >
               <CheckCircle2 size={15} />
-              <span>أوافق وأفهم مخاطر التداول الحقيقي — تفعيل LIVE</span>
+              <span>I Understand LIVE Risk — Enable LIVE</span>
             </button>
           </>
         }
@@ -352,7 +352,7 @@ export default function LiveTradingPanel({
           </div>
           {!preFlight?.ready && (
             <div className="card cx-card-gold" style={{ marginBottom: 0, padding: 12, color: '#ffe885', fontSize: 12 }}>
-              <b>التحويل مرفوض حالياً:</b> استكمل المتطلبات غير المكتملة (مثل ربط منصة صالحة ومزامنة الرصيد أو تفعيل باقة LIVE) من تبويب «المنصات المربوطة».
+              <b>Switch Blocked:</b> Complete all missing prerequisites (valid exchange API connection, balance sync, or LIVE plan capability) under Connected Exchanges.
             </div>
           )}
         </div>
@@ -362,26 +362,26 @@ export default function LiveTradingPanel({
       <NeonModal
         open={showPaperSwitchModal}
         onClose={() => setShowPaperSwitchModal(false)}
-        title={`تحويل آمن من LIVE إلى PAPER (${openLivePositions.length} صفقة مفتوحة)`}
-        subtitle="يتوقف النظام فوراً عن فتح أي صفقات حقيقية جديدة ولا يخلط البيانات أبداً"
+        title={`Safe Switch from LIVE to PAPER (${openLivePositions.length} open position${openLivePositions.length === 1 ? '' : 's'})`}
+        subtitle="New live entries pause immediately while keeping live data strictly isolated"
         icon={<AlertTriangle size={19} />}
         tone="gold"
         maxWidth={500}
         footer={
           <>
             <button type="button" className="btn" onClick={() => setShowPaperSwitchModal(false)}>
-              إلغاء
+              Cancel
             </button>
             <button type="button" className="btn green" disabled={busy} onClick={handleConfirmSwitchToPaper}>
-              تأكيد التحويل إلى PAPER
+              Confirm Switch to PAPER
             </button>
           </>
         }
       >
         <div className="tog" style={{ borderBottom: 0 }}>
           <div>
-            <b>استمرار مراقبة SL / TP الخلفية للمراكز الحقيقية المفتوحة</b>
-            <div className="hint">تظل الصفقات محمية بوقف الخسارة وجني الربح حتى إغلاقها</div>
+            <b>Keep backend SL/TP protection running for open LIVE positions</b>
+            <div className="hint">Existing live trades remain protected until closed</div>
           </div>
           <div
             className={`sw ${keepOpenManaged ? 'on' : ''}`}
@@ -394,27 +394,27 @@ export default function LiveTradingPanel({
       <NeonModal
         open={showEmergencyModal}
         onClose={() => setShowEmergencyModal(false)}
-        title="تأكيد الإيقاف الطارئ الحقيقي (LIVE EMERGENCY STOP)"
-        subtitle="سيوقف التداول الحقيقي فوراً ويلغي أوامر الدخول المعلقة على المنصة"
+        title="Confirm LIVE EMERGENCY STOP"
+        subtitle="Halts all live entries immediately and cancels pending exchange orders"
         icon={<AlertOctagon size={19} />}
         tone="red"
         maxWidth={480}
         footer={
           <>
             <button type="button" className="btn" onClick={() => setShowEmergencyModal(false)}>
-              تراجع
+              Back
             </button>
             <button type="button" className="btn red" disabled={busy} onClick={handleEmergencyStop}>
               <AlertOctagon size={15} />
-              <span>تنفيذ LIVE EMERGENCY STOP</span>
+              <span>Execute LIVE EMERGENCY STOP</span>
             </button>
           </>
         }
       >
         <div className="tog" style={{ borderBottom: 0 }}>
           <div>
-            <b>إغلاق جميع المراكز الحقيقية المفتوحة فوراً بأمر سوق</b>
-            <div className="hint">اتركه معطلاً للإبقاء على المراكز المفتوحة دون تصفية قسرية</div>
+            <b>Market-close all open LIVE positions immediately</b>
+            <div className="hint">Leave off to keep existing positions protected without forced liquidation</div>
           </div>
           <div
             className={`sw ${closeOpenOnEmergency ? 'on' : ''}`}
@@ -445,11 +445,11 @@ export default function LiveTradingPanel({
           <div className="row sb wrap" style={{ marginBottom: 8 }}>
             <h3 style={{ margin: 0 }}>
               <Wallet size={16} color={isLive ? 'var(--red)' : 'var(--cyan)'} />
-              <span>محفظة التداول الحقيقي (LIVE EXCHANGE WALLET)</span>
+              <span>LIVE EXCHANGE WALLET</span>
             </h3>
             {snapshot && (
               <span className="hint num" style={{ fontSize: 11 }}>
-                {snapshot.exchange.toUpperCase()} {snapshot.marketType.toUpperCase()} · آخر مزامنة {fmtDt(snapshot.lastSyncAt)}
+                {snapshot.exchange.toUpperCase()} {snapshot.marketType.toUpperCase()} · Synced {fmtDt(snapshot.lastSyncAt)}
               </span>
             )}
           </div>
@@ -457,28 +457,28 @@ export default function LiveTradingPanel({
           {snapshot ? (
             <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
               <div className="tile">
-                <div className="l">إجمالي رصيد المنصة</div>
-                <div className="v cy">{snapshot.totalBalanceUsdt.toFixed(2)}$</div>
+                <div className="l">Total Balance</div>
+                <div className="v cy">${snapshot.totalBalanceUsdt.toFixed(2)}</div>
               </div>
               <div className="tile">
-                <div className="l">الرصيد المتاح للتداول</div>
-                <div className="v pos">{snapshot.availableBalanceUsdt.toFixed(2)}$</div>
+                <div className="l">Available Balance</div>
+                <div className="v pos">${snapshot.availableBalanceUsdt.toFixed(2)}</div>
               </div>
               <div className="tile">
-                <div className="l">الهامش المحجوز</div>
-                <div className="v">{snapshot.marginUsedUsdt.toFixed(2)}$</div>
+                <div className="l">Margin Used</div>
+                <div className="v">${snapshot.marginUsedUsdt.toFixed(2)}</div>
               </div>
               <div className="tile">
-                <div className="l">الربح/الخسارة غير المحققة</div>
+                <div className="l">Unrealized PnL</div>
                 <div className={`v ${clsPnL(snapshot.unrealizedPnlUsdt)}`}>
                   {snapshot.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                  {snapshot.unrealizedPnlUsdt.toFixed(2)}$
+                  ${snapshot.unrealizedPnlUsdt.toFixed(2)}
                 </div>
               </div>
             </div>
           ) : (
             <div className="empty" style={{ padding: 10 }}>
-              لم تتم مزامنة رصيد منصة حقيقية بعد — اربط Binance أو MEXC من تبويب «المنصات المربوطة».
+              No live exchange balance synced yet — connect Binance or MEXC under Connected Exchanges.
             </div>
           )}
 
@@ -487,7 +487,7 @@ export default function LiveTradingPanel({
             <>
               <div className="sep" />
               <h3 style={{ fontSize: 12.5, marginBottom: 8 }}>
-                المراكز الحقيقية المفتوحة ({openLivePositions.length})
+                Open LIVE Positions ({openLivePositions.length})
               </h3>
               <div className="grid" style={{ gap: 8 }}>
                 {openLivePositions.map((pos) => (
@@ -519,15 +519,15 @@ export default function LiveTradingPanel({
                       </div>
                       <b className={`num ${clsPnL(pos.unrealizedPnlUsdt)}`}>
                         {pos.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                        {pos.unrealizedPnlUsdt.toFixed(2)}$
+                        ${pos.unrealizedPnlUsdt.toFixed(2)}
                       </b>
                     </div>
                     <div className="row wrap hint num" style={{ marginTop: 6, gap: 10, fontSize: 11.5 }}>
-                      <span>دخول: {fmtP(pos.entryPrice)}</span>
+                      <span>Entry: {fmtP(pos.entryPrice)}</span>
                       <span>Mark: {fmtP(pos.markPrice)}</span>
                       {pos.stopLoss && <span className="neg">SL: {fmtP(pos.stopLoss)}</span>}
                       {pos.takeProfit && <span className="pos">TP: {fmtP(pos.takeProfit)}</span>}
-                      <span>المتبقي: {pos.remainingQty}</span>
+                      <span>Remaining: {pos.remainingQty}</span>
                       {pos.reconciliationStatus && pos.reconciliationStatus !== 'SYNCED' && (
                         <span style={{ color: 'var(--gold)' }}>{pos.reconciliationStatus}</span>
                       )}
@@ -540,7 +540,7 @@ export default function LiveTradingPanel({
                     <div className="row wrap" style={{ marginTop: 8, gap: 6 }}>
                       {pos.status === 'CLOSING' ? (
                         <button type="button" className="btn sm" disabled>
-                          جارٍ تأكيد الإغلاق على المنصة…
+                          Confirming Close on Exchange…
                         </button>
                       ) : confirmClosePosId === pos.id ? (
                         <>
@@ -551,14 +551,14 @@ export default function LiveTradingPanel({
                             onClick={async () => {
                               const r = await callLiveApi({ action: 'close_live_position', positionId: pos.id });
                               setConfirmClosePosId(null);
-                              if (r.ok) onToast(`تم إغلاق المركز الحقيقي ${pos.symbol} بالكامل ✔`, 'info');
-                              else onToast(r.json?.error || 'فشل الإغلاق — تحقق من الحالة', 'bad');
+                              if (r.ok) onToast(`Closed live position ${pos.symbol} ✔`, 'info');
+                              else onToast(r.json?.error || 'Close failed — check status', 'bad');
                             }}
                           >
-                            تأكيد إغلاق على المنصة
+                            Confirm Exchange Close
                           </button>
                           <button type="button" className="btn sm" onClick={() => setConfirmClosePosId(null)}>
-                            إلغاء
+                            Cancel
                           </button>
                         </>
                       ) : (
@@ -568,12 +568,12 @@ export default function LiveTradingPanel({
                           onClick={() => setConfirmClosePosId(pos.id)}
                         >
                           {pos.status === 'CLOSE_FAILED' || pos.status === 'PARTIALLY_CLOSED' || pos.status === 'EMERGENCY'
-                            ? 'إعادة محاولة الإغلاق على المنصة'
-                            : 'إغلاق يدوي على المنصة'}
+                            ? 'Retry Exchange Close'
+                            : 'Manual Close on Exchange'}
                         </button>
                       )}
                       <button type="button" className="btn sm" onClick={() => onOpenChart(pos.symbol)}>
-                        الشارت
+                        Chart
                       </button>
                     </div>
                   </div>
@@ -585,17 +585,17 @@ export default function LiveTradingPanel({
           {/* Recent Live Orders & Closed Positions */}
           {(liveOrders.length > 0 || closedLivePositions.length > 0) && (
             <details style={{ marginTop: 10 }}>
-              <summary>سجل أوامر وصفقات التداول الحقيقي ({liveOrders.length} أمر · {closedLivePositions.length} مغلقة)</summary>
+              <summary>Live Orders & Closed Positions ({liveOrders.length} orders · {closedLivePositions.length} closed)</summary>
               <div className="tblw" style={{ marginTop: 8 }}>
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>الرمز</th>
-                      <th>المنصة</th>
-                      <th>النوع</th>
-                      <th>الكمية</th>
-                      <th>الحالة</th>
-                      <th>الوقت</th>
+                      <th>Symbol</th>
+                      <th>Exchange</th>
+                      <th>Type</th>
+                      <th>Qty</th>
+                      <th>Status</th>
+                      <th>Time</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -631,11 +631,11 @@ export default function LiveTradingPanel({
         <div className="card cx-card-gold">
           <h3>
             <ShieldAlert size={16} color="var(--gold)" />
-            <span>إعدادات وحماية التداول الحقيقي (معزولة عن Paper)</span>
+            <span>LIVE Risk & Protection Settings (Isolated from Paper)</span>
           </h3>
           <div className="grid g3" style={{ gap: 8 }}>
             <div>
-              <label className="f">المخاطرة لكل صفقة (%)</label>
+              <label className="f">Risk Per Trade (%)</label>
               <input
                 type="number"
                 step="0.1"
@@ -644,7 +644,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">أقصى رافعة حقيقية</label>
+              <label className="f">Max Live Leverage</label>
               <input
                 type="number"
                 value={eff.maxLeverage}
@@ -652,7 +652,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">أقصى حجم صفقة (USDT)</label>
+              <label className="f">Max Position Size (USDT)</label>
               <input
                 type="number"
                 value={eff.maxPositionSizeUsdt}
@@ -660,7 +660,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">أقصى صفقات مفتوحة</label>
+              <label className="f">Max Open Positions</label>
               <input
                 type="number"
                 value={eff.maxOpenPositions}
@@ -668,7 +668,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">حد الخسارة اليومي ($)</label>
+              <label className="f">Daily Loss Limit ($)</label>
               <input
                 type="number"
                 value={eff.dailyLossLimitUsdt}
@@ -676,7 +676,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">أقصى حرارة محفظة (%)</label>
+              <label className="f">Max Portfolio Heat (%)</label>
               <input
                 type="number"
                 step="0.5"
@@ -685,7 +685,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">أقصى سبريد مسموح (bps)</label>
+              <label className="f">Max Allowed Spread (bps)</label>
               <input
                 type="number"
                 step="0.5"
@@ -694,7 +694,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">هامش أمان التصفية (%)</label>
+              <label className="f">Liquidation Safety Buffer (%)</label>
               <input
                 type="number"
                 value={eff.minLiqSafetyPct}
@@ -702,7 +702,7 @@ export default function LiveTradingPanel({
               />
             </div>
             <div>
-              <label className="f">فترة التهدئة للعملة (ثانية)</label>
+              <label className="f">Symbol Cooldown (seconds)</label>
               <input
                 type="number"
                 value={eff.cooldownSec}
@@ -713,8 +713,8 @@ export default function LiveTradingPanel({
 
           <div className="tog" style={{ marginTop: 8 }}>
             <div>
-              <b>استمرار حماية المراكز المفتوحة بعد التحويل إلى PAPER</b>
-              <div className="hint">مراقبة SL / TP الخلفية بدون فتح أي صفقة جديدة</div>
+              <b>Keep monitoring open positions after switching back to PAPER</b>
+              <div className="hint">Backend SL/TP guard remains active without opening any new live trades</div>
             </div>
             <div
               className={`sw ${eff.manageOpenOnLiveOff ? 'on' : ''}`}
@@ -731,7 +731,7 @@ export default function LiveTradingPanel({
             style={{ marginTop: 10 }}
             onClick={() => handleSaveLiveSettings()}
           >
-            حفظ إعدادات التداول الحقيقي
+            Save LIVE Trading Settings
           </button>
         </div>
       )}

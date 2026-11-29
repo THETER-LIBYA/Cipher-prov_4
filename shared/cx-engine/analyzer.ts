@@ -69,6 +69,10 @@ export const DEFAULTS: EngineConfig = {
   useObFilter: true,
   useChochBosFilter: true,
   useMomentumFilter: true,
+  useOrderFlowFilter: true,
+  btcFilterEnabled: true,
+  btcShockBlock: true,
+  liquidityRadarGate: false,
 };
 
 export interface PreparedContext {
@@ -215,6 +219,7 @@ export function analyzeAt(
   ctx: PreparedContext,
   i: number,
   opt?: {
+    sym?: string;
     price?: number;
     deriv?: DerivData | null;
     book?: OrderBookAnalysis | null;
@@ -250,6 +255,13 @@ export function analyzeAt(
   );
   const effMinVol = opt.minVolumeUsdt ?? cfg.minVolumeUsdt ?? 25_000_000;
   const effMaxSpread = opt.maxSpreadBps ?? cfg.maxSpreadBps ?? 8;
+  const useFvg = cfg.useFvgFilter !== false;
+  const useOb = cfg.useObFilter !== false;
+  const useChochBos = cfg.useChochBosFilter !== false;
+  const useMomentum = cfg.useMomentumFilter !== false;
+  const useOrderFlow = cfg.useOrderFlowFilter !== false;
+  const useBtcFilter = cfg.btcFilterEnabled !== false;
+  const useBtcShock = cfg.btcShockBlock !== false;
 
   const stH = Hf && iH >= 30 ? tfState(Hf, iH) : null;
   const stT = tfState(Tr, iT);
@@ -329,7 +341,7 @@ export function analyzeAt(
     );
   }
 
-  {
+  if (useMomentum) {
     const mh = T.macdH[i];
     const mhp = T.macdH[i - 1];
     const rsi = T.rsi[i];
@@ -360,49 +372,55 @@ export function analyzeAt(
       v,
       `MACD ${mh > 0 ? 'موجب' : 'سالب'} ${mh > mhp ? '(يتصاعد)' : '(يتراجع)'} · RSI ${f2(rsi)}${sx}`
     );
+  } else {
+    add('mom', 'الزخم ' + T.tf, 0, 0, 'فلتر الزخم معطّل من الإعدادات');
   }
 
   {
     let v = 0;
     const tx: string[] = [];
-    if (evT) {
+    if (useChochBos && evT) {
       const x = evT.dir * (evT.kind === 'CHoCH' ? 0.8 : 0.55) * (1 - evT.ago / 22);
       v += x * 0.45;
       tx.push(`${evT.kind} ${evT.dir > 0 ? 'صاعد' : 'هابط'} على ${T.tf} منذ ${evT.ago} شمعة`);
     }
-    if (evS && Su) {
+    if (useChochBos && evS && Su) {
       const x = evS.dir * (evS.kind === 'CHoCH' ? 0.8 : 0.55) * (1 - evS.ago / 16);
       v += x * 0.3;
       tx.push(`${evS.kind} ${evS.dir > 0 ? 'صاعد' : 'هابط'} على ${Su.tf}`);
     }
     let zv = 0;
     const inZ = (z: any) => price >= z.bot - 0.05 * atr && price <= z.top + 0.05 * atr;
-    for (const z of zT.ob) {
-      if (inZ(z) && z.touches <= 1) {
-        zv += z.dir * 0.7;
-        tx.push(`داخل Order Block ${z.dir > 0 ? 'طلب' : 'عرض'} ${T.tf}`);
-        break;
+    if (useOb) {
+      for (const z of zT.ob) {
+        if (inZ(z) && z.touches <= 1) {
+          zv += z.dir * 0.7;
+          tx.push(`داخل Order Block ${z.dir > 0 ? 'طلب' : 'عرض'} ${T.tf}`);
+          break;
+        }
+      }
+      for (const z of zS.ob) {
+        if (inZ(z) && z.touches <= 1 && Su) {
+          zv += z.dir * 0.85;
+          tx.push(`داخل Order Block ${z.dir > 0 ? 'طلب' : 'عرض'} ${Su.tf}`);
+          break;
+        }
+      }
+      for (const z of zT.brk.concat(zS.brk)) {
+        if (inZ(z) && z.touches <= 1) {
+          zv += z.dir * 0.75;
+          tx.push(`داخل Breaker Block ${z.dir > 0 ? 'صاعد' : 'هابط'} ${z.tf || T.tf}`);
+          break;
+        }
       }
     }
-    for (const z of zS.ob) {
-      if (inZ(z) && z.touches <= 1 && Su) {
-        zv += z.dir * 0.85;
-        tx.push(`داخل Order Block ${z.dir > 0 ? 'طلب' : 'عرض'} ${Su.tf}`);
-        break;
-      }
-    }
-    for (const z of zT.brk.concat(zS.brk)) {
-      if (inZ(z) && z.touches <= 1) {
-        zv += z.dir * 0.75;
-        tx.push(`داخل Breaker Block ${z.dir > 0 ? 'صاعد' : 'هابط'} ${z.tf || T.tf}`);
-        break;
-      }
-    }
-    for (const z of zT.fvg.concat(zS.fvg)) {
-      if (inZ(z)) {
-        zv += z.dir * 0.4;
-        tx.push(`داخل FVG ${z.dir > 0 ? 'صاعد' : 'هابط'}`);
-        break;
+    if (useFvg) {
+      for (const z of zT.fvg.concat(zS.fvg)) {
+        if (inZ(z)) {
+          zv += z.dir * 0.4;
+          tx.push(`داخل FVG ${z.dir > 0 ? 'صاعد' : 'هابط'}`);
+          break;
+        }
       }
     }
     v += clamp(zv, -1, 1) * 0.45;
@@ -497,7 +515,7 @@ export function analyzeAt(
           .join('، ')
       );
     }
-    if (hasMicro && opt.microCandles) {
+    if (useOrderFlow && hasMicro && opt.microCandles) {
       const preFlow = computeOrderFlowSnapshot({
         microCandles: opt.microCandles,
         book: BK,
@@ -586,6 +604,19 @@ export function analyzeAt(
     add('book', 'دفتر الأوامر', 4, v, tx.join(' · '));
   }
 
+  const cw = cfg.classicWeights || cfg.adaptiveProfile?.classicWeights;
+  const baseWeights: Record<string, number> = {
+    htf: cw?.htf ?? 10,
+    trend: cw?.trend ?? 18,
+    setup: cw?.setup ?? 14,
+    mom: cw?.mom ?? 10,
+    smc: cw?.smc ?? 20,
+    loc: cw?.loc ?? 10,
+    flow: cw?.flow ?? 14,
+    deriv: cw?.deriv ?? 14,
+    book: cw?.book ?? 4,
+  };
+
   const mult: Record<string, number> = {
     htf: 1,
     trend: 1,
@@ -612,7 +643,8 @@ export function analyzeAt(
   let sw_ = 0;
   let sr = 0;
   for (const p of parts) {
-    const w = p.w * (mult[p.key] || 1);
+    const dynamicBase = p.w > 0 ? (baseWeights[p.key] ?? p.w) : 0;
+    const w = dynamicBase * (mult[p.key] || 1);
     p.wEff = w;
     sw_ += w;
     sr += w * p.raw;
@@ -635,7 +667,8 @@ export function analyzeAt(
     const ext = (dir * (price - T.ema21[i])) / atr;
     const against = (x: any) => x && sgn(x.score) === -dir && Math.abs(x.score) >= 0.35;
     const choch =
-      (evT && evT.kind === 'CHoCH' && evT.dir === dir) || (evS && evS.kind === 'CHoCH' && evS.dir === dir);
+      useChochBos &&
+      ((evT && evT.kind === 'CHoCH' && evT.dir === dir) || (evS && evS.kind === 'CHoCH' && evS.dir === dir));
     if (against(stT) && against(stS) && !choch && Tr && Su) {
       capTo(66, `عكس الاتجاه الأكبر (${Tr.tf} و ${Su.tf}) بدون CHoCH تأكيدي`);
     } else if (against(stT) && !choch && Tr) {
@@ -658,11 +691,13 @@ export function analyzeAt(
       capTo(58, `فلتر السيولة: حجم 24h (${(opt.vol24h / 1e6).toFixed(1)}M$) دون ${(effMinVol / 1e6).toFixed(1)}M$`);
     }
     if (opposed.length >= 2) capTo(70, `تعارض قوي: ${opposed.map((p) => p.label).join(' و ')}`);
-    if (BTC && BTC.shock && BTC.dir && BTC.dir !== dir) {
-      capTo(66, `حماية BTC: ${BTC.detail} تعاكس اتجاه الإشارة`);
-    } else if (BTC && Math.abs(BTC.score) >= 0.45 && BTC.dir && BTC.dir !== dir) {
-      capTo(74, `مخالفة لاتجاه BTC الماكرو (${BTC.detail})`);
-      warns.push(`اتجاه BTC الماكرو معاكس: ${BTC.detail}`);
+    if (useBtcFilter && BTC) {
+      if (useBtcShock && BTC.shock && BTC.dir && BTC.dir !== dir) {
+        capTo(66, `حماية BTC: ${BTC.detail} تعاكس اتجاه الإشارة`);
+      } else if (Math.abs(BTC.score) >= 0.45 && BTC.dir && BTC.dir !== dir) {
+        capTo(74, `مخالفة لاتجاه BTC الماكرو (${BTC.detail})`);
+        warns.push(`اتجاه BTC الماكرو معاكس: ${BTC.detail}`);
+      }
     }
     if (setupDivs.some((d) => (d.type === 'bull' ? 1 : -1) === -dir)) {
       warns.push(`دايفرجنس معاكس حديث على إطار ${Su?.tf}`);
@@ -709,10 +744,29 @@ export function analyzeAt(
       maxSpreadBps: effMaxSpread,
       dirHint: dir,
     });
-    if (dir && hasMicro && orderFlow.verdict === 'COUNTER_FLOW') {
+    if (useOrderFlow && dir && hasMicro && orderFlow.verdict === 'COUNTER_FLOW') {
       capTo(69, `رادار السيولة (${orderFlow.primaryTf}): تدفق السيولة اللحظي يعاكس الإشارة`);
-    } else if (dir && hasMicro && orderFlow.verdict === 'ABSORPTION') {
+    } else if (useOrderFlow && dir && hasMicro && orderFlow.verdict === 'ABSORPTION') {
       warns.push(orderFlow.verdictLabel);
+    }
+  }
+
+  // Empirical-Bayes & Drift Adaptive Calibration (bounded [-4, +4])
+  if (dir && cfg.adaptiveProfile) {
+    const ap = cfg.adaptiveProfile;
+    const symOffset = opt.sym ? (ap.symbolEdges[opt.sym]?.scoreOffset || 0) : 0;
+    const regOffset = ap.regimeEdges[rg.type]?.scoreOffset || 0;
+    const tfOffset = ap.timeframeEdges[T.tf]?.scoreOffset || 0;
+    const rawAdj = symOffset * 0.6 + regOffset * 0.4 + tfOffset * 0.35;
+    const adj = Math.max(-4, Math.min(4, Math.round(rawAdj)));
+    if (adj !== 0) {
+      score = clamp(score + adj, 10, 100);
+      warns.push(
+        `معايرة التعلم الذكي (${adj > 0 ? '+' : ''}${adj}): سجل ${opt.sym || rg.type} التاريخي (${ap.sampleCount} صفقة)`
+      );
+    }
+    if (ap.driftAlert) {
+      warns.push(ap.driftReason);
     }
   }
 

@@ -8,7 +8,7 @@ import {
   SESSION_COOKIE_NAME,
   signSessionToken,
 } from '@/backend/server/auth-guard';
-import { platformRepo } from '@/backend/server/platform-repo';
+import { buildPublicTelegramActivation, platformRepo } from '@/backend/server/platform-repo';
 import { getUserAccessState } from '@/backend/server/subscription-service';
 
 export const dynamic = 'force-dynamic';
@@ -26,14 +26,14 @@ export async function GET(req: NextRequest) {
     if (shouldIssueTenant) {
       if (!isSameOriginRequest(req)) {
         return NextResponse.json(
-          { ok: false, error: 'طلب مرفوض: مصدر الطلب (Origin) لا يطابق مضيف الخادم' },
+          { ok: false, error: 'Forbidden: Request Origin does not match server host' },
           { status: 403 }
         );
       }
       const rl = checkSessionIssueRateLimit(req);
       if (!rl.allowed) {
         return NextResponse.json(
-          { ok: false, error: `تم تجاوز الحد الأقصى لإنشاء الجلسات — أعد المحاولة بعد ${rl.retryAfterSec} ثانية` },
+          { ok: false, error: `Session rate limit exceeded — retry in ${rl.retryAfterSec}s` },
           { status: 429, headers: rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : undefined }
         );
       }
@@ -42,16 +42,17 @@ export async function GET(req: NextRequest) {
     } else {
       const auth = await resolveAuthenticatedUser(req);
       if (!auth.ok || !auth.userId) {
-        return NextResponse.json({ ok: false, error: auth.error || 'يتطلب تسجيل الدخول أولاً' }, { status: auth.status || 401 });
+        return NextResponse.json({ ok: false, error: auth.error || 'Authentication required' }, { status: auth.status || 401 });
       }
       userId = auth.userId;
       authenticatedVia = auth.authenticatedVia;
     }
 
     const deviceId = req.nextUrl.searchParams.get('deviceId') || undefined;
-    const [access, liveSettings] = await Promise.all([
+    const [access, liveSettings, tgCfg] = await Promise.all([
       getUserAccessState(userId, { deviceId }),
       platformRepo.getLiveSettings(userId),
+      platformRepo.getTelegramActivationConfig(),
     ]);
 
     const token = signSessionToken(userId, undefined, { role: access.profile.role });
@@ -62,6 +63,7 @@ export async function GET(req: NextRequest) {
       access,
       tradingMode: liveSettings.tradingMode,
       liveEmergencyStopped: liveSettings.liveEmergencyStopped,
+      telegramActivation: buildPublicTelegramActivation(tgCfg),
     });
     res.cookies.set(SESSION_COOKIE_NAME, token, buildSessionCookieOptions(req, 60 * 60 * 24 * 30));
     return res;
@@ -78,7 +80,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const auth = await resolveAuthenticatedUser(req);
     if (!auth.ok || !auth.userId) {
-      return NextResponse.json({ ok: false, error: auth.error || 'يتطلب تسجيل الدخول أولاً' }, { status: auth.status || 401 });
+      return NextResponse.json({ ok: false, error: auth.error || 'Authentication required' }, { status: auth.status || 401 });
     }
 
     const userId = auth.userId;

@@ -78,15 +78,15 @@ interface WalletAutoTabProps {
 
 function fmtUptime(sec?: number | null): string {
   const s = Math.max(0, Math.floor(Number(sec || 0)));
-  if (!s) return '0 ث';
+  if (!s) return '0s';
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
   const r = s % 60;
-  if (d > 0) return `${d}ي ${h}س`;
-  if (h > 0) return `${h}س ${m}د`;
-  if (m > 0) return `${m}د ${r}ث`;
-  return `${r}ث`;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${r}s`;
+  return `${r}s`;
 }
 
 export default function WalletAutoTab({
@@ -164,15 +164,15 @@ export default function WalletAutoTab({
       });
       const json = await res.json();
       if (!json.ok) {
-        onToast(json.error || 'تعذر حفظ الإعدادات', 'bad');
+        onToast(json.error || 'Failed to save settings', 'bad');
       } else {
         setDraft(null);
         engine.applyServerBotSettings(json.settings);
-        onToast('تم حفظ إعدادات التداول الآلي والحماية ✔', 'info');
+        onToast('Auto-trade & protection settings saved ✔', 'info');
         await onRefresh();
       }
     } catch {
-      onToast('تعذر الاتصال بالخادم (قد تكون بدون اتصال)', 'bad');
+      onToast('Unable to reach server (you may be offline)', 'bad');
     } finally {
       setSaving(false);
     }
@@ -190,10 +190,10 @@ export default function WalletAutoTab({
       setConfirmEmergency(false);
       if (json.ok) {
         engine.applyServerBotSettings({ executionMode: 'MANUAL', autoTradeEnabled: false });
-        onToast(`تم تفعيل الإيقاف الطارئ وإغلاق ${json.closedCount} مركز ✔`, 'bad');
+        onToast(`Emergency stop activated — closed ${json.closedCount} position(s) ✔`, 'bad');
         await onRefresh();
       } else {
-        onToast(json.error || 'فشل الإيقاف الطارئ', 'bad');
+        onToast(json.error || 'Emergency stop failed', 'bad');
       }
     } finally {
       setSaving(false);
@@ -210,13 +210,13 @@ export default function WalletAutoTab({
       });
       const json = await res.json();
       if (json.ok) {
-        onToast('تم تشغيل دورة فحص المحرك الخلفي ✔', 'info');
+        onToast('Backend engine scan cycle completed ✔', 'info');
         await onRefresh();
       } else {
-        onToast(json.error || 'تعذر تشغيل دورة فحص المحرك الخلفي', 'bad');
+        onToast(json.error || 'Failed to run backend scan cycle', 'bad');
       }
     } catch {
-      onToast('تعذر الاتصال بالخادم أثناء تشغيل دورة الفحص', 'bad');
+      onToast('Server connection error while running scan cycle', 'bad');
     } finally {
       setSaving(false);
     }
@@ -233,13 +233,13 @@ export default function WalletAutoTab({
       });
       const json = await res.json();
       if (json.ok) {
-        onToast(`تم إغلاق مركز ${pos.symbol}`, 'info');
+        onToast(`Closed ${pos.symbol} position`, 'info');
         await onRefresh();
       } else {
-        onToast(json.error || 'تعذر الإغلاق', 'bad');
+        onToast(json.error || 'Failed to close position', 'bad');
       }
     } catch {
-      onToast('تعذر الاتصال بالخادم أثناء إغلاق المركز', 'bad');
+      onToast('Server connection error while closing position', 'bad');
     } finally {
       setClosingId(null);
     }
@@ -264,13 +264,13 @@ export default function WalletAutoTab({
         engine.applyServerBotSettings(undefined, json.wallet?.balanceUsdt);
         onToast(
           archiveHistory
-            ? `تمت إعادة ضبط المحاكاة وأرشفة السجل السابق (${(json.wallet?.initialBalanceUsdt ?? 10000).toFixed(0)} USDT) ✔`
-            : `تمت إعادة تعيين المحفظة إلى ${(json.wallet?.initialBalanceUsdt ?? 10000).toFixed(0)} USDT ✔`,
+            ? `Simulation reset & history archived (${(json.wallet?.initialBalanceUsdt ?? 10000).toFixed(0)} USDT) ✔`
+            : `Wallet reset to ${(json.wallet?.initialBalanceUsdt ?? 10000).toFixed(0)} USDT ✔`,
           'info'
         );
         await onRefresh();
       } else {
-        onToast(json.error || 'تعذر إعادة الضبط', 'bad');
+        onToast(json.error || 'Failed to reset wallet', 'bad');
       }
     } finally {
       setSaving(false);
@@ -280,7 +280,7 @@ export default function WalletAutoTab({
   const handleSetInitialCapital = async () => {
     const val = Number(capitalDraft || wallet?.initialBalanceUsdt || 10000);
     if (!Number.isFinite(val) || val < 10 || val > 100_000_000) {
-      onToast('أدخل رأس مال صالح بين 10 و 100,000,000 USDT', 'bad');
+      onToast('Enter valid capital between 10 and 100,000,000 USDT', 'bad');
       return;
     }
     setSaving(true);
@@ -297,10 +297,10 @@ export default function WalletAutoTab({
       if (json.ok) {
         setCapitalDraft('');
         engine.applyServerBotSettings(undefined, json.wallet?.balanceUsdt);
-        onToast(`تم ضبط رصيد المحفظة إلى ${(json.wallet?.balanceUsdt ?? val).toFixed(2)} USDT مع الحفاظ على السجل ✔`, 'info');
+        onToast(`Wallet balance set to ${(json.wallet?.balanceUsdt ?? val).toFixed(2)} USDT (history preserved) ✔`, 'info');
         await onRefresh();
       } else {
-        onToast(json.error || 'تعذر تحديث رأس المال', 'bad');
+        onToast(json.error || 'Failed to update initial capital', 'bad');
       }
     } finally {
       setSaving(false);
@@ -328,7 +328,7 @@ export default function WalletAutoTab({
 
   const exportClosedTradesCsv = () => {
     if (!closedPositions.length) {
-      onToast('لا توجد صفقات مغلقة للتصدير', 'bad');
+      onToast('No closed trades to export', 'bad');
       return;
     }
     const headers = ['ID', 'Symbol', 'Side', 'Leverage', 'OrderType', 'Status', 'Entry', 'Exit', 'Qty', 'Fees', 'Slippage', 'Funding', 'NetPnlUsdt', 'R', 'Outcome', 'OpenedAt', 'ClosedAt'];
@@ -352,12 +352,12 @@ export default function WalletAutoTab({
       t.closedAt || '',
     ]);
     downloadCsv(`cipherx-paper-trades-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-    onToast('تم تصدير سجل الصفقات CSV ✔', 'info');
+    onToast('Trade history exported as CSV ✔', 'info');
   };
 
   const exportClosedTradesJson = () => {
     if (!closedPositions.length) {
-      onToast('لا توجد صفقات مغلقة للتصدير', 'bad');
+      onToast('No closed trades to export', 'bad');
       return;
     }
     downloadJson(`cipherx-paper-trades-${new Date().toISOString().slice(0, 10)}.json`, {
@@ -365,7 +365,7 @@ export default function WalletAutoTab({
       trades: closedPositions,
       ledger: ledger.slice(0, 200),
     });
-    onToast('تم تصدير سجل المحفظة JSON ✔', 'info');
+    onToast('Wallet history exported as JSON ✔', 'info');
   };
 
   return (
@@ -388,7 +388,7 @@ export default function WalletAutoTab({
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row">
             <Wallet size={18} color="var(--green)" />
-            <h3 style={{ margin: 0 }}>المحفظة التجريبية والحماية (Paper Trading)</h3>
+            <h3 style={{ margin: 0 }}>Paper Wallet & Protection (Paper Trading)</h3>
           </div>
           <div className="row wrap">
             <span
@@ -401,57 +401,57 @@ export default function WalletAutoTab({
               }`}
             >
               {botSettings?.emergencyStopped
-                ? 'إيقاف طارئ نشط'
+                ? 'Emergency Stop Active'
                 : botSettings?.autoTradeEnabled
-                  ? 'المحرك الآلي 24/7 يعمل'
-                  : 'التداول الآلي متوقف'}
+                  ? '24/7 Auto-Engine Running'
+                  : 'Auto-Trading Paused'}
             </span>
           </div>
         </div>
 
         <div className="grid g4" style={{ gap: 8 }}>
           <div className="tile">
-            <div className="l">صافي قيمة المحفظة (Equity)</div>
+            <div className="l">Portfolio Equity</div>
             <div className="v cy">{equity.toFixed(2)}$</div>
           </div>
           <div className="tile">
-            <div className="l">الرصيد المحقق</div>
+            <div className="l">Realized Balance</div>
             <div className="v">{(wallet?.balanceUsdt ?? 10000).toFixed(2)}$</div>
             <div className="hint num" style={{ fontSize: 10.5, marginTop: 2 }}>
-              متاح {availableUsdt.toFixed(0)}$
+              Avail {availableUsdt.toFixed(0)}$
             </div>
           </div>
           <div className="tile">
-            <div className="l">الربح/الخسارة غير المحققة</div>
+            <div className="l">Unrealized PnL</div>
             <div className={`v ${clsPnL(totalUnrealized)}`}>
               {totalUnrealized >= 0 ? '+' : ''}
               {totalUnrealized.toFixed(2)}$
             </div>
           </div>
           <div className="tile">
-            <div className="l">صافي الربح اليومي</div>
+            <div className="l">Daily Net PnL</div>
             <div className={`v ${clsPnL(wallet?.dailyPnlUsdt)}`}>
               {(wallet?.dailyPnlUsdt ?? 0) >= 0 ? '+' : ''}
               {(wallet?.dailyPnlUsdt ?? 0).toFixed(2)}$
             </div>
           </div>
           <div className="tile">
-            <div className="l">الهامش المحجوز</div>
+            <div className="l">Locked Margin</div>
             <div className="v">{(wallet?.lockedMarginUsdt ?? 0).toFixed(2)}$</div>
           </div>
           <div className="tile">
-            <div className="l">الربح المحقق التراكمي</div>
+            <div className="l">Cumulative Realized PnL</div>
             <div className={`v ${clsPnL(wallet?.realizedPnlUsdt)}`}>
               {(wallet?.realizedPnlUsdt ?? 0) >= 0 ? '+' : ''}
               {(wallet?.realizedPnlUsdt ?? 0).toFixed(2)}$
             </div>
           </div>
           <div className="tile">
-            <div className="l">الرسوم المدفوعة</div>
+            <div className="l">Fees Paid</div>
             <div className="v neg">-{(wallet?.totalFeesUsdt ?? 0).toFixed(2)}$</div>
           </div>
           <div className="tile">
-            <div className="l">صافي التمويل (Funding)</div>
+            <div className="l">Net Funding</div>
             <div className={`v ${clsPnL(wallet?.totalFundingUsdt)}`}>
               {(wallet?.totalFundingUsdt ?? 0) >= 0 ? '+' : ''}
               {(wallet?.totalFundingUsdt ?? 0).toFixed(2)}$
@@ -463,32 +463,32 @@ export default function WalletAutoTab({
         <div className="sep" />
         <div className="grid g4" style={{ gap: 8 }}>
           <div className="tile">
-            <div className="l">رادار المخاطرة الكلية (Heat)</div>
+            <div className="l">Portfolio Heat</div>
             <div className={`v ${portfolioHeatPct >= maxHeatPct * 0.85 ? 'neg' : 'cy'}`} style={{ fontSize: 13.5 }}>
               {portfolioHeatPct.toFixed(1)}% / {maxHeatPct}%{' '}
               <span className="dim">({portfolioHeatUsd.toFixed(0)}$)</span>
             </div>
           </div>
           <div className="tile">
-            <div className="l">استهلاك الهامش</div>
+            <div className="l">Margin Utilization</div>
             <div className={`v ${marginUtilPct >= 75 ? 'neg' : ''}`} style={{ fontSize: 13.5 }}>
               {marginUtilPct.toFixed(1)}%
             </div>
           </div>
           <div className="tile">
-            <div className="l">توازن الاتجاهات (حد ×{maxSameSide})</div>
+            <div className="l">Directional Balance (Max ×{maxSameSide})</div>
             <div className="v" style={{ fontSize: 13.5 }}>
               <span className="pos">{longOpenCount}L</span> / <span className="neg">{shortOpenCount}S</span>
             </div>
           </div>
           <div className="tile">
-            <div className="l">حارس BTC الماكرو</div>
+            <div className="l">BTC Macro Guard</div>
             <div className="v" style={{ fontSize: 12 }}>
               {botSettings?.btcFilterEnabled === false
-                ? 'معطّل'
+                ? 'Disabled'
                 : btcCtx
                   ? btcCtx.detail
-                  : 'نشط على الخادم'}
+                  : 'Active on Server'}
             </div>
           </div>
         </div>
@@ -498,9 +498,9 @@ export default function WalletAutoTab({
         <div className="row sb wrap" style={{ gap: 10, marginBottom: 8 }}>
           <div style={{ flex: 1, minWidth: 230 }}>
             <div className="hint" style={{ marginBottom: 4 }}>
-              نمط التنفيذ (Execution Mode):{' '}
+              Execution Mode:{' '}
               <b className={activeExecMode === 'AUTO' ? 'pos' : 'gold'}>
-                {activeExecMode === 'AUTO' ? 'AUTO — تداول آلي' : 'MANUAL — إشارات فقط'}
+                {activeExecMode === 'AUTO' ? 'AUTO — Automated Trading' : 'MANUAL — Signals Only'}
               </b>
             </div>
             <div className="seg">
@@ -512,7 +512,7 @@ export default function WalletAutoTab({
                   saveAutoSettings({ executionMode: 'MANUAL', autoTradeEnabled: false })
                 }
               >
-                يدوي (MANUAL)
+                MANUAL
               </button>
               <button
                 type="button"
@@ -522,7 +522,7 @@ export default function WalletAutoTab({
                   saveAutoSettings({ executionMode: 'AUTO', autoTradeEnabled: true }, true)
                 }
               >
-                آلي 24/7 (AUTO)
+                AUTO 24/7
               </button>
             </div>
           </div>
@@ -535,7 +535,7 @@ export default function WalletAutoTab({
               onClick={handleRunCycle}
             >
               <RefreshCw size={14} />
-              <span>فحص المحرك الآن</span>
+              <span>Run Scan Cycle</span>
             </button>
 
             {botSettings?.autoTradeEnabled && (
@@ -546,10 +546,10 @@ export default function WalletAutoTab({
                 onClick={() =>
                   saveAutoSettings({ executionMode: 'MANUAL', autoTradeEnabled: false })
                 }
-                title="يوقف فتح الصفقات الجديدة ويحافظ على إدارة وحماية المراكز الحالية"
+                title="Stops opening new trades while keeping protection active on open positions"
               >
                 <PauseCircle size={14} />
-                <span>إيقاف مؤقت للآلي</span>
+                <span>Pause Auto</span>
               </button>
             )}
 
@@ -558,27 +558,27 @@ export default function WalletAutoTab({
               className="btn sm red"
               disabled={saving}
               onClick={() => setConfirmEmergency(true)}
-              title="يوقف المحرك ويغلق جميع المراكز والأوامر فوراً"
+              title="Stops engine and immediately closes all positions and pending orders"
             >
               <AlertOctagon size={14} />
-              <span>إيقاف طارئ (Emergency Stop)</span>
+              <span>Emergency Stop</span>
             </button>
           </div>
         </div>
 
         <div className="hint" style={{ marginTop: 4 }}>
           {activeExecMode === 'MANUAL'
-            ? 'الوضع اليدوي: يولّد الإشارات والتحليلات دون فتح صفقات آلياً — تبقى حماية الوقف والأهداف وجني الأرباح الذكي فعّالة على صفقاتك المفتوحة.'
-            : 'الوضع الآلي: يقيّم فقط الإشارات الجديدة الصالحة بعد لحظة التفعيل (لا يسحب إشارات قديمة)، ويوزع رأس المال بالتساوي مع احترام حد الخسارة اليومية.'}
+            ? 'Manual Mode: Generates signals and analytics without auto-opening trades — stops, targets, and smart profit protection remain active on open positions.'
+            : 'Auto Mode: Evaluates only fresh valid signals after activation (never pulls stale history), allocates capital equally, and respects daily loss limits.'}
         </div>
 
         <div className="hint" style={{ marginTop: 6 }}>
           <ShieldCheck size={13} style={{ display: 'inline', marginInlineEnd: 4 }} />
-          الوقف يسبق التصفية بهامش أمان {botSettings?.minLiqSafetyPct ?? 25}% على الأقل · حد الخسارة
-          اليومي النشط: -{maxDailyLoss.toFixed(2)}$ · نبض الخادم:{' '}
+          Stop precedes liquidation by at least {botSettings?.minLiqSafetyPct ?? 25}% safety buffer · Active
+          Daily Loss Limit: -{maxDailyLoss.toFixed(2)}$ · Server Heartbeat:{' '}
           {(workerState?.lastHeartbeatAt || engineStatus?.lastHeartbeatAt)
             ? fmtAgo(workerState?.lastHeartbeatAt || engineStatus?.lastHeartbeatAt)
-            : 'جارٍ الاتصال'}
+            : 'Connecting'}
         </div>
       </div>
 
@@ -587,31 +587,31 @@ export default function WalletAutoTab({
         <div className="row sb wrap" style={{ marginBottom: 8 }}>
           <div className="row">
             <Layers size={16} color="var(--cyan)" />
-            <h3 style={{ margin: 0 }}>توزيع رأس المال بالتساوي وإدارة رأس المال الافتراضي</h3>
+            <h3 style={{ margin: 0 }}>Equal Capital Allocation & Virtual Capital Manager</h3>
           </div>
           <span className={`b ${allocation?.equalAllocationEnabled !== false ? 'b-open' : 'b-watch'}`}>
-            {allocation?.equalAllocationEnabled !== false ? 'توزيع متساوٍ نشط' : 'حجم ديناميكي'}
+            {allocation?.equalAllocationEnabled !== false ? 'Equal Allocation Active' : 'Dynamic Sizing'}
           </span>
         </div>
 
         {allocation && (
           <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
             <div className="tile">
-              <div className="l">حصة كل صفقة (Sleeve)</div>
+              <div className="l">Sleeve Allocation</div>
               <div className="v cy">{allocation.perPositionSleeveUsdt.toFixed(2)}$</div>
             </div>
             <div className="tile">
-              <div className="l">السيولة الاحتياطية ({allocation.cashReservePct}%)</div>
+              <div className="l">Cash Reserve ({allocation.cashReservePct}%)</div>
               <div className="v gold">{allocation.reservedCashUsdt.toFixed(2)}$</div>
             </div>
             <div className="tile">
-              <div className="l">الفتحات المتاحة / الحد</div>
+              <div className="l">Available Slots / Max</div>
               <div className="v">
                 {allocation.availableSleevesCount} / {allocation.maxOpenPositions}
               </div>
             </div>
             <div className="tile">
-              <div className="l">أقصى مخاطرة للصفقة ({effectiveSettings.riskPct ?? 1}%)</div>
+              <div className="l">Max Risk / Trade ({effectiveSettings.riskPct ?? 1}%)</div>
               <div className="v neg">-{allocation.maxPositionRiskUsd.toFixed(2)}$</div>
             </div>
           </div>
@@ -620,8 +620,8 @@ export default function WalletAutoTab({
         <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end' }}>
           <div style={{ flex: 1, minWidth: 190 }}>
             <label className="f" style={{ marginTop: 0 }}>
-              تعديل رأس المال الافتراضي (الحالي: {(wallet?.initialBalanceUsdt ?? 10000).toFixed(0)} USDT
-              {wallet?.simulationRunId ? ` · جولة ${wallet.simulationRunId.slice(-6)}` : ''})
+              Virtual Capital (Current: {(wallet?.initialBalanceUsdt ?? 10000).toFixed(0)} USDT
+              {wallet?.simulationRunId ? ` · Run ${wallet.simulationRunId.slice(-6)}` : ''})
             </label>
             <input
               type="number"
@@ -639,7 +639,7 @@ export default function WalletAutoTab({
             onClick={handleSetInitialCapital}
           >
             <PlayCircle size={14} />
-            <span>حفظ رأس المال (دون مسح السجل)</span>
+            <span>Save Capital (Keep History)</span>
           </button>
           <button
             type="button"
@@ -648,7 +648,7 @@ export default function WalletAutoTab({
             onClick={() => setConfirmResetTop(true)}
           >
             <RotateCcw size={13} />
-            <span>إعادة ضبط المحاكاة</span>
+            <span>Reset Simulation</span>
           </button>
         </div>
       </div>
@@ -660,28 +660,28 @@ export default function WalletAutoTab({
           className={subTab === 'positions' ? 'on' : ''}
           onClick={() => setSubTab('positions')}
         >
-          المراكز المفتوحة ({openPositions.length})
+          Open Positions ({openPositions.length})
         </button>
         <button
           type="button"
           className={subTab === 'auto' ? 'on' : ''}
           onClick={() => setSubTab('auto')}
         >
-          إعدادات الآلي والحماية
+          Auto-Trade & Risk
         </button>
         <button
           type="button"
           className={subTab === 'monitor' ? 'on' : ''}
           onClick={() => setSubTab('monitor')}
         >
-          المراقبة والسجلات ({engineLogs.length})
+          Monitor & Logs ({engineLogs.length})
         </button>
         <button
           type="button"
           className={subTab === 'history' ? 'on' : ''}
           onClick={() => setSubTab('history')}
         >
-          سجل الصفقات ({closedPositions.length})
+          Trade History ({closedPositions.length})
         </button>
       </div>
 
@@ -690,8 +690,8 @@ export default function WalletAutoTab({
         <div>
           {openPositions.length === 0 ? (
             <div className="card cx-card-purple empty">
-              لا توجد مراكز تجريبية مفتوحة حالياً. يمكنك فتح صفقة تجريبية من بطاقة أي إشارة أو
-              تفعيل «التداول الآلي 24/7» أعلاه.
+              No open paper positions right now. You can open a paper trade from any signal card or
+              enable 24/7 Auto-Trading above.
             </div>
           ) : (
             <div className="cards">
@@ -729,30 +729,30 @@ export default function WalletAutoTab({
                           )}
                           <span className="b b-good">{pos.leverage}x</span>
                           <span className={`b ${pos.status === 'OPEN' ? 'b-open' : 'b-pend'}`}>
-                            {pos.status === 'OPEN' ? 'مفتوحة' : 'Limit معلق'}
+                            {pos.status === 'OPEN' ? 'OPEN' : 'Pending Limit'}
                           </span>
                         </div>
                         <div className="hint" style={{ marginTop: 3 }}>
-                          <span>{fmtAgo(pos.openedAt)}</span> · <span>درجة {pos.score}</span> ·{' '}
-                          <span style={{ whiteSpace: 'nowrap' }}>هامش {pos.marginUsdt.toFixed(2)}$</span> ·{' '}
+                          <span>{fmtAgo(pos.openedAt)}</span> · <span>Score {pos.score}</span> ·{' '}
+                          <span style={{ whiteSpace: 'nowrap' }}>Margin {pos.marginUsdt.toFixed(2)}$</span> ·{' '}
                           <span style={{ whiteSpace: 'nowrap' }}>
-                            صيانة {pos.maintenanceMarginUsdt.toFixed(2)}$
+                            Maint {pos.maintenanceMarginUsdt.toFixed(2)}$
                           </span>
                           {Number(pos.meta?.peakFavR || 0) >= 0.8 && (
                             <>
                               {' '}
-                              · <span style={{ whiteSpace: 'nowrap' }}>القمة +{Number(pos.meta?.peakFavR).toFixed(2)}R</span>
+                              · <span style={{ whiteSpace: 'nowrap' }}>Peak +{Number(pos.meta?.peakFavR).toFixed(2)}R</span>
                             </>
                           )}
                           {pos.meta?.smartTpPartialDone && (
                             <span className="pos" style={{ whiteSpace: 'nowrap' }}>
                               {' '}
-                              · جني ذكي جزئي (+{Number(pos.meta?.smartTpPartialR || 0).toFixed(2)}R)
+                              · Smart Partial TP (+{Number(pos.meta?.smartTpPartialR || 0).toFixed(2)}R)
                             </span>
                           )}
                         </div>
                       </div>
-                      <div style={{ textAlign: 'left', flexShrink: 0 }}>
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
                         <div className={`num ${clsPnL(estNet)}`} style={{ fontSize: 16.5, fontWeight: 700 }}>
                           {estNet >= 0 ? '+' : ''}
                           {estNet.toFixed(2)}$
@@ -771,26 +771,26 @@ export default function WalletAutoTab({
 
                     <div className="ladder">
                       <div className="lv liq">
-                        <span className="n">التصفية</span>
+                        <span className="n">Liq</span>
                         <span className="p num">{fmtP(pos.liqPrice, tick)}</span>
-                        <span className="r">أمان {pos.safetyBufferPct.toFixed(0)}%</span>
+                        <span className="r">Safety {pos.safetyBufferPct.toFixed(0)}%</span>
                       </div>
                       <div className="lv sl">
-                        <span className="n">الوقف</span>
+                        <span className="n">Stop</span>
                         <span className="p num">
                           {fmtP(pos.stopCurrent, tick)}{' '}
                           {pos.meta?.shieldActive
-                            ? `(درع +${pos.meta.shieldLockR}R)`
+                            ? `(Shield +${pos.meta.shieldLockR}R)`
                             : pos.stopCurrent !== pos.stopLoss
-                              ? '(متحرك)'
+                              ? '(Trailing)'
                               : ''}
                         </span>
-                        <span className="r">يسبق التصفية</span>
+                        <span className="r">Before Liq</span>
                       </div>
                       <div className="lv entry">
-                        <span className="n">الدخول</span>
+                        <span className="n">Entry</span>
                         <span className="p num">{fmtP(pos.entryPrice, tick)}</span>
-                        <span className="r">متبقي {remPct}% ({pos.remainingQty})</span>
+                        <span className="r">Rem {remPct}% ({pos.remainingQty})</span>
                       </div>
                       {pos.tps.map((t, k) => (
                         <div key={k} className={`lv tp ${t.hit ? 'hit' : ''}`}>
@@ -804,13 +804,13 @@ export default function WalletAutoTab({
                     </div>
 
                     <div className="kv">
-                      <span>الرسوم + الانزلاق</span>
+                      <span>Fees + Slippage</span>
                       <span className="num neg">
                         -{(pos.feesUsdt + pos.slippageUsdt).toFixed(2)}$
                       </span>
                     </div>
                     <div className="kv">
-                      <span>التمويل المتراكم (Funding)</span>
+                      <span>Accrued Funding</span>
                       <span className={`num ${clsPnL(pos.fundingUsdt)}`}>
                         {pos.fundingUsdt >= 0 ? '+' : ''}
                         {pos.fundingUsdt.toFixed(4)}$
@@ -823,7 +823,7 @@ export default function WalletAutoTab({
                         className="btn sm"
                         onClick={() => onOpenChart(pos.symbol)}
                       >
-                        عرض الشارت
+                        Open Chart
                       </button>
                       <button
                         type="button"
@@ -831,7 +831,7 @@ export default function WalletAutoTab({
                         disabled={closingId === pos.id}
                         onClick={() => setConfirmCloseId(pos.id)}
                       >
-                        {pos.status === 'PENDING' ? 'إلغاء الأمر المعلق' : 'إغلاق عند Mark'}
+                        {pos.status === 'PENDING' ? 'Cancel Pending Order' : 'Close at Mark'}
                       </button>
                     </div>
                   </div>
@@ -847,11 +847,11 @@ export default function WalletAutoTab({
         <div className="card cx-card-cyan">
           <div className="row" style={{ marginBottom: 10 }}>
             <Sliders size={17} color="var(--cyan)" />
-            <h3 style={{ margin: 0 }}>إعدادات التداول الآلي وحماية رأس المال</h3>
+            <h3 style={{ margin: 0 }}>Auto-Trading & Capital Protection Settings</h3>
           </div>
           <div className="grid g2">
             <div>
-              <label className="f">المخاطرة لكل صفقة (%)</label>
+              <label className="f">Risk per Trade (%)</label>
               <input
                 type="number"
                 step="0.1"
@@ -860,7 +860,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">أقصى رافعة مالية مسموحة</label>
+              <label className="f">Max Allowed Leverage</label>
               <input
                 type="number"
                 value={effectiveSettings.maxLeverage ?? 15}
@@ -868,7 +868,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">الحد الأقصى للصفقات المفتوحة</label>
+              <label className="f">Max Open Positions</label>
               <input
                 type="number"
                 value={effectiveSettings.maxOpenPositions ?? 4}
@@ -878,7 +878,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">أدنى مسافة أمان قبل التصفية (%)</label>
+              <label className="f">Min Liq Safety Distance (%)</label>
               <input
                 type="number"
                 value={effectiveSettings.minLiqSafetyPct ?? 25}
@@ -888,7 +888,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">حد الخسارة اليومية (USDT)</label>
+              <label className="f">Daily Loss Limit (USDT)</label>
               <input
                 type="number"
                 value={effectiveSettings.dailyLossLimitUsdt ?? 500}
@@ -898,7 +898,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">حد الخسارة اليومية (%)</label>
+              <label className="f">Daily Loss Limit (%)</label>
               <input
                 type="number"
                 step="0.5"
@@ -909,7 +909,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">حد المخاطرة الكلية للمحفظة (%)</label>
+              <label className="f">Max Portfolio Heat (%)</label>
               <input
                 type="number"
                 step="0.5"
@@ -920,7 +920,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">أقصى صفقات بنفس الاتجاه</label>
+              <label className="f">Max Same-Direction Positions</label>
               <input
                 type="number"
                 value={effectiveSettings.maxSameSidePositions ?? 3}
@@ -930,7 +930,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">أدنى سيولة 24س (مليون $)</label>
+              <label className="f">Min 24h Liquidity ($M)</label>
               <input
                 type="number"
                 step="5"
@@ -941,7 +941,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">نسبة الاحتياطي النقدي غير المستثمر (%)</label>
+              <label className="f">Unallocated Cash Reserve (%)</label>
               <input
                 type="number"
                 step="1"
@@ -954,7 +954,7 @@ export default function WalletAutoTab({
               />
             </div>
             <div>
-              <label className="f">أقصى سبريد دفتر أوامر (bps)</label>
+              <label className="f">Max Order Book Spread (bps)</label>
               <input
                 type="number"
                 step="0.5"
@@ -967,7 +967,7 @@ export default function WalletAutoTab({
           </div>
 
           <div className="tog" style={{ marginTop: 8 }}>
-            <span>توزيع رأس المال بالتساوي على المراكز المتاحة (Equal Capital Allocation)</span>
+            <span>Equal Capital Allocation Across Available Slots</span>
             <div
               className={`sw ${effectiveSettings.equalAllocationEnabled !== false ? 'on' : ''}`}
               onClick={() =>
@@ -980,7 +980,7 @@ export default function WalletAutoTab({
           </div>
 
           <div className="tog" style={{ marginTop: 8 }}>
-            <span>حماية اتجاه BTC الماكرو (تقييد الصفقات المعاكسة للصدمات والاتجاه القوي)</span>
+            <span>BTC Macro Direction Guard (Restricts counter-trend trades during shocks)</span>
             <div
               className={`sw ${effectiveSettings.btcFilterEnabled !== false ? 'on' : ''}`}
               onClick={() =>
@@ -993,7 +993,7 @@ export default function WalletAutoTab({
           </div>
 
           <div className="tog" style={{ marginTop: 8 }}>
-            <span>درع حماية الأرباح الذكي (قفل أرباح القمة + خروج انعكاس السيولة على 1m/5m)</span>
+            <span>Smart Profit Shield (Peak profit lock + 1m/5m liquidity reversal exit)</span>
             <div
               className={`sw ${effectiveSettings.smartProfitShield !== false ? 'on' : ''}`}
               onClick={() =>
@@ -1006,7 +1006,7 @@ export default function WalletAutoTab({
           </div>
 
           <div className="tog" style={{ marginTop: 8 }}>
-            <span>جني الأرباح الذكي قبل الأهداف (إغلاق جزئي/كامل عند ضعف الزخم وانعكاس 1m/5m)</span>
+            <span>Smart Take-Profit Before Targets (Partial/full close on momentum decay)</span>
             <div
               className={`sw ${effectiveSettings.smartTakeProfitEnabled !== false ? 'on' : ''}`}
               onClick={() =>
@@ -1021,7 +1021,7 @@ export default function WalletAutoTab({
           {effectiveSettings.smartTakeProfitEnabled !== false && (
             <div className="grid g3" style={{ marginTop: 8 }}>
               <div>
-                <label className="f">حساسية جني الأرباح الذكي</label>
+                <label className="f">Smart TP Sensitivity</label>
                 <select
                   value={effectiveSettings.smartTakeProfitSensitivity || 'balanced'}
                   onChange={(e) =>
@@ -1031,13 +1031,13 @@ export default function WalletAutoTab({
                     }))
                   }
                 >
-                  <option value="conservative">متحفظ</option>
-                  <option value="balanced">متوازن</option>
-                  <option value="aggressive">سريع</option>
+                  <option value="conservative">Conservative</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="aggressive">Fast</option>
                 </select>
               </div>
               <div>
-                <label className="f">أدنى ربح للتفعيل (R)</label>
+                <label className="f">Min Profit to Trigger (R)</label>
                 <input
                   type="number"
                   step="0.1"
@@ -1050,7 +1050,7 @@ export default function WalletAutoTab({
                 />
               </div>
               <div>
-                <label className="f">نسبة الإغلاق الجزئي (%)</label>
+                <label className="f">Partial Close Ratio (%)</label>
                 <input
                   type="number"
                   step="5"
@@ -1065,7 +1065,7 @@ export default function WalletAutoTab({
             </div>
           )}
 
-          <label className="f">أدنى مستوى إشارة للتنفيذ الآلي</label>
+          <label className="f">Minimum Signal Tier for Auto-Execution</label>
           <div className="seg">
             {(['GOOD', 'STRONG'] as const).map((tier) => (
               <button
@@ -1074,12 +1074,12 @@ export default function WalletAutoTab({
                 className={effectiveSettings.minTier === tier ? 'on' : ''}
                 onClick={() => setDraft((d) => ({ ...d, minTier: tier }))}
               >
-                {tier === 'GOOD' ? 'GOOD وأعلى' : 'STRONG فقط'}
+                {tier === 'GOOD' ? 'GOOD & Higher' : 'STRONG Only'}
               </button>
             ))}
           </div>
 
-          <label className="f">العملات المسموح بتداولها آلياً (مفصولة بفاصلة)</label>
+          <label className="f">Allowed Symbols for Auto-Trading (comma-separated)</label>
           <input
             value={(effectiveSettings.allowedSymbols || []).join(',')}
             onChange={(e) =>
@@ -1096,13 +1096,13 @@ export default function WalletAutoTab({
 
           {draft && (
             <div className="warn row sb wrap" style={{ marginTop: 12 }}>
-              <span>توجد تعديلات غير محفوظة في إعدادات التداول الآلي.</span>
+              <span>You have unsaved auto-trading changes.</span>
               <button
                 type="button"
                 className="btn sm"
                 onClick={() => setDraft(null)}
               >
-                تراجع عن التعديلات
+                Discard Changes
               </button>
             </div>
           )}
@@ -1114,7 +1114,7 @@ export default function WalletAutoTab({
               disabled={saving}
               onClick={() => saveAutoSettings(effectiveSettings)}
             >
-              {saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات التداول الآلي'}
+              {saving ? 'Saving…' : 'Save Auto-Trade Settings'}
             </button>
 
             <button
@@ -1123,7 +1123,7 @@ export default function WalletAutoTab({
               onClick={() => setConfirmResetSettings(true)}
             >
               <RotateCcw size={13} />
-              <span>إعادة ضبط المحفظة التجريبية</span>
+              <span>Reset Paper Wallet</span>
             </button>
           </div>
         </div>
@@ -1140,7 +1140,7 @@ export default function WalletAutoTab({
               <div className="row sb wrap" style={{ marginBottom: 10 }}>
                 <div className="row">
                   <Server size={16} color="var(--purple)" />
-                  <h3 style={{ margin: 0 }}>حالة الخادم الخلفي والمحرك المستمر (Worker Monitor)</h3>
+                  <h3 style={{ margin: 0 }}>Backend & Continuous Worker Status (Worker Monitor)</h3>
                 </div>
                 <span className={`b ${st === 'RUNNING' ? 'b-open' : st === 'ERROR' ? 'b-short' : 'b-watch'}`}>
                   {st}
@@ -1149,69 +1149,69 @@ export default function WalletAutoTab({
 
               <div className="grid g4" style={{ gap: 8 }}>
                 <div className="tile">
-                  <div className="l">اتصال Worker</div>
+                  <div className="l">Worker Status</div>
                   <div className={`v ${ws?.workerConnected ? 'pos' : 'gold'}`}>
-                    {ws?.workerConnected ? 'متصل' : engineStatus?.running ? 'مدمج بالخادم' : 'متوقف'}
+                    {ws?.workerConnected ? 'Connected' : engineStatus?.running ? 'Embedded' : 'Stopped'}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">اتصال Supabase</div>
+                  <div className="l">Supabase Sync</div>
                   <div className={`v ${ws?.supabaseConnected ? 'pos' : 'gold'}`}>
-                    {ws?.supabaseConnected ? 'متصل' : 'تخزين محلي احتياطي'}
+                    {ws?.supabaseConnected ? 'Connected' : 'Local Fallback'}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">نمط التنفيذ</div>
+                  <div className="l">Execution Mode</div>
                   <div className={`v ${execMode === 'AUTO' ? 'pos' : 'gold'}`}>{execMode}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">مدة التشغيل (Uptime)</div>
+                  <div className="l">Uptime</div>
                   <div className="v">{fmtUptime(ws?.uptimeSec)}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">آخر نبض (Heartbeat)</div>
+                  <div className="l">Last Heartbeat</div>
                   <div className="v" style={{ fontSize: 12 }}>
                     {ws?.lastHeartbeatAt ? fmtAgo(ws.lastHeartbeatAt) : '—'}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">آخر مسح سوق (Scan)</div>
+                  <div className="l">Last Market Scan</div>
                   <div className="v" style={{ fontSize: 12 }}>
                     {ws?.lastScanAt ? fmtAgo(ws.lastScanAt) : '—'}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">آخر تقييم إشارة</div>
+                  <div className="l">Last Signal Eval</div>
                   <div className="v" style={{ fontSize: 12 }}>
                     {ws?.lastSignalEvalAt ? fmtAgo(ws.lastSignalEvalAt) : '—'}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">آخر تنفيذ صفقة</div>
+                  <div className="l">Last Trade Exec</div>
                   <div className="v" style={{ fontSize: 12 }}>
                     {ws?.lastTradeExecAt ? fmtAgo(ws.lastTradeExecAt) : '—'}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">عملات مفحوصة / إشارات</div>
+                  <div className="l">Scanned / Signals</div>
                   <div className="v">
                     {ws?.symbolsScanned ?? 0} / {ws?.activeSignalsCount ?? 0}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">مراكز مفتوحة / معلقة</div>
+                  <div className="l">Open / Pending</div>
                   <div className="v">
                     {ws?.openPositionsCount ?? openPositions.length} / {ws?.pendingOrdersCount ?? 0}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">عمليات اليوم / دورات</div>
+                  <div className="l">Trades Today / Cycles</div>
                   <div className="v">
                     {ws?.tradesToday ?? 0} / {ws?.cyclesCompleted ?? engineStatus?.scanCycles ?? 0}
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">حالة Paper Trading</div>
+                  <div className="l">Paper Trading</div>
                   <div className="v" style={{ fontSize: 12 }}>
                     {ws?.paperTradingStatus || 'ACTIVE'}
                   </div>
@@ -1220,7 +1220,7 @@ export default function WalletAutoTab({
 
               {(ws?.lastError || engineStatus?.lastError) && (
                 <div className="warn" style={{ marginTop: 10 }}>
-                  آخر خطأ مسجّل: {ws?.lastError || engineStatus?.lastError} (تتابع الأخطاء:{' '}
+                  Last Recorded Error: {ws?.lastError || engineStatus?.lastError} (Consecutive Errors:{' '}
                   {ws?.consecutiveErrors ?? engineStatus?.consecutiveErrors ?? 0})
                 </div>
               )}
@@ -1228,11 +1228,11 @@ export default function WalletAutoTab({
               <div className="row wrap" style={{ marginTop: 10 }}>
                 <button type="button" className="btn sm pri" disabled={saving} onClick={handleRunCycle}>
                   <Activity size={13} />
-                  <span>فحص فوري وتحديث النبض</span>
+                  <span>Scan Now & Refresh Heartbeat</span>
                 </button>
                 <button type="button" className="btn sm" onClick={onRefresh}>
                   <RefreshCw size={13} />
-                  <span>تحديث السجلات</span>
+                  <span>Refresh Logs</span>
                 </button>
               </div>
             </div>
@@ -1240,11 +1240,11 @@ export default function WalletAutoTab({
             <div className="card cx-card-cyan">
               <div className="row" style={{ marginBottom: 10 }}>
                 <Cpu size={16} color="var(--cyan)" />
-                <h3 style={{ margin: 0 }}>سجل قرارات المحرك الخلفي (Engine Decision Logs)</h3>
+                <h3 style={{ margin: 0 }}>Backend Engine Decision Logs</h3>
               </div>
               {engineLogs.length === 0 ? (
                 <div className="empty" style={{ padding: 14 }}>
-                  لا توجد سجلات محرك بعد — اضغط «فحص فوري وتحديث النبض» لتسجيل دورة حية.
+                  No engine logs yet — click “Scan Now & Refresh Heartbeat” to record a live cycle.
                 </div>
               ) : (
                 <>
@@ -1279,11 +1279,11 @@ export default function WalletAutoTab({
                     <table className="tbl">
                       <thead>
                         <tr>
-                          <th>الوقت</th>
-                          <th>المستوى</th>
-                          <th>التصنيف</th>
-                          <th>الرمز</th>
-                          <th>الرسالة</th>
+                          <th>Time</th>
+                          <th>Level</th>
+                          <th>Category</th>
+                          <th>Symbol</th>
+                          <th>Message</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1350,17 +1350,17 @@ export default function WalletAutoTab({
             <div className="row sb wrap" style={{ marginBottom: 10 }}>
               <div className="row">
                 <History size={17} color="var(--cyan)" />
-                <h3 style={{ margin: 0 }}>سجل الصفقات التجريبية المغلقة</h3>
+                <h3 style={{ margin: 0 }}>Closed Paper Trades</h3>
               </div>
               {closedPositions.length > 0 && (
                 <div className="row" style={{ gap: 6 }}>
                   <button type="button" className="btn sm" onClick={exportClosedTradesCsv}>
                     <Download size={12} />
-                    <span>تصدير CSV</span>
+                    <span>Export CSV</span>
                   </button>
                   <button type="button" className="btn sm" onClick={exportClosedTradesJson}>
                     <Download size={12} />
-                    <span>تصدير JSON</span>
+                    <span>Export JSON</span>
                   </button>
                 </div>
               )}
@@ -1369,22 +1369,22 @@ export default function WalletAutoTab({
             {executedClosed.length > 0 && (
               <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
                 <div className="tile">
-                  <div className="l">صفقات منفذة</div>
+                  <div className="l">Executed Trades</div>
                   <div className="v">{executedClosed.length}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">نسبة الفوز</div>
+                  <div className="l">Win Rate</div>
                   <div className={`v ${winPct >= 50 ? 'pos' : ''}`}>{winPct.toFixed(0)}%</div>
                 </div>
                 <div className="tile">
-                  <div className="l">إجمالي الصافي</div>
+                  <div className="l">Total Net PnL</div>
                   <div className={`v ${clsPnL(netSum)}`}>
                     {netSum >= 0 ? '+' : ''}
                     {netSum.toFixed(2)}$
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">متوسط R</div>
+                  <div className="l">Avg R</div>
                   <div className={`v ${clsPnL(avgR)}`}>
                     {avgR >= 0 ? '+' : ''}
                     {avgR.toFixed(2)}R
@@ -1397,10 +1397,10 @@ export default function WalletAutoTab({
               <div className="chips" style={{ marginBottom: 8 }}>
                 {(
                   [
-                    ['all', `الكل (${closedPositions.length})`],
-                    ['win', 'رابحة'],
-                    ['loss', 'خاسرة'],
-                    ['smart', 'حماية / جني ذكي'],
+                    ['all', `All (${closedPositions.length})`],
+                    ['win', 'Winning'],
+                    ['loss', 'Losing'],
+                    ['smart', 'Shield / Smart TP'],
                   ] as const
                 ).map(([k, lbl]) => (
                   <button
@@ -1417,7 +1417,7 @@ export default function WalletAutoTab({
 
             {filteredClosed.length === 0 ? (
               <div className="empty" style={{ padding: 14 }}>
-                {closedPositions.length === 0 ? 'لا توجد صفقات مغلقة بعد.' : 'لا توجد صفقات مطابقة للفلتر.'}
+                {closedPositions.length === 0 ? 'No closed trades yet.' : 'No trades match this filter.'}
               </div>
             ) : (
               <>
@@ -1463,16 +1463,16 @@ export default function WalletAutoTab({
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>التاريخ</th>
-                        <th>الرمز</th>
-                        <th>النوع</th>
-                        <th>الدخول</th>
-                        <th>الخروج</th>
-                        <th>التمويل</th>
-                        <th>الرسوم</th>
-                        <th>الصافي $</th>
+                        <th>Date</th>
+                        <th>Symbol</th>
+                        <th>Side</th>
+                        <th>Entry</th>
+                        <th>Exit</th>
+                        <th>Funding</th>
+                        <th>Fees</th>
+                        <th>Net $</th>
                         <th>R</th>
-                        <th>النتيجة</th>
+                        <th>Outcome</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1520,11 +1520,11 @@ export default function WalletAutoTab({
           <div className="card cx-card-purple">
             <div className="row" style={{ marginBottom: 10 }}>
               <BookOpen size={16} color="var(--purple)" />
-              <h3 style={{ margin: 0 }}>دفتر العمليات المالية (Idempotent Ledger)</h3>
+              <h3 style={{ margin: 0 }}>Financial Ledger (Idempotent Ledger)</h3>
             </div>
             {ledger.length === 0 ? (
               <div className="empty" style={{ padding: 14 }}>
-                لا توجد قيود مسجلة بعد.
+                No ledger entries recorded yet.
               </div>
             ) : (
               <>
@@ -1543,7 +1543,7 @@ export default function WalletAutoTab({
                       </div>
                       <div className="row sb wrap hint num" style={{ marginTop: 4 }}>
                         <span>{fmtDt(e.createdAt)}</span>
-                        <span>الرصيد: {e.balanceAfterUsdt.toFixed(2)}$</span>
+                        <span>Balance: {e.balanceAfterUsdt.toFixed(2)}$</span>
                       </div>
                       {e.note && <div className="hint" style={{ marginTop: 3 }}>{e.note}</div>}
                     </div>
@@ -1554,12 +1554,12 @@ export default function WalletAutoTab({
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>الوقت</th>
-                        <th>العملية</th>
-                        <th>الرمز</th>
-                        <th>المبلغ</th>
-                        <th>الرصيد بعد</th>
-                        <th>التفاصيل</th>
+                        <th>Time</th>
+                        <th>Operation</th>
+                        <th>Symbol</th>
+                        <th>Amount</th>
+                        <th>Balance After</th>
+                        <th>Details</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1590,14 +1590,14 @@ export default function WalletAutoTab({
       <NeonModal
         open={confirmEmergency}
         onClose={() => setConfirmEmergency(false)}
-        title="تأكيد الإيقاف الطارئ (Emergency Stop)"
-        subtitle="إجراء عاجل لحماية المحفظة التجريبية"
+        title="Confirm Emergency Stop"
+        subtitle="Urgent action to protect paper portfolio"
         tone="red"
         icon={<AlertOctagon size={19} />}
         footer={
           <>
             <button type="button" className="btn sm" onClick={() => setConfirmEmergency(false)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1605,28 +1605,28 @@ export default function WalletAutoTab({
               disabled={saving}
               onClick={handleEmergencyStop}
             >
-              {saving ? 'جارٍ التنفيذ…' : 'تأكيد الإيقاف الطارئ وإغلاق الكل'}
+              {saving ? 'Executing…' : 'Confirm Emergency Stop & Close All'}
             </button>
           </>
         }
       >
         <div className="hint" style={{ lineHeight: 1.8 }}>
-          سيتم إيقاف المحرك الآلي فوراً وتحويل التنفيذ إلى MANUAL، وإغلاق جميع المراكز التجريبية
-          المفتوحة والأوامر المعلقة عند السعر المرجعي الحالي.
+          Auto-trading will stop immediately, switching execution mode back to MANUAL, and closing
+          all open paper positions and pending orders at current mark prices.
         </div>
       </NeonModal>
 
       <NeonModal
         open={confirmResetTop}
         onClose={() => setConfirmResetTop(false)}
-        title="إعادة ضبط المحاكاة التجريبية"
-        subtitle="إعادة تعيين رصيد Paper Wallet والمراكز"
+        title="Reset Paper Simulation"
+        subtitle="Reset Paper Wallet balance and positions"
         tone="gold"
         icon={<RotateCcw size={19} />}
         footer={
           <>
             <button type="button" className="btn sm" onClick={() => setConfirmResetTop(false)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1639,13 +1639,13 @@ export default function WalletAutoTab({
                 )
               }
             >
-              {saving ? 'جارٍ التنفيذ…' : 'تأكيد إعادة ضبط المحاكاة'}
+              {saving ? 'Executing…' : 'Confirm Simulation Reset'}
             </button>
           </>
         }
       >
         <div className="hint" style={{ lineHeight: 1.8, marginBottom: 12 }}>
-          سيتم إعادة تصفير المراكز المفتوحة وضبط الرصيد على{' '}
+          Open positions will be cleared and wallet balance reset to{' '}
           <b className="num cy">
             {capitalDraft && Number(capitalDraft) >= 10
               ? Number(capitalDraft).toFixed(0)
@@ -1661,15 +1661,15 @@ export default function WalletAutoTab({
             checked={archiveOnReset}
             onChange={(e) => setArchiveOnReset(e.target.checked)}
           />
-          <span>أرشفة السجل السابق بدلاً من حذفه</span>
+          <span>Archive previous trade history instead of deleting</span>
         </label>
       </NeonModal>
 
       <NeonModal
         open={confirmResetSettings}
         onClose={() => setConfirmResetSettings(false)}
-        title="تأكيد إعادة ضبط المحفظة التجريبية"
-        subtitle="سيتم أرشفة السجل السابق وإعادة الرصيد الافتراضي"
+        title="Confirm Paper Wallet Reset"
+        subtitle="Previous history will be archived and virtual balance restored"
         tone="red"
         icon={<AlertTriangle size={19} />}
         footer={
@@ -1679,7 +1679,7 @@ export default function WalletAutoTab({
               className="btn sm"
               onClick={() => setConfirmResetSettings(false)}
             >
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1687,14 +1687,14 @@ export default function WalletAutoTab({
               disabled={saving}
               onClick={() => handleResetWallet(true)}
             >
-              {saving ? 'جارٍ التنفيذ…' : 'تأكيد إعادة الضبط مع الأرشفة'}
+              {saving ? 'Executing…' : 'Confirm Reset & Archive'}
             </button>
           </>
         }
       >
         <div className="hint" style={{ lineHeight: 1.8 }}>
-          سيتم إغلاق أي مراكز تجريبية حالية وأرشفة جولة المحاكاة السابقة قبل بدء جولة جديدة برأس
-          المال الافتراضي.
+          Any active paper positions will be closed and the current simulation round will be
+          archived before starting fresh with virtual capital.
         </div>
       </NeonModal>
 
@@ -1708,16 +1708,16 @@ export default function WalletAutoTab({
             onClose={() => setConfirmCloseId(null)}
             title={
               target?.status === 'PENDING'
-                ? `إلغاء الأمر المعلق — ${target ? shortSym(target.symbol) : ''}`
-                : `إغلاق المركز التجريبي — ${target ? shortSym(target.symbol) : ''}`
+                ? `Cancel Pending Order — ${target ? shortSym(target.symbol) : ''}`
+                : `Close Paper Position — ${target ? shortSym(target.symbol) : ''}`
             }
-            subtitle="تنفيذ فوري على المحفظة التجريبية عند سعر Mark"
+            subtitle="Immediate paper execution at current Mark price"
             tone="red"
             icon={<AlertTriangle size={18} />}
             footer={
               <>
                 <button type="button" className="btn sm" onClick={() => setConfirmCloseId(null)}>
-                  تراجع
+                  Back
                 </button>
                 <button
                   type="button"
@@ -1730,19 +1730,20 @@ export default function WalletAutoTab({
                   }}
                 >
                   {target && closingId === target.id
-                    ? 'جارٍ التنفيذ…'
+                    ? 'Executing…'
                     : target?.status === 'PENDING'
-                      ? 'تأكيد إلغاء الأمر'
-                      : 'تأكيد الإغلاق عند Mark'}
+                      ? 'Confirm Cancel Order'
+                      : 'Confirm Close at Mark'}
                 </button>
               </>
             }
           >
             {target && (
               <div className="hint" style={{ lineHeight: 1.8 }}>
-                سيتم {target.status === 'PENDING' ? 'إلغاء الأمر المعلق' : 'إغلاق المركز'}{' '}
-                <b className="num">{target.symbol}</b> ({target.side} {target.leverage}x) عند السعر
-                المرجعي الحالي <b className="num cy">{fmtP(markMap[target.symbol] || target.entryPrice, target.meta?.tick)}</b>.
+                {target.status === 'PENDING' ? 'Pending order' : 'Open position'}{' '}
+                <b className="num">{target.symbol}</b> ({target.side} {target.leverage}x) will be{' '}
+                {target.status === 'PENDING' ? 'cancelled' : 'closed'} at current mark price{' '}
+                <b className="num cy">{fmtP(markMap[target.symbol] || target.entryPrice, target.meta?.tick)}</b>.
               </div>
             )}
           </NeonModal>

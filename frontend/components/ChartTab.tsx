@@ -16,8 +16,8 @@ import {
 } from 'lucide-react';
 import { f2 } from '@/shared/cx-engine/analyzer';
 import { isN, TF_MS } from '@/shared/cx-engine/indicators';
-import { headline } from '@/shared/cx-engine/planner';
-import type { ModeConfig, PaperPosition, TradingMode } from '@/shared/cx-engine/types';
+import { headline, sizePosition } from '@/shared/cx-engine/planner';
+import type { LiveAccountSnapshot, ModeConfig, PaperPosition, TradingMode } from '@/shared/cx-engine/types';
 import CandlestickChart, { type ChartOverlayData } from '@/frontend/components/CandlestickChart';
 import LiquidityRadar from '@/frontend/components/LiquidityRadar';
 import NeonModal from '@/frontend/components/NeonModal';
@@ -40,6 +40,7 @@ interface ChartTabProps {
   engine: CipherClientEngine;
   openPositions: PaperPosition[];
   tradingMode?: TradingMode;
+  liveSnapshot?: LiveAccountSnapshot | null;
   onOpenWallet?: () => void;
   onExecutePaper: (sym: string, evaluation?: any) => Promise<void>;
   onExecuteLive?: (sym: string, evaluation?: any) => Promise<void>;
@@ -48,16 +49,17 @@ interface ChartTabProps {
 }
 
 const TFL: Record<string, string> = {
-  trigger: 'محفّز',
-  setup: 'وسيط',
-  trend: 'اتجاه',
-  htf: 'أعلى',
+  trigger: 'Trigger',
+  setup: 'Setup',
+  trend: 'Trend',
+  htf: 'HTF',
 };
 
 export default function ChartTab({
   engine,
   openPositions,
   tradingMode = 'PAPER',
+  liveSnapshot,
   onOpenWallet,
   onExecutePaper,
   onExecuteLive,
@@ -187,11 +189,11 @@ export default function ChartTab({
 
   const renderTrd = (v: number) =>
     v > 0.25 ? (
-      <span className="pos">صاعد</span>
+      <span className="pos">Bullish</span>
     ) : v < -0.25 ? (
-      <span className="neg">هابط</span>
+      <span className="neg">Bearish</span>
     ) : (
-      <span className="mut">محايد</span>
+      <span className="mut">Neutral</span>
     );
 
   const B = r.book && (nowMs === 0 || nowMs - r.bookAt < 120e3) ? r.book : null;
@@ -206,7 +208,7 @@ export default function ChartTab({
     if (!v) return;
     const target = v.endsWith('USDT') ? v : `${v}USDT`;
     if (!S.meta[target]) {
-      onToast('الرمز غير موجود في عقود USDⓈ-M الدائمة', 'bad');
+      onToast('Symbol not found in USDⓈ-M Perpetuals', 'bad');
       return;
     }
     setCustomSym('');
@@ -232,8 +234,7 @@ export default function ChartTab({
           </select>
           <div className="row" style={{ gap: 6, flex: '1 1 180px', maxWidth: 260, minWidth: 0 }}>
             <input
-              className="cx-input-rtl"
-              placeholder="رمز آخر مثل PEPE"
+              placeholder="Other pair, e.g. PEPE"
               value={customSym}
               onChange={(e) => setCustomSym(e.target.value)}
               onKeyDown={(e) => {
@@ -244,11 +245,11 @@ export default function ChartTab({
               type="button"
               className="btn sm pri"
               onClick={submitCustomSymbol}
-              title="فتح الرمز"
+              title="Open pair"
               style={{ flexShrink: 0 }}
             >
               <Search size={13} />
-              <span>عرض</span>
+              <span>Load</span>
             </button>
           </div>
           <div className="seg" style={{ flex: 1, minWidth: 220 }}>
@@ -275,7 +276,7 @@ export default function ChartTab({
             <div className="px">{fmtP(r.price, tick)}</div>
           </div>
           <div className={`num ${clsPnL(r.chg)}`} style={{ fontSize: 16, fontWeight: 700 }}>
-            {fmtPct(r.chg)} <span className="hint">24س</span>
+            {fmtPct(r.chg)} <span className="hint">24h</span>
           </div>
           <div className="hint num">
             H {fmtP(r.hi, tick)} · L {fmtP(r.lo, tick)} · Vol {fmtUsd(r.vol)}
@@ -295,17 +296,17 @@ export default function ChartTab({
           <div className="row sb wrap">
             <div className="row wrap" style={{ gap: 6 }}>
               <span className={`b ${activePaper.side === 'LONG' ? 'b-long' : 'b-short'}`}>
-                مركز {activePaper.side} {activePaper.leverage}x
+                {activePaper.side} {activePaper.leverage}x Position
               </span>
               <span className={`b ${activePaper.status === 'OPEN' ? 'b-open' : 'b-pend'}`}>
-                {activePaper.status === 'OPEN' ? 'مفتوحة الآن' : 'أمر Limit معلق'}
+                {activePaper.status === 'OPEN' ? 'OPEN NOW' : 'PENDING LIMIT'}
               </span>
               {activePaper.meta?.shieldActive && (
-                <span className="b b-good">درع +{activePaper.meta.shieldLockR}R</span>
+                <span className="b b-good">Shield +{activePaper.meta.shieldLockR}R</span>
               )}
               {activePaper.meta?.smartTpPartialDone && (
                 <span className="b b-open">
-                  جني ذكي جزئي (+{Number(activePaper.meta.smartTpPartialR || 0).toFixed(2)}R)
+                  Smart Partial TP (+{Number(activePaper.meta.smartTpPartialR || 0).toFixed(2)}R)
                 </span>
               )}
             </div>
@@ -332,7 +333,7 @@ export default function ChartTab({
                 onClick={() => onOpenWallet?.()}
               >
                 <Wallet size={13} />
-                <span>إدارة في المحفظة</span>
+                <span>Manage in Wallet</span>
               </button>
             </div>
           </div>
@@ -345,12 +346,12 @@ export default function ChartTab({
           <div className="card cx-card-cyan">
             <h3>
               <Activity size={16} color="var(--cyan)" />
-              <span>تقرير التحليل</span>
-              <span className="sub">شموع مغلقة فقط — لا إعادة رسم</span>
+              <span>Analysis Report</span>
+              <span className="sub">Closed candles only — non-repainting</span>
             </h3>
             {!R ? (
               <div className="empty">
-                {r.loading ? 'جارٍ تحميل البيانات…' : r.err || 'لا بيانات كافية بعد'}
+                {r.loading ? 'Loading chart & indicator data…' : r.err || 'Insufficient data yet'}
               </div>
             ) : (
               <>
@@ -368,7 +369,7 @@ export default function ChartTab({
                           {R.dir > 0 ? 'LONG' : 'SHORT'}
                         </span>
                       ) : (
-                        <span className="b b-watch">محايد</span>
+                        <span className="b b-watch">NEUTRAL</span>
                       )}
                       {R.tier !== 'NONE' && (
                         <span
@@ -381,10 +382,10 @@ export default function ChartTab({
                       )}
                       <span className="b b-watch">{R.grade}</span>
                       {R.regime.squeezeFired && (
-                        <span className="b b-strong">انفجار TTM Squeeze</span>
+                        <span className="b b-strong">TTM Squeeze Fired</span>
                       )}
                       {!R.regime.squeezeFired && R.regime.ttmSqueeze && (
-                        <span className="b b-pend">انضغاط TTM</span>
+                        <span className="b b-pend">TTM Squeeze</span>
                       )}
                       {R.sessionLabel && (
                         <span className="b b-watch">{R.sessionLabel}</span>
@@ -413,14 +414,14 @@ export default function ChartTab({
 
                 <div className="grid g4" style={{ gap: 6, marginBottom: 8 }}>
                   <div className="tile">
-                    <div className="l">صافي الميل</div>
+                    <div className="l">Net Bias</div>
                     <div className={`v ${clsPnL(R.net)}`}>
                       {R.net >= 0 ? '+' : ''}
                       {R.net.toFixed(2)}
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">عوامل متوافقة</div>
+                    <div className="l">Confluence</div>
                     <div className="v">
                       {R.aligned}/{R.parts.length}
                     </div>
@@ -435,17 +436,17 @@ export default function ChartTab({
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">النظام</div>
+                    <div className="l">Regime</div>
                     <div className="v" style={{ fontSize: 13 }}>
                       {REG_MAP[R.regime.type] || R.regime.type}
                       {R.regime.squeezeFired
-                        ? ' · انفجار!'
+                        ? ' · Fired!'
                         : R.regime.ttmSqueeze
                           ? ' · TTM'
                           : R.regime.squeeze
-                            ? ' · انضغاط'
+                            ? ' · Squeeze'
                             : ''}
-                      {R.regime.expansion ? ' · تمدد' : ''}
+                      {R.regime.expansion ? ' · Expansion' : ''}
                     </div>
                   </div>
                 </div>
@@ -481,7 +482,7 @@ export default function ChartTab({
 
                 {R.gates.map((g, i) => (
                   <div key={i} className="warn">
-                    ⛔ {g} — الدرجة محدودة بـ {R.cap}
+                    ⛔ {g} — Score capped at {R.cap}
                   </div>
                 ))}
                 {R.warns.map((w, i) => (
@@ -490,8 +491,8 @@ export default function ChartTab({
                   </div>
                 ))}
                 <div className="hint" style={{ marginTop: 8 }}>
-                  الدرجة = 50 + 50 × (صافي الميل × 1.6). الحدود: WATCH ≥ {cfg.watchScore} · GOOD ≥{' '}
-                  {cfg.minScore} · STRONG ≥ {cfg.strongScore} (مع 5 عوامل متوافقة).
+                  Score = 50 + 50 × (Net Bias × 1.6). Thresholds: WATCH ≥ {cfg.watchScore} · GOOD ≥{' '}
+                  {cfg.minScore} · STRONG ≥ {cfg.strongScore} (with 5+ aligned factors).
                 </div>
               </>
             )}
@@ -509,38 +510,59 @@ export default function ChartTab({
           >
             <h3>
               <Target size={16} color="var(--gold)" />
-              <span>خطة الصفقة</span>
+              <span>Trade Plan</span>
               {liveSig ? (
-                <span className="b b-open">إشارة مفعّلة</span>
+                <span className="b b-open">Signal Active</span>
               ) : R?.plan?.ok ? (
                 <span className={`b ${R.tier === 'WATCH' ? 'b-watch' : 'b-good'}`}>
-                  {R.tier === 'WATCH' ? 'معاينة — دون حد الإصدار' : 'جاهزة للإصدار'}
+                  {R.tier === 'WATCH' ? 'Preview — Below Threshold' : 'Ready to Emit'}
                 </span>
               ) : null}
             </h3>
 
             {!R || !R.dir ? (
               <div className="empty" style={{ padding: 12 }}>
-                لا اتجاه واضح — لا خطة.
+                No clear directional bias — no trade plan.
               </div>
             ) : !R.plan ? (
               <div className="empty" style={{ padding: 12 }}>
-                الدرجة {R.score} دون حد المراقبة — لا خطة دخول.
+                Score {R.score} is below watchlist threshold — no entry plan.
               </div>
             ) : !R.plan.ok ? (
               <>
-                <div className="warn">لا خطة دخول الآن: {R.plan.why}</div>
+                <div className="warn">No active plan: {R.plan.why}</div>
                 <div className="hint" style={{ marginTop: 6 }}>
-                  رفض الخطة جزء من الانضباط: لا نصدر إشارة بلا منطقة قيمة قريبة ووقف هيكلي وعائد/مخاطرة مقبول.
+                  Plan discipline: setups require a nearby value zone, structural stop, and acceptable R/R.
                 </div>
               </>
             ) : (
               (() => {
                 const P = R.plan!;
-                const sz = P.size!;
+                const sz =
+                  tradingMode === 'LIVE' &&
+                  liveSnapshot &&
+                  isN(liveSnapshot.totalBalanceUsdt) &&
+                  liveSnapshot.totalBalanceUsdt > 0 &&
+                  P.entry &&
+                  P.stop
+                    ? sizePosition({
+                        entry: P.entry,
+                        stop: P.stop,
+                        equity: liveSnapshot.totalBalanceUsdt,
+                        riskPct: cfg.riskPct,
+                        maxLev: cfg.maxLev,
+                        mmr: cfg.mmr,
+                        takerFee: cfg.takerFee,
+                        minSafetyPct: cfg.minLiqSafetyPct,
+                        step: r.meta.step,
+                        minQty: r.meta.minQty,
+                        minNotional: r.meta.minNotional,
+                        long: Boolean(P.long),
+                      })
+                    : P.size!;
                 const rows = [
-                  { k: 'sl', n: 'الوقف', p: P.stop!, r: '-1R' },
-                  { k: 'entry', n: 'الدخول', p: P.entry!, r: '' },
+                  { k: 'sl', n: 'Stop', p: P.stop!, r: '-1R' },
+                  { k: 'entry', n: 'Entry', p: P.entry!, r: '' },
                   ...(P.tps || []).map((t, k) => ({
                     k: 'tp',
                     n: `TP${k + 1}`,
@@ -548,8 +570,8 @@ export default function ChartTab({
                     r: `${t.r.toFixed(2)}R · ${t.pct}%`,
                   })),
                 ];
-                if (sz.liq > 0) rows.push({ k: 'liq', n: 'التصفية', p: sz.liq, r: `أمان ${sz.safetyBufferPct.toFixed(0)}%` });
-                if (isN(R.price)) rows.push({ k: 'now', n: 'الآن', p: R.price, r: '' });
+                if (sz.liq > 0) rows.push({ k: 'liq', n: 'Liq', p: sz.liq, r: `Buffer ${sz.safetyBufferPct.toFixed(0)}%` });
+                if (isN(R.price)) rows.push({ k: 'now', n: 'Now', p: R.price, r: '' });
                 rows.sort((a, b) => b.p - a.p);
 
                 return (
@@ -561,7 +583,7 @@ export default function ChartTab({
                           <span className="p num">{fmtP(x.p, tick)}</span>
                           {x.k === 'entry' && (
                             <span className={`b ${P.type === 'MARKET' ? 'b-open' : 'b-pend'}`}>
-                              {P.type === 'MARKET' ? '⚡ سوقي الآن' : '⏳ Limit'}
+                              {P.type === 'MARKET' ? '⚡ Market Now' : '⏳ Limit'}
                             </span>
                           )}
                           <span className="r">{x.r}</span>
@@ -570,16 +592,16 @@ export default function ChartTab({
                     </div>
                     <div className="hint">
                       {P.type === 'MARKET'
-                        ? 'دخول سوقي عند السعر الحالي'
-                        : `أمر Limit — السعر الحالي ${fmtP(R.price, tick)}`}{' '}
-                      · الوقف خلف {P.stopRef} ({P.riskATR?.toFixed(2)}×ATR / {P.riskPct?.toFixed(2)}
-                      %) · رسوم+انزلاق ≈ {P.feeR?.toFixed(2)}R
+                        ? 'Market entry at current price'
+                        : `Limit order — current price ${fmtP(R.price, tick)}`}{' '}
+                      · Stop behind {P.stopRef} ({P.riskATR?.toFixed(2)}×ATR / {P.riskPct?.toFixed(2)}
+                      %) · Fees+Slippage ≈ {P.feeR?.toFixed(2)}R
                     </div>
                     <div className="sep" />
                     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
                       {P.type === 'MARKET'
-                        ? 'لماذا السعر الحالي هو سعر الدخول؟'
-                        : 'لماذا ليس السعر الحالي؟'}
+                        ? 'Why is the current price the entry?'
+                        : 'Why wait instead of entering at market?'}
                     </div>
                     {(P.checks || []).map((c, idx) => (
                       <div key={idx} className="chk">
@@ -601,7 +623,7 @@ export default function ChartTab({
                     <div className="row sb wrap">
                       <div className="hint">
                         {sz.ok
-                          ? `الحجم: ${sz.qty} · رافعة ${sz.lev}x · هامش ${sz.margin.toFixed(1)}$ · مخاطرة ${sz.effRiskUsd.toFixed(2)}$`
+                          ? `Size: ${sz.qty} · Lev ${sz.lev}x · Margin $${sz.margin.toFixed(1)} · Risk $${sz.effRiskUsd.toFixed(2)}`
                           : sz.note}
                       </div>
                       {tradingMode === 'LIVE' && onExecuteLive ? (
@@ -612,7 +634,7 @@ export default function ChartTab({
                           onClick={() => setConfirmLive(true)}
                         >
                           <PlayCircle size={13} />
-                          <span>تنفيذ حقيقي (LIVE)</span>
+                          <span>Execute LIVE</span>
                         </button>
                       ) : activePaper ? (
                         <button
@@ -621,7 +643,7 @@ export default function ChartTab({
                           onClick={() => onOpenWallet?.()}
                         >
                           <Wallet size={13} />
-                          <span>مفتوحة في المحفظة</span>
+                          <span>Open in Wallet</span>
                         </button>
                       ) : (
                         <button
@@ -638,7 +660,7 @@ export default function ChartTab({
                           }}
                         >
                           <PlayCircle size={13} />
-                          <span>{executing ? 'جارٍ التنفيذ…' : 'تنفيذ في المحفظة التجريبية'}</span>
+                          <span>{executing ? 'Executing…' : 'Execute Paper Trade'}</span>
                         </button>
                       )}
                     </div>
@@ -653,17 +675,17 @@ export default function ChartTab({
             <div className="card cx-card-cyan">
               <h3>
                 <Layers size={16} color="var(--cyan)" />
-                <span>الأطر الزمنية المتعددة (MTF)</span>
+                <span>Multi-Timeframe Structure (MTF)</span>
               </h3>
               <div className="tblw">
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>الإطار</th>
-                      <th>الاتجاه</th>
+                      <th>Timeframe</th>
+                      <th>Bias</th>
                       <th>EMA</th>
                       <th>ST</th>
-                      <th>الهيكل</th>
+                      <th>Structure</th>
                       <th>ADX</th>
                       <th>RSI</th>
                     </tr>
@@ -681,11 +703,11 @@ export default function ChartTab({
                           <td>{renderTrd(s.score)}</td>
                           <td>
                             {s.ema > 0 ? (
-                              <span className="pos">فوق EMA</span>
+                              <span className="pos">Above EMA</span>
                             ) : s.ema < 0 ? (
-                              <span className="neg">تحت EMA</span>
+                              <span className="neg">Below EMA</span>
                             ) : (
-                              <span className="mut">متشابك</span>
+                              <span className="mut">Tangled</span>
                             )}
                           </td>
                           <td>{s.st > 0 ? <span className="pos">↑</span> : <span className="neg">↓</span>}</td>
@@ -695,7 +717,7 @@ export default function ChartTab({
                             ) : s.struct < 0 ? (
                               <span className="neg">LH/LL</span>
                             ) : (
-                              <span className="mut">عرضي</span>
+                              <span className="mut">Range</span>
                             )}
                           </td>
                           <td className="num">{fmtNum(s.adx, 0)}</td>
@@ -716,9 +738,9 @@ export default function ChartTab({
             <div className="card cx-card-purple">
               <h3>
                 <Crosshair size={16} color="var(--purple)" />
-                <span>المستويات والسيولة</span>
+                <span>Key Levels & Liquidity</span>
               </h3>
-              <div style={{ fontSize: 12, color: 'var(--red)', fontWeight: 700 }}>مقاومات</div>
+              <div style={{ fontSize: 12, color: 'var(--red)', fontWeight: 700 }}>Resistances</div>
               {R.levels
                 .filter((L: any) => L.p > R.price)
                 .sort((a: any, b: any) => a.p - b.p)
@@ -727,7 +749,7 @@ export default function ChartTab({
                 .map((L: any, i: number) => (
                   <div key={i} className="kv">
                     <span>
-                      {L.kind === 'swing' ? 'مستوى' : L.kind}{' '}
+                      {L.kind === 'swing' ? 'Level' : L.kind}{' '}
                       <span className="dim">{(L.tfs || []).join('/')}</span>
                     </span>
                     <span className="num">
@@ -740,7 +762,7 @@ export default function ChartTab({
                   </div>
                 ))}
               <div style={{ fontSize: 12, color: 'var(--green)', fontWeight: 700, marginTop: 8 }}>
-                دعوم
+                Supports
               </div>
               {R.levels
                 .filter((L: any) => L.p < R.price)
@@ -749,7 +771,7 @@ export default function ChartTab({
                 .map((L: any, i: number) => (
                   <div key={i} className="kv">
                     <span>
-                      {L.kind === 'swing' ? 'مستوى' : L.kind}{' '}
+                      {L.kind === 'swing' ? 'Level' : L.kind}{' '}
                       <span className="dim">{(L.tfs || []).join('/')}</span>
                     </span>
                     <span className="num">
@@ -773,15 +795,15 @@ export default function ChartTab({
               {(R.range.S || R.range.T) && (
                 <>
                   <div className="kv">
-                    <span>النطاق الحالي</span>
+                    <span>Current Range</span>
                     <span className="num">
                       {fmtP((R.range.S || R.range.T).lo, tick)} – {fmtP((R.range.S || R.range.T).hi, tick)} ·{' '}
                       {((R.range.S || R.range.T).pos * 100).toFixed(0)}%{' '}
-                      {(R.range.S || R.range.T).pos < 0.5 ? '(خصم)' : '(علاوة)'}
+                      {(R.range.S || R.range.T).pos < 0.5 ? '(Discount)' : '(Premium)'}
                     </span>
                   </div>
                   <div className="kv">
-                    <span>منطقة OTE</span>
+                    <span>OTE Zone</span>
                     <span className="num">
                       {fmtP((R.range.S || R.range.T).ote[0], tick)} –{' '}
                       {fmtP((R.range.S || R.range.T).ote[1], tick)}
@@ -794,24 +816,24 @@ export default function ChartTab({
                 .map((p: any, i: number) => (
                   <div key={i} className="kv">
                     <span>
-                      سيولة {p.side === 'high' ? 'Equal Highs' : 'Equal Lows'} ({p.n})
+                      {p.side === 'high' ? 'Equal Highs' : 'Equal Lows'} Liquidity ({p.n})
                     </span>
                     <span className="num">{fmtP(p.level, tick)}</span>
                   </div>
                 ))}
               {R.sweeps[0] && (
                 <div className="kv">
-                  <span>آخر كنس سيولة</span>
+                  <span>Last Liquidity Sweep</span>
                   <span className="num">
-                    {R.sweeps[0].side === 'sell' ? 'قيعان' : 'قمم'} @ {fmtP(R.sweeps[0].level, tick)} · قبل{' '}
-                    {R.sweeps[0].ago} شمعة
+                    {R.sweeps[0].side === 'sell' ? 'Lows' : 'Highs'} @ {fmtP(R.sweeps[0].level, tick)} ·{' '}
+                    {R.sweeps[0].ago} bars ago
                   </span>
                 </div>
               )}
               {R.patterns.length > 0 && (
                 <div className="kv">
-                  <span>أنماط الشمعة الأخيرة</span>
-                  <span>{R.patterns.map((p: any) => p.ar).join('، ')}</span>
+                  <span>Recent Candle Patterns</span>
+                  <span>{R.patterns.map((p: any) => p.en || p.name || p.ar).join(', ')}</span>
                 </div>
               )}
             </div>
@@ -831,11 +853,11 @@ export default function ChartTab({
           <div className="card cx-card-cyan">
             <h3>
               <Gauge size={16} color="var(--cyan)" />
-              <span>المشتقات (Binance Futures)</span>
-              <span className="sub">بيانات حقيقية</span>
+              <span>Derivatives (Binance Futures)</span>
+              <span className="sub">Live Feed</span>
             </h3>
             <div className="kv">
-              <span>Funding الحالي</span>
+              <span>Current Funding</span>
               <span
                 className={`num ${
                   r.funding > 0.0004 ? 'neg' : r.funding < -0.0004 ? 'pos' : ''
@@ -845,7 +867,7 @@ export default function ChartTab({
               </span>
             </div>
             <div className="kv">
-              <span>التسوية القادمة بعد</span>
+              <span>Next Settlement In</span>
               <span className="num">{fundingCountdown}</span>
             </div>
             <div className="kv">
@@ -866,12 +888,12 @@ export default function ChartTab({
                 {R?.deriv && isN(R.deriv.oiUsd) ? (
                   fmtUsd(R.deriv.oiUsd)
                 ) : (
-                  <span className="dim">يُجلب للمرشحين</span>
+                  <span className="dim">Fetched for top candidates</span>
                 )}
               </span>
             </div>
             <div className="kv">
-              <span>تغير OI (1س / 4س)</span>
+              <span>OI Change (1h / 4h)</span>
               <span className="num">
                 {R?.deriv && isN(R.deriv.oiChg4h) ? (
                   <>
@@ -884,21 +906,21 @@ export default function ChartTab({
               </span>
             </div>
             <div className="kv">
-              <span>Long/Short (كل الحسابات)</span>
+              <span>Long/Short (Global Accounts)</span>
               <span className="num">
                 {R?.deriv && isN(R.deriv.lsRatio)
-                  ? `${R.deriv.lsRatio!.toFixed(2)} (${R.deriv.lsLongPct!.toFixed(0)}% لونج)`
+                  ? `${R.deriv.lsRatio!.toFixed(2)} (${R.deriv.lsLongPct!.toFixed(0)}% Long)`
                   : '—'}
               </span>
             </div>
             <div className="kv">
-              <span>كبار المتداولين (مراكز)</span>
+              <span>Top Traders (Positions)</span>
               <span className="num">
-                {R?.deriv && isN(R.deriv.topLongPct) ? `${R.deriv.topLongPct!.toFixed(0)}% لونج` : '—'}
+                {R?.deriv && isN(R.deriv.topLongPct) ? `${R.deriv.topLongPct!.toFixed(0)}% Long` : '—'}
               </span>
             </div>
             <div className="kv">
-              <span>Taker Buy/Sell (ساعة)</span>
+              <span>Taker Buy/Sell (1h)</span>
               <span
                 className={`num ${
                   R?.deriv?.takerRatio && R.deriv.takerRatio > 1.1
@@ -912,7 +934,7 @@ export default function ChartTab({
               </span>
             </div>
             <div className="kv">
-              <span>تصفيات 15د (لونج / شورت)</span>
+              <span>15m Liquidations (Long / Short)</span>
               <span className="num">
                 {R?.deriv ? (
                   <>
@@ -930,35 +952,35 @@ export default function ChartTab({
           <div className="card cx-card-cyan">
             <h3>
               <BookOpen size={16} color="var(--cyan)" />
-              <span>دفتر الأوامر الحقيقي</span>
+              <span>Live Order Book</span>
               {B && <span className="sub">{fmtAgo(B.t)}</span>}
             </h3>
             {!B ? (
               <div className="empty" style={{ padding: 12 }}>
                 {r.bbo && (
                   <>
-                    أفضل سعر: {fmtP(r.bbo.bid, tick)} / {fmtP(r.bbo.ask, tick)} · سبريد{' '}
+                    Best Quote: {fmtP(r.bbo.bid, tick)} / {fmtP(r.bbo.ask, tick)} · Spread{' '}
                     {r.bbo.spreadBps.toFixed(2)}bps
                     <br />
                   </>
                 )}
-                جارٍ جلب العمق…
+                Loading order book depth…
               </div>
             ) : (
               <>
                 <div className="grid g3" style={{ gap: 6, marginBottom: 8 }}>
                   <div className="tile">
-                    <div className="l">السبريد</div>
+                    <div className="l">Spread</div>
                     <div className="v">
                       {(r.bbo && (nowMs === 0 || nowMs - r.bbo.t < 10e3) ? r.bbo.spreadBps : B.spreadBps).toFixed(2)}bp
                     </div>
                   </div>
                   <div className="tile">
-                    <div className="l">الاختلال ±{B.bandPct.toFixed(2)}%</div>
+                    <div className="l">Imbalance ±{B.bandPct.toFixed(2)}%</div>
                     <div className={`v ${clsPnL(B.imb05)}`}>{(B.imb05 * 100).toFixed(0)}%</div>
                   </div>
                   <div className="tile">
-                    <div className="l">شراء/بيع</div>
+                    <div className="l">Bid/Ask</div>
                     <div className="v" style={{ fontSize: 12 }}>
                       {fmtUsd(B.bid05)}/{fmtUsd(B.ask05)}
                     </div>
@@ -986,12 +1008,12 @@ export default function ChartTab({
                 </div>
                 {B.bidWall && (
                   <div className="hint">
-                    جدار شراء {fmtP(B.bidWall.p, tick)} ({fmtUsd(B.bidWall.usd)})
+                    Buy wall {fmtP(B.bidWall.p, tick)} ({fmtUsd(B.bidWall.usd)})
                   </div>
                 )}
                 {B.askWall && (
                   <div className="hint">
-                    جدار بيع {fmtP(B.askWall.p, tick)} ({fmtUsd(B.askWall.usd)})
+                    Sell wall {fmtP(B.askWall.p, tick)} ({fmtUsd(B.askWall.usd)})
                   </div>
                 )}
               </>
@@ -1002,7 +1024,7 @@ export default function ChartTab({
           <div className="card cx-card-gold">
             <h3>
               <Flame size={16} color="var(--gold)" />
-              <span>تصفيات السوق الحية</span>
+              <span>Live Market Liquidations</span>
               <span className="sub">!forceOrder@arr</span>
             </h3>
             {liqs.length ? (
@@ -1010,11 +1032,11 @@ export default function ChartTab({
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>الوقت</th>
-                      <th>الرمز</th>
-                      <th>النوع</th>
-                      <th>القيمة</th>
-                      <th>السعر</th>
+                      <th>Time</th>
+                      <th>Symbol</th>
+                      <th>Side</th>
+                      <th>Value</th>
+                      <th>Price</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1026,9 +1048,9 @@ export default function ChartTab({
                         </td>
                         <td>
                           {x.side === 'SELL' ? (
-                            <span className="neg">تصفية لونج</span>
+                            <span className="neg">Long Liq</span>
                           ) : (
-                            <span className="pos">تصفية شورت</span>
+                            <span className="pos">Short Liq</span>
                           )}
                         </td>
                         <td className="num">{fmtUsd(x.usd)}</td>
@@ -1040,7 +1062,7 @@ export default function ChartTab({
               </div>
             ) : (
               <div className="empty" style={{ padding: 12 }}>
-                بانتظار أحداث التصفية من Binance… (تظهر عند حدوثها فقط)
+                Waiting for live Binance liquidation events…
               </div>
             )}
           </div>
@@ -1051,7 +1073,7 @@ export default function ChartTab({
       <NeonModal
         open={confirmLive && Boolean(R?.plan?.ok)}
         onClose={() => setConfirmLive(false)}
-        title="تأكيد تنفيذ صفقة حقيقية (LIVE)"
+        title="Confirm LIVE Trade Execution"
         subtitle={`${shortSym(sym)}/USDT · ${R?.dir && R.dir > 0 ? 'LONG' : 'SHORT'}`}
         icon={<ShieldAlert size={19} />}
         tone="red"
@@ -1059,7 +1081,7 @@ export default function ChartTab({
         footer={
           <>
             <button type="button" className="btn" onClick={() => setConfirmLive(false)}>
-              إلغاء
+              Cancel
             </button>
             <button
               type="button"
@@ -1077,7 +1099,7 @@ export default function ChartTab({
               }}
             >
               <PlayCircle size={15} />
-              <span>{executing ? 'جارٍ الإرسال للمنصة…' : 'تأكيد تنفيذ LIVE الآن'}</span>
+              <span>{executing ? 'Submitting to Exchange…' : 'Confirm LIVE Execution'}</span>
             </button>
           </>
         }
@@ -1086,19 +1108,19 @@ export default function ChartTab({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
               <div className="hint" style={{ color: '#ffd5de' }}>
-                سيتم إرسال أمر حقيقي فعلي على المنصة المربوطة برأس مال حقيقي، مع وقف خسارة عند{' '}
+                A real order will be placed on your connected exchange with real funds and a stop loss at{' '}
                 <strong className="num">{fmtP(R.plan.stop, tick)}</strong>.
               </div>
             </div>
             <div className="grid g2" style={{ gap: 8 }}>
               <div className="tile">
-                <div className="l">سعر الدخول</div>
+                <div className="l">Entry Price</div>
                 <div className="v num">{fmtP(R.plan.entry, tick)}</div>
               </div>
               <div className="tile">
-                <div className="l">المخاطرة / الرافعة</div>
+                <div className="l">Risk / Leverage</div>
                 <div className="v num">
-                  {R.plan.size?.effRiskUsd.toFixed(2)}$ · {R.plan.size?.lev}x
+                  ${R.plan.size?.effRiskUsd.toFixed(2)} · {R.plan.size?.lev}x
                 </div>
               </div>
             </div>

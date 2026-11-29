@@ -4,10 +4,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart2,
+  Bot,
   CheckCircle2,
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   KeyRound,
   Languages,
   Layers,
@@ -16,7 +18,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   Server,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -30,7 +34,9 @@ import type {
   ExchangeId,
   PaymentRecord,
   PaymentType,
+  PublicTelegramActivationConfig,
   SubscriptionPlan,
+  TelegramActivationConfig,
 } from '@/shared/cx-engine/types';
 import { downloadCsv } from '@/frontend/client/export';
 import { fmtDt } from '@/frontend/client/formatters';
@@ -75,7 +81,7 @@ function AdminBrandLockup({ sub = 'ADMIN CONSOLE' }: { sub?: string }) {
   );
 }
 
-type AdminSection = 'overview' | 'users' | 'plans' | 'codes' | 'analytics' | 'finance' | 'audit' | 'security';
+type AdminSection = 'overview' | 'users' | 'plans' | 'codes' | 'telegram' | 'analytics' | 'finance' | 'audit' | 'security';
 
 interface GeneratedCodeItem {
   id: string;
@@ -88,8 +94,36 @@ interface GeneratedCodeItem {
   maxDevices: number;
 }
 
+const DEFAULT_TG_FORM: TelegramActivationConfig = {
+  enabled: false,
+  botUsername: '',
+  botUrl: '',
+  startParam: 'activate',
+  buttonLabelEn: 'Get Activation Code via Telegram Bot',
+  buttonLabelAr: 'الحصول على كود التفعيل عبر بوت تيليجرام',
+  helperTextEn: 'Open our official Telegram bot to request or purchase an activation key.',
+  helperTextAr: 'افتح بوت تيليجرام الرسمي لطلب أو شراء كود التفعيل.',
+  supportHandle: '',
+  updatedAt: '',
+  updatedBy: null,
+};
+
+function getSafeTelegramPreviewHref(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    const h = u.hostname.toLowerCase();
+    if (u.protocol === 'https:' && (h === 't.me' || h === 'www.t.me' || h === 'telegram.me')) {
+      return u.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export default function AdminDashboard() {
-  const [lang, setLang] = useState<'ar' | 'en'>('ar');
+  const [lang, setLang] = useState<'ar' | 'en'>('en');
   const isEn = lang === 'en';
 
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -184,6 +218,10 @@ export default function AdminDashboard() {
   const [auditUserFilter, setAuditUserFilter] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
 
+  // Telegram Activation Bot settings
+  const [tgForm, setTgForm] = useState<TelegramActivationConfig>(DEFAULT_TG_FORM);
+  const [tgResolvedUrl, setTgResolvedUrl] = useState<string | null>(null);
+
   const notify = useCallback((text: string, kind: 'ok' | 'err' = 'ok') => {
     setBannerMsg({ text, kind });
     setTimeout(() => setBannerMsg((cur) => (cur?.text === text ? null : cur)), 6500);
@@ -236,7 +274,26 @@ export default function AdminDashboard() {
         fnRes.json(),
         auRes.json(),
       ]);
-      if (ov.ok) setOverview(ov);
+      if (ov.ok) {
+        setOverview(ov);
+        if (ov.telegramActivation) {
+          const tg: PublicTelegramActivationConfig = ov.telegramActivation;
+          setTgForm({
+            enabled: Boolean(tg.enabled),
+            botUsername: tg.botUsername || '',
+            botUrl: tg.botUrl || '',
+            startParam: tg.startParam || '',
+            buttonLabelEn: tg.buttonLabelEn || DEFAULT_TG_FORM.buttonLabelEn,
+            buttonLabelAr: tg.buttonLabelAr || DEFAULT_TG_FORM.buttonLabelAr,
+            helperTextEn: tg.helperTextEn || DEFAULT_TG_FORM.helperTextEn,
+            helperTextAr: tg.helperTextAr || DEFAULT_TG_FORM.helperTextAr,
+            supportHandle: tg.supportHandle || '',
+            updatedAt: tg.updatedAt || '',
+            updatedBy: tg.updatedBy || null,
+          });
+          setTgResolvedUrl(tg.resolvedUrl || null);
+        }
+      }
       if (us.ok) setUsers(us.users || []);
       if (pl.ok) {
         setPlans(pl.plans || []);
@@ -562,6 +619,40 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleSaveTelegramSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await adminFetch('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({ telegramActivation: tgForm }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        notify(json.error || (isEn ? 'Failed to save Telegram bot settings' : 'تعذر حفظ إعدادات بوت تيليجرام'), 'err');
+        return;
+      }
+      const tg: PublicTelegramActivationConfig = json.telegramActivation;
+      setTgForm({
+        enabled: Boolean(tg.enabled),
+        botUsername: tg.botUsername || '',
+        botUrl: tg.botUrl || '',
+        startParam: tg.startParam || '',
+        buttonLabelEn: tg.buttonLabelEn || DEFAULT_TG_FORM.buttonLabelEn,
+        buttonLabelAr: tg.buttonLabelAr || DEFAULT_TG_FORM.buttonLabelAr,
+        helperTextEn: tg.helperTextEn || DEFAULT_TG_FORM.helperTextEn,
+        helperTextAr: tg.helperTextAr || DEFAULT_TG_FORM.helperTextAr,
+        supportHandle: tg.supportHandle || '',
+        updatedAt: tg.updatedAt || '',
+        updatedBy: tg.updatedBy || null,
+      });
+      setTgResolvedUrl(tg.resolvedUrl || null);
+      notify(isEn ? 'Telegram Activation Bot settings saved' : 'تم حفظ إعدادات بوت التفعيل بنجاح ✔');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     const list = users.filter((u) => {
@@ -598,7 +689,7 @@ export default function AdminDashboard() {
           <div className="row" style={{ justifyContent: 'center', marginBottom: 12 }}>
             <AdminBrandLockup sub="ADMIN CONSOLE" />
           </div>
-          <div className="mut">جارٍ التحقق من صلاحيات لوحة الإدارة...</div>
+          <div className="mut">{isEn ? 'Verifying admin session...' : 'جارٍ التحقق من صلاحيات لوحة الإدارة...'}</div>
         </div>
       </div>
     );
@@ -620,7 +711,7 @@ export default function AdminDashboard() {
             <div className="row" style={{ gap: 6 }}>
               <button type="button" className="btn sm" onClick={() => setLang(isEn ? 'ar' : 'en')}>
                 <Languages size={13} />
-                <span>{isEn ? 'عربي' : 'EN'}</span>
+                <span>{isEn ? 'AR' : 'EN'}</span>
               </button>
             </div>
           </div>
@@ -722,6 +813,7 @@ export default function AdminDashboard() {
     { id: 'users', labelAr: 'المستخدمون', labelEn: 'Users', icon: <Users size={16} /> },
     { id: 'plans', labelAr: 'الباقات والاشتراكات', labelEn: 'Plans', icon: <Layers size={16} /> },
     { id: 'codes', labelAr: 'أكواد التفعيل', labelEn: 'Activation Codes', icon: <KeyRound size={16} /> },
+    { id: 'telegram', labelAr: 'بوت التفعيل (تيليجرام)', labelEn: 'Telegram Bot', icon: <Bot size={16} /> },
     { id: 'analytics', labelAr: 'التحليلات', labelEn: 'Analytics', icon: <BarChart2 size={16} /> },
     { id: 'finance', labelAr: 'المالية والإيرادات', labelEn: 'Verified Finance', icon: <CreditCard size={16} /> },
     { id: 'audit', labelAr: 'سجل التدقيق الأمني', labelEn: 'Audit Logs', icon: <ShieldAlert size={16} /> },
@@ -731,6 +823,14 @@ export default function AdminDashboard() {
   const kpis = overview?.kpis || {};
   const monitoring = overview?.monitoring || {};
   const analytics = overview?.analytics || {};
+  const liveTelegramPreviewHref = getSafeTelegramPreviewHref(
+    tgResolvedUrl ||
+      (tgForm.botUrl
+        ? tgForm.botUrl
+        : tgForm.botUsername
+          ? `https://t.me/${tgForm.botUsername.replace(/^@+/, '')}${tgForm.startParam ? `?start=${encodeURIComponent(tgForm.startParam)}` : ''}`
+          : null)
+  );
 
   return (
     <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen" style={{ color: 'var(--tx)' }}>
@@ -748,7 +848,7 @@ export default function AdminDashboard() {
             </button>
             <button type="button" className="btn sm" onClick={() => setLang(isEn ? 'ar' : 'en')}>
               <Languages size={13} />
-              <span>{isEn ? 'عربي' : 'EN'}</span>
+              <span>{isEn ? 'AR' : 'EN'}</span>
             </button>
             <button type="button" className="btn sm red" onClick={handleLogout}>
               <LogOut size={13} />
@@ -904,6 +1004,105 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
+              {/* Strict Paper vs Live Trading Separation Panel */}
+              <div className="grid g2" style={{ gap: 12 }}>
+                <div className="card cx-card-cyan">
+                  <div className="row sb wrap" style={{ marginBottom: 10 }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      <Shield size={16} color="var(--cyan)" />
+                      <h3 style={{ margin: 0, fontSize: 14 }}>
+                        {isEn ? 'Paper Trading (Simulation)' : 'التداول التجريبي (PAPER)'}
+                      </h3>
+                    </div>
+                    <span className="b b-open">PAPER</span>
+                  </div>
+                  <div className="grid g2" style={{ gap: 8 }}>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Paper Equity / Locked' : 'إجمالي أرصدة PAPER'}</div>
+                      <div className="v num">${Number(kpis.paper?.totalBalanceUsdt || 0).toFixed(2)}</div>
+                      <div className="mut num">
+                        {isEn ? 'Locked Margin' : 'هامش محجوز'}: ${Number(kpis.paper?.lockedMarginUsdt || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Paper Realized PnL' : 'صافي ربح PAPER'}</div>
+                      <div className={`v num ${Number(kpis.paper?.realizedPnlUsdt || 0) >= 0 ? 'pos' : 'neg'}`}>
+                        {Number(kpis.paper?.realizedPnlUsdt || 0) >= 0 ? '+' : ''}
+                        ${Number(kpis.paper?.realizedPnlUsdt || 0).toFixed(2)}
+                      </div>
+                      <div className="mut num">
+                        WR {Number(kpis.paper?.winRate || 0).toFixed(1)}% · PF {Number(kpis.paper?.profitFactor || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Open / Pending' : 'مفتوحة / معلقة'}</div>
+                      <div className="v num">
+                        {kpis.paper?.openTrades ?? 0} / {kpis.paper?.pendingTrades ?? 0}
+                      </div>
+                      <div className="mut num">
+                        {isEn ? 'Closed' : 'مغلقة'}: {kpis.paper?.closedTrades ?? 0}
+                      </div>
+                    </div>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Auto-Trade Paper Users' : 'مستخدمو PAPER الآلي'}</div>
+                      <div className="v num">{kpis.paper?.autoTradeUsers ?? 0}</div>
+                      <div className="mut num">
+                        {isEn ? 'Total Paper Users' : 'إجمالي المستخدمين'}: {kpis.paper?.users ?? 0}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="card cx-card-gold">
+                  <div className="row sb wrap" style={{ marginBottom: 10 }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      <Activity size={16} color="var(--gold)" />
+                      <h3 style={{ margin: 0, fontSize: 14 }}>
+                        {isEn ? 'Live Trading (Real Exchange)' : 'التداول الحقيقي (LIVE)'}
+                      </h3>
+                    </div>
+                    <span className="b b-short">LIVE</span>
+                  </div>
+                  <div className="grid g2" style={{ gap: 8 }}>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Live Snapshot Equity' : 'رصيد المنصات الحقيقي'}</div>
+                      <div className="v num">${Number(kpis.live?.totalSnapshotEquityUsdt || 0).toFixed(2)}</div>
+                      <div className="mut num">
+                        {isEn ? 'Available' : 'المتاح'}: ${Number(kpis.live?.availableUsdt || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Live Net Realized PnL' : 'صافي ربح LIVE المحقق'}</div>
+                      <div className={`v num ${Number(kpis.live?.realizedPnlUsdt || 0) >= 0 ? 'pos' : 'neg'}`}>
+                        {Number(kpis.live?.realizedPnlUsdt || 0) >= 0 ? '+' : ''}
+                        ${Number(kpis.live?.realizedPnlUsdt || 0).toFixed(2)}
+                      </div>
+                      <div className="mut num">
+                        WR {Number(kpis.live?.winRate || 0).toFixed(1)}% · PF {Number(kpis.live?.profitFactor || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Open / Closed Pos' : 'مراكز مفتوحة / مغلقة'}</div>
+                      <div className="v num">
+                        {kpis.live?.openPositions ?? 0} / {kpis.live?.closedPositions ?? 0}
+                      </div>
+                      <div className="mut num">
+                        {isEn ? 'Unrealized' : 'عائم'}: ${Number(kpis.live?.unrealizedPnlUsdt || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="tile">
+                      <div className="l">{isEn ? 'Filled / Rejected Orders' : 'أوامر منفذة / مرفوضة'}</div>
+                      <div className="v num">
+                        {kpis.live?.filledOrders ?? 0} / {kpis.live?.rejectedOrders ?? 0}
+                      </div>
+                      <div className="mut num">
+                        {isEn ? 'Live Active Users' : 'حسابات LIVE نشطة'}: {kpis.live?.users ?? 0}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="card cx-card-purple">
                 <div className="row" style={{ gap: 8, marginBottom: 10 }}>
                   <Server size={16} color="var(--purple)" />
@@ -926,10 +1125,16 @@ export default function AdminDashboard() {
                     </div>
                     <div className="mut">
                       {monitoring.supabase?.pendingV4Schema
-                        ? 'تنبيه: يرجى تشغيل جداول v4 في supabase/schema.sql'
+                        ? isEn
+                          ? 'Notice: Run v4 tables from supabase/schema.sql'
+                          : 'تنبيه: يرجى تشغيل جداول v4 في supabase/schema.sql'
                         : monitoring.supabase?.schemaReady
-                          ? 'جميع الجداول جاهزة ✔'
-                          : 'يعمل عبر التخزين المحلي الآمن'}
+                          ? isEn
+                            ? 'All tables ready'
+                            : 'جميع الجداول جاهزة ✔'
+                          : isEn
+                            ? 'Using local persistent storage'
+                            : 'يعمل عبر التخزين المحلي الآمن'}
                     </div>
                   </div>
                   <div className="tile">
@@ -949,11 +1154,11 @@ export default function AdminDashboard() {
                     <table className="tbl">
                       <thead>
                         <tr>
-                          <th>الوقت</th>
-                          <th>المستخدم</th>
-                          <th>الإجراء</th>
-                          <th>النتيجة</th>
-                          <th>السبب</th>
+                          <th>{isEn ? 'Time' : 'الوقت'}</th>
+                          <th>{isEn ? 'User' : 'المستخدم'}</th>
+                          <th>{isEn ? 'Action' : 'الإجراء'}</th>
+                          <th>{isEn ? 'Outcome' : 'النتيجة'}</th>
+                          <th>{isEn ? 'Reason' : 'السبب'}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -986,7 +1191,7 @@ export default function AdminDashboard() {
                   <div className="cx-filter-bar" style={{ maxWidth: 740 }}>
                     <div className="cx-search-wrap">
                       <input
-                        className="cx-input-rtl"
+                        className={isEn ? '' : 'cx-input-rtl'}
                         value={userSearch}
                         onChange={(e) => setUserSearch(e.target.value)}
                         placeholder={isEn ? 'Search user ID / email...' : 'بحث بالمعرّف أو البريد...'}
@@ -995,24 +1200,24 @@ export default function AdminDashboard() {
                       <Search size={14} className="cx-search-icon" />
                     </div>
                     <select value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value as any)}>
-                      <option value="all">كل الحالات</option>
-                      <option value="active">نشط</option>
-                      <option value="suspended">معلق</option>
-                      <option value="banned">محظور</option>
+                      <option value="all">{isEn ? 'All Statuses' : 'كل الحالات'}</option>
+                      <option value="active">{isEn ? 'Active' : 'نشط'}</option>
+                      <option value="suspended">{isEn ? 'Suspended' : 'معلق'}</option>
+                      <option value="banned">{isEn ? 'Banned' : 'محظور'}</option>
                     </select>
                     <select value={userPlanFilter} onChange={(e) => setUserPlanFilter(e.target.value)}>
-                      <option value="ALL">كل الباقات</option>
-                      <option value="NONE">بدون باقة</option>
+                      <option value="ALL">{isEn ? 'All Plans' : 'كل الباقات'}</option>
+                      <option value="NONE">{isEn ? 'No Plan' : 'بدون باقة'}</option>
                       {plans.map((pl) => (
                         <option key={pl.id} value={pl.id}>
-                          {pl.nameAr || pl.name}
+                          {isEn ? pl.name : pl.nameAr || pl.name}
                         </option>
                       ))}
                     </select>
                     <select value={userSort} onChange={(e) => setUserSort(e.target.value as any)}>
-                      <option value="newest">الأحدث</option>
-                      <option value="status">الحالة</option>
-                      <option value="mode">الوضع (LIVE أولاً)</option>
+                      <option value="newest">{isEn ? 'Newest First' : 'الأحدث'}</option>
+                      <option value="status">{isEn ? 'Status' : 'الحالة'}</option>
+                      <option value="mode">{isEn ? 'Mode (LIVE First)' : 'الوضع (LIVE أولاً)'}</option>
                     </select>
                   </div>
                 </div>
@@ -1027,28 +1232,34 @@ export default function AdminDashboard() {
                         </span>
                       </div>
                       <div className="row sb wrap hint" style={{ marginBottom: 6 }}>
-                        <span>{u.plan?.nameAr || u.plan?.name || 'بدون باقة'}</span>
+                        <span>{(isEn ? u.plan?.name : u.plan?.nameAr || u.plan?.name) || (isEn ? 'No Plan' : 'بدون باقة')}</span>
                         <div className="row" style={{ gap: 4 }}>
                           <span className={`b ${u.profile.role === 'admin' ? 'b-good' : 'b-pend'}`}>{u.profile.role}</span>
                           <span className={`b ${u.profile.status === 'active' ? 'b-open' : 'b-short'}`}>{u.profile.status}</span>
                         </div>
                       </div>
                       <div className="row sb wrap" style={{ gap: 6 }}>
-                        <span className="hint num">
-                          منصات: {u.connections?.length || 0} ·{' '}
-                          {u.liveSnapshotBalanceUsdt != null ? `$${Number(u.liveSnapshotBalanceUsdt).toFixed(2)}` : '—'}
-                        </span>
+                        <div className="hint num" style={{ fontSize: 11 }}>
+                          <div>
+                            PAPER: {u.paper?.balanceUsdt != null ? `$${Number(u.paper.balanceUsdt).toFixed(2)}` : '—'} ·{' '}
+                            {u.paper?.openTradesCount ?? 0} {isEn ? 'open' : 'مفتوح'}
+                          </div>
+                          <div>
+                            LIVE: {u.live?.totalBalanceUsdt != null ? `$${Number(u.live.totalBalanceUsdt).toFixed(2)}` : '—'} ·{' '}
+                            {u.live?.openPositionsCount ?? 0} {isEn ? 'open' : 'مفتوح'} · {isEn ? 'Exch' : 'منصات'} {u.connections?.length || 0}
+                          </div>
+                        </div>
                         <div className="row" style={{ gap: 6 }}>
                           <button type="button" className="btn sm pri" onClick={() => openUserDetail(u.profile.userId)}>
-                            تفاصيل
+                            {isEn ? 'Details' : 'تفاصيل'}
                           </button>
                           {u.profile.status !== 'active' ? (
                             <button type="button" className="btn sm green" onClick={() => handleUserAction(u.profile.userId, 'activate')}>
-                              تفعيل
+                              {isEn ? 'Activate' : 'تفعيل'}
                             </button>
                           ) : (
                             <button type="button" className="btn sm red" onClick={() => handleUserAction(u.profile.userId, 'suspend')}>
-                              تعليق
+                              {isEn ? 'Suspend' : 'تعليق'}
                             </button>
                           )}
                         </div>
@@ -1061,13 +1272,13 @@ export default function AdminDashboard() {
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>المستخدم</th>
-                        <th>الدور والحالة</th>
-                        <th>الباقة والاشتراك</th>
-                        <th>الوضع</th>
-                        <th>المنصات المربوطة</th>
-                        <th>رصيد المنصة (للقراءة فقط)</th>
-                        <th>إجراءات</th>
+                        <th>{isEn ? 'User' : 'المستخدم'}</th>
+                        <th>{isEn ? 'Role & Status' : 'الدور والحالة'}</th>
+                        <th>{isEn ? 'Plan & Subscription' : 'الباقة والاشتراك'}</th>
+                        <th>{isEn ? 'Mode' : 'الوضع'}</th>
+                        <th>{isEn ? 'Paper Trading' : 'التداول التجريبي (PAPER)'}</th>
+                        <th>{isEn ? 'Live Trading' : 'التداول الحقيقي (LIVE)'}</th>
+                        <th>{isEn ? 'Actions' : 'إجراءات'}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1088,9 +1299,9 @@ export default function AdminDashboard() {
                             </span>
                           </td>
                           <td>
-                            <div>{u.plan?.nameAr || u.plan?.name || '—'}</div>
+                            <div>{(isEn ? u.plan?.name : u.plan?.nameAr || u.plan?.name) || '—'}</div>
                             <div className="mut" style={{ fontSize: 11 }}>
-                              {u.subscription ? `${u.subscription.status} · ${fmtDt(u.subscription.expiresAt)}` : 'بدون اشتراك'}
+                              {u.subscription ? `${u.subscription.status} · ${fmtDt(u.subscription.expiresAt)}` : isEn ? 'No subscription' : 'بدون اشتراك'}
                             </div>
                           </td>
                           <td>
@@ -1098,22 +1309,35 @@ export default function AdminDashboard() {
                               {u.tradingMode}
                             </span>
                           </td>
-                          <td className="num">{u.connections?.length || 0}</td>
-                          <td className="num">
-                            {u.liveSnapshotBalanceUsdt != null ? `$${Number(u.liveSnapshotBalanceUsdt).toFixed(2)}` : '—'}
+                          <td>
+                            <div className="num" style={{ fontWeight: 600 }}>
+                              {u.paper?.balanceUsdt != null ? `$${Number(u.paper.balanceUsdt).toFixed(2)}` : '—'}
+                            </div>
+                            <div className="mut num" style={{ fontSize: 11 }}>
+                              PnL {Number(u.paper?.realizedPnlUsdt || 0) >= 0 ? '+' : ''}
+                              ${Number(u.paper?.realizedPnlUsdt || 0).toFixed(2)} · {isEn ? 'Open' : 'مفتوح'} {u.paper?.openTradesCount ?? 0} · WR {Number(u.paper?.winRate || 0).toFixed(0)}%
+                            </div>
+                          </td>
+                          <td>
+                            <div className="num" style={{ fontWeight: 600 }}>
+                              {u.live?.totalBalanceUsdt != null ? `$${Number(u.live.totalBalanceUsdt).toFixed(2)}` : '—'}
+                            </div>
+                            <div className="mut num" style={{ fontSize: 11 }}>
+                              {isEn ? 'Exch' : 'منصات'} {u.connections?.length || 0} · {isEn ? 'Open' : 'مفتوح'} {u.live?.openPositionsCount ?? 0} · {isEn ? 'Orders' : 'أوامر'} {u.live?.totalOrdersCount ?? 0}
+                            </div>
                           </td>
                           <td>
                             <div className="row wrap" style={{ gap: 4 }}>
                               <button type="button" className="btn sm pri" onClick={() => openUserDetail(u.profile.userId)}>
-                                تفاصيل
+                                {isEn ? 'Details' : 'تفاصيل'}
                               </button>
                               {u.profile.status !== 'active' ? (
                                 <button type="button" className="btn sm green" onClick={() => handleUserAction(u.profile.userId, 'activate')}>
-                                  تفعيل
+                                  {isEn ? 'Activate' : 'تفعيل'}
                                 </button>
                               ) : (
                                 <button type="button" className="btn sm red" onClick={() => handleUserAction(u.profile.userId, 'suspend')}>
-                                  تعليق
+                                  {isEn ? 'Suspend' : 'تعليق'}
                                 </button>
                               )}
                             </div>
@@ -1130,10 +1354,18 @@ export default function AdminDashboard() {
                 onClose={() => setSelectedUserDetail(null)}
                 title={
                   selectedUserDetail
-                    ? `ملف المستخدم التفصيلي: ${selectedUserDetail.profile?.userId}`
-                    : 'ملف المستخدم'
+                    ? isEn
+                      ? `User Profile: ${selectedUserDetail.profile?.userId}`
+                      : `ملف المستخدم التفصيلي: ${selectedUserDetail.profile?.userId}`
+                    : isEn
+                      ? 'User Profile'
+                      : 'ملف المستخدم'
                 }
-                subtitle={selectedUserDetail?.profile?.email || selectedUserDetail?.profile?.displayName || 'إدارة الصلاحيات والاشتراك والمنصات'}
+                subtitle={
+                  selectedUserDetail?.profile?.email ||
+                  selectedUserDetail?.profile?.displayName ||
+                  (isEn ? 'Permissions, Subscription & Connected Exchanges' : 'إدارة الصلاحيات والاشتراك والمنصات')
+                }
                 tone="cyan"
                 maxWidth={860}
                 dir={isEn ? 'ltr' : 'rtl'}
@@ -1160,14 +1392,14 @@ export default function AdminDashboard() {
                           })
                         }
                       >
-                        تمديد الاشتراك (يوم)
+                        {isEn ? 'Extend (Days)' : 'تمديد الاشتراك (يوم)'}
                       </button>
                     </div>
                     <div className="row" style={{ gap: 6 }}>
                       <select className="cx-inline-ctrl" value={changePlanInput} onChange={(e) => setChangePlanInput(e.target.value)}>
                         {plans.map((pl) => (
                           <option key={pl.id} value={pl.id}>
-                            {pl.nameAr || pl.name} ({pl.durationDays}d)
+                            {(isEn ? pl.name : pl.nameAr || pl.name)} ({pl.durationDays}d)
                           </option>
                         ))}
                       </select>
@@ -1180,7 +1412,7 @@ export default function AdminDashboard() {
                           })
                         }
                       >
-                        تغيير الباقة
+                        {isEn ? 'Change Plan' : 'تغيير الباقة'}
                       </button>
                     </div>
                     <button
@@ -1188,56 +1420,105 @@ export default function AdminDashboard() {
                       className="btn sm"
                       onClick={() => handleUserAction(selectedUserDetail.profile.userId, 'revoke_sessions')}
                     >
-                      إبطال جلسات الأجهزة
+                      {isEn ? 'Revoke Sessions' : 'إبطال جلسات الأجهزة'}
                     </button>
                     <button
                       type="button"
                       className="btn sm red"
                       onClick={() => handleUserAction(selectedUserDetail.profile.userId, 'ban')}
                     >
-                      حظر الحساب
+                      {isEn ? 'Ban Account' : 'حظر الحساب'}
                     </button>
                   </div>
 
-                  <div className="grid g4" style={{ gap: 8, marginBottom: 12 }}>
+                  <div className="grid g2" style={{ gap: 10, marginBottom: 12 }}>
                     <div className="tile">
-                      <div className="l">الأجهزة النشطة</div>
-                      <div className="v">{selectedUserDetail.profile?.devices?.length || 0}</div>
-                    </div>
-                    <div className="tile">
-                      <div className="l">الاشتراكات المسجلة</div>
-                      <div className="v">{selectedUserDetail.subscriptions?.length || 0}</div>
-                    </div>
-                    <div className="tile">
-                      <div className="l">المراكز / الأوامر الحقيقية</div>
-                      <div className="v">
-                        {selectedUserDetail.livePositions?.length || 0} / {selectedUserDetail.liveOrders?.length || 0}
+                      <div className="row sb" style={{ marginBottom: 6 }}>
+                        <span className="l">{isEn ? 'Paper Trading Section' : 'قسم التداول التجريبي (PAPER)'}</span>
+                        <span className="b b-open">PAPER</span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Paper Balance / Locked Margin' : 'الرصيد التجريبي / الهامش المحجوز'}</span>
+                        <span className="num">
+                          ${Number(selectedUserDetail.paperWallet?.balanceUsdt || 0).toFixed(2)} / $
+                          {Number(selectedUserDetail.paperWallet?.lockedMarginUsdt || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Realized Net PnL' : 'صافي الربح المحقق'}</span>
+                        <span className={`num ${Number(selectedUserDetail.paperStats?.realizedPnlUsdt || 0) >= 0 ? 'pos' : 'neg'}`}>
+                          {Number(selectedUserDetail.paperStats?.realizedPnlUsdt || 0) >= 0 ? '+' : ''}
+                          ${Number(selectedUserDetail.paperStats?.realizedPnlUsdt || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Open / Pending / Closed' : 'مفتوحة / معلقة / مغلقة'}</span>
+                        <span className="num">
+                          {selectedUserDetail.paperStats?.openTrades ?? 0} / {selectedUserDetail.paperStats?.pendingTrades ?? 0} /{' '}
+                          {selectedUserDetail.paperStats?.closedTrades ?? 0}
+                        </span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Win Rate / Profit Factor' : 'معدل الفوز / Profit Factor'}</span>
+                        <span className="num">
+                          {Number(selectedUserDetail.paperStats?.winRate || 0).toFixed(1)}% · PF{' '}
+                          {Number(selectedUserDetail.paperStats?.profitFactor || 0).toFixed(2)}
+                        </span>
                       </div>
                     </div>
+
                     <div className="tile">
-                      <div className="l">رصيد المنصة المقروء</div>
-                      <div className="v">
-                        {selectedUserDetail.snapshot
-                          ? `$${Number(selectedUserDetail.snapshot.totalBalanceUsdt).toFixed(2)}`
-                          : '—'}
+                      <div className="row sb" style={{ marginBottom: 6 }}>
+                        <span className="l">{isEn ? 'Live Trading Section (Read-Only)' : 'قسم التداول الحقيقي (LIVE — قراءة فقط)'}</span>
+                        <span className="b b-short">LIVE</span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Exchange Snapshot Equity' : 'رصيد المنصة المقروء'}</span>
+                        <span className="num">
+                          {selectedUserDetail.snapshot
+                            ? `$${Number(selectedUserDetail.snapshot.totalBalanceUsdt).toFixed(2)}`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Realized / Unrealized PnL' : 'الربح المحقق / العائم'}</span>
+                        <span className="num">
+                          {Number(selectedUserDetail.liveStats?.realizedPnlUsdt || 0) >= 0 ? '+' : ''}
+                          ${Number(selectedUserDetail.liveStats?.realizedPnlUsdt || 0).toFixed(2)} / $
+                          {Number(selectedUserDetail.liveStats?.unrealizedPnlUsdt || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Open / Closed / Orders' : 'مراكز مفتوحة / مغلقة / أوامر'}</span>
+                        <span className="num">
+                          {selectedUserDetail.liveStats?.openPositions ?? 0} / {selectedUserDetail.liveStats?.closedPositions ?? 0} /{' '}
+                          {selectedUserDetail.liveOrders?.length || 0}
+                        </span>
+                      </div>
+                      <div className="kv" style={{ fontSize: 11.5 }}>
+                        <span>{isEn ? 'Win Rate / Profit Factor' : 'معدل الفوز / Profit Factor'}</span>
+                        <span className="num">
+                          {Number(selectedUserDetail.liveStats?.winRate || 0).toFixed(1)}% · PF{' '}
+                          {Number(selectedUserDetail.liveStats?.profitFactor || 0).toFixed(2)}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   {/* Connected Exchanges (Read-Only, Masked) */}
                   <h4 style={{ fontSize: 13, marginBottom: 6 }}>
-                    المنصات المربوطة ({selectedUserDetail.connections?.length || 0})
+                    {isEn ? `Connected Exchanges (${selectedUserDetail.connections?.length || 0})` : `المنصات المربوطة (${selectedUserDetail.connections?.length || 0})`}
                   </h4>
                   {selectedUserDetail.connections?.length > 0 ? (
                     <div className="tblw" style={{ marginBottom: 12 }}>
                       <table className="tbl">
                         <thead>
                           <tr>
-                            <th>المنصة / السوق</th>
-                            <th>المفتاح (مخفي)</th>
-                            <th>الحالة</th>
-                            <th>الصلاحيات</th>
-                            <th>آخر فحص / خطأ</th>
+                            <th>{isEn ? 'Exchange / Market' : 'المنصة / السوق'}</th>
+                            <th>{isEn ? 'Masked Key' : 'المفتاح (مخفي)'}</th>
+                            <th>{isEn ? 'Status' : 'الحالة'}</th>
+                            <th>{isEn ? 'Permissions' : 'الصلاحيات'}</th>
+                            <th>{isEn ? 'Last Check / Error' : 'آخر فحص / خطأ'}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1253,7 +1534,7 @@ export default function AdminDashboard() {
                                 </span>
                               </td>
                               <td style={{ fontSize: 11 }}>
-                                قراءة:{conn.permissions?.canRead ? '✔' : '✕'} · تداول:{conn.permissions?.canTrade ? '✔' : '✕'} · فيوتشر:{conn.permissions?.canFutures ? '✔' : '✕'}
+                                {isEn ? 'Read' : 'قراءة'}:{conn.permissions?.canRead ? '✔' : '✕'} · {isEn ? 'Trade' : 'تداول'}:{conn.permissions?.canTrade ? '✔' : '✕'} · {isEn ? 'Futures' : 'فيوتشر'}:{conn.permissions?.canFutures ? '✔' : '✕'}
                               </td>
                               <td className="mut" style={{ fontSize: 11 }}>
                                 {conn.lastError || (conn.lastConnectedAt ? fmtDt(conn.lastConnectedAt) : '—')}
@@ -1264,28 +1545,32 @@ export default function AdminDashboard() {
                       </table>
                     </div>
                   ) : (
-                    <div className="mut" style={{ marginBottom: 12 }}>لا توجد منصات مربوطة.</div>
+                    <div className="mut" style={{ marginBottom: 12 }}>{isEn ? 'No connected exchanges.' : 'لا توجد منصات مربوطة.'}</div>
                   )}
 
                   {/* Subscriptions & Activation History */}
                   <div className="grid g2" style={{ gap: 10, marginBottom: 12 }}>
                     <div className="tile">
-                      <div className="l" style={{ marginBottom: 6 }}>سجل الاشتراكات ({selectedUserDetail.subscriptions?.length || 0})</div>
+                      <div className="l" style={{ marginBottom: 6 }}>
+                        {isEn ? `Subscriptions (${selectedUserDetail.subscriptions?.length || 0})` : `سجل الاشتراكات (${selectedUserDetail.subscriptions?.length || 0})`}
+                      </div>
                       {(selectedUserDetail.subscriptions || []).length === 0 ? (
-                        <div className="mut" style={{ fontSize: 11 }}>لا توجد اشتراكات مسجلة.</div>
+                        <div className="mut" style={{ fontSize: 11 }}>{isEn ? 'No subscriptions recorded.' : 'لا توجد اشتراكات مسجلة.'}</div>
                       ) : (
                         (selectedUserDetail.subscriptions || []).slice(0, 6).map((s: any) => (
                           <div key={s.id} className="kv" style={{ fontSize: 11 }}>
                             <span>{s.planId} ({s.tierType})</span>
-                            <span className="num">{s.status} · ينتهي {fmtDt(s.expiresAt)}</span>
+                            <span className="num">{s.status} · {isEn ? 'Exp' : 'ينتهي'} {fmtDt(s.expiresAt)}</span>
                           </div>
                         ))
                       )}
                     </div>
                     <div className="tile">
-                      <div className="l" style={{ marginBottom: 6 }}>أحداث التفعيل ({selectedUserDetail.activationEvents?.length || 0})</div>
+                      <div className="l" style={{ marginBottom: 6 }}>
+                        {isEn ? `Activation Events (${selectedUserDetail.activationEvents?.length || 0})` : `أحداث التفعيل (${selectedUserDetail.activationEvents?.length || 0})`}
+                      </div>
                       {(selectedUserDetail.activationEvents || []).length === 0 ? (
-                        <div className="mut" style={{ fontSize: 11 }}>لا توجد أحداث تفعيل مسجلة.</div>
+                        <div className="mut" style={{ fontSize: 11 }}>{isEn ? 'No activation events logged.' : 'لا توجد أحداث تفعيل مسجلة.'}</div>
                       ) : (
                         (selectedUserDetail.activationEvents || []).slice(0, 6).map((ev: any) => (
                           <div key={ev.id} className="kv" style={{ fontSize: 11 }}>
@@ -1299,20 +1584,56 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  {/* Live Positions & Orders (Read-Only) */}
-                  {(selectedUserDetail.livePositions?.length > 0 || selectedUserDetail.liveOrders?.length > 0) && (
+                  {/* Paper Trades History */}
+                  {selectedUserDetail.paperTrades?.length > 0 && (
                     <div className="tblw" style={{ marginBottom: 12 }}>
                       <h4 style={{ fontSize: 13, marginBottom: 6 }}>
-                        المراكز والأوامر الحقيقية (للقراءة فقط)
+                        {isEn ? 'Paper Trades History (PAPER)' : 'صفقات التداول التجريبي (PAPER)'}
                       </h4>
                       <table className="tbl">
                         <thead>
                           <tr>
-                            <th>الزوج</th>
-                            <th>المنصة / الجانب</th>
-                            <th>الكمية / السعر</th>
-                            <th>الحالة</th>
-                            <th>الوقت</th>
+                            <th>{isEn ? 'Symbol' : 'الزوج'}</th>
+                            <th>{isEn ? 'Side' : 'الجانب'}</th>
+                            <th>{isEn ? 'Qty / Price' : 'السعر / الكمية'}</th>
+                            <th>{isEn ? 'Outcome / Net' : 'النتيجة / الصافي'}</th>
+                            <th>{isEn ? 'Status' : 'الحالة'}</th>
+                            <th>{isEn ? 'Time' : 'الوقت'}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(selectedUserDetail.paperTrades || []).slice(0, 10).map((pt: any) => (
+                            <tr key={pt.id}>
+                              <td className="num">{pt.symbol}</td>
+                              <td className="num">{pt.side}</td>
+                              <td className="num">{pt.qty} @ {pt.entryPrice}</td>
+                              <td className={`num ${Number(pt.netPnlUsdt || 0) >= 0 ? 'pos' : 'neg'}`}>
+                                {pt.outcome || '—'} ({Number(pt.netPnlUsdt || 0) >= 0 ? '+' : ''}
+                                {Number(pt.netPnlUsdt || 0).toFixed(2)}$)
+                              </td>
+                              <td><span className={`b ${pt.status === 'OPEN' ? 'b-open' : pt.status === 'PENDING' ? 'b-pend' : 'b-short'}`}>{pt.status}</span></td>
+                              <td className="num">{fmtDt(pt.closedAt || pt.openedAt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {/* Live Positions & Orders (Read-Only) */}
+                  {(selectedUserDetail.livePositions?.length > 0 || selectedUserDetail.liveOrders?.length > 0) && (
+                    <div className="tblw" style={{ marginBottom: 12 }}>
+                      <h4 style={{ fontSize: 13, marginBottom: 6 }}>
+                        {isEn ? 'Live Positions & Orders (Read-Only)' : 'المراكز والأوامر الحقيقية (LIVE — للقراءة فقط)'}
+                      </h4>
+                      <table className="tbl">
+                        <thead>
+                          <tr>
+                            <th>{isEn ? 'Symbol' : 'الزوج'}</th>
+                            <th>{isEn ? 'Exchange / Side' : 'المنصة / الجانب'}</th>
+                            <th>{isEn ? 'Qty / Price' : 'الكمية / السعر'}</th>
+                            <th>{isEn ? 'Status' : 'الحالة'}</th>
+                            <th>{isEn ? 'Time' : 'الوقت'}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1354,9 +1675,11 @@ export default function AdminDashboard() {
                   {/* Payments & User Audit Logs */}
                   <div className="grid g2" style={{ gap: 10 }}>
                     <div className="tile">
-                      <div className="l" style={{ marginBottom: 6 }}>المدفوعات ({selectedUserDetail.payments?.length || 0})</div>
+                      <div className="l" style={{ marginBottom: 6 }}>
+                        {isEn ? `Payments (${selectedUserDetail.payments?.length || 0})` : `المدفوعات (${selectedUserDetail.payments?.length || 0})`}
+                      </div>
                       {(selectedUserDetail.payments || []).length === 0 ? (
-                        <div className="mut" style={{ fontSize: 11 }}>لا توجد مدفوعات مسجلة.</div>
+                        <div className="mut" style={{ fontSize: 11 }}>{isEn ? 'No payments recorded.' : 'لا توجد مدفوعات مسجلة.'}</div>
                       ) : (
                         (selectedUserDetail.payments || []).slice(0, 6).map((p: any) => (
                           <div key={p.id} className="kv" style={{ fontSize: 11 }}>
@@ -1367,9 +1690,11 @@ export default function AdminDashboard() {
                       )}
                     </div>
                     <div className="tile">
-                      <div className="l" style={{ marginBottom: 6 }}>أحدث سجلات التدقيق ({selectedUserDetail.auditLogs?.length || 0})</div>
+                      <div className="l" style={{ marginBottom: 6 }}>
+                        {isEn ? `Recent Audit Logs (${selectedUserDetail.auditLogs?.length || 0})` : `أحدث سجلات التدقيق (${selectedUserDetail.auditLogs?.length || 0})`}
+                      </div>
                       {(selectedUserDetail.auditLogs || []).length === 0 ? (
-                        <div className="mut" style={{ fontSize: 11 }}>لا توجد سجلات تدقيق لهذا المستخدم.</div>
+                        <div className="mut" style={{ fontSize: 11 }}>{isEn ? 'No audit logs for this user.' : 'لا توجد سجلات تدقيق لهذا المستخدم.'}</div>
                       ) : (
                         (selectedUserDetail.auditLogs || []).slice(0, 6).map((lg: any) => (
                           <div key={lg.id} className="kv" style={{ fontSize: 11 }}>
@@ -1399,7 +1724,7 @@ export default function AdminDashboard() {
                 <form onSubmit={handleSavePlan}>
                   <div className="grid g3" style={{ gap: 8 }}>
                     <div>
-                      <label className="f">رمز الباقة (Code)</label>
+                      <label className="f">{isEn ? 'Plan Code' : 'رمز الباقة (Code)'}</label>
                       <input
                         value={planForm.code || ''}
                         onChange={(e) => setPlanForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))}
@@ -1407,7 +1732,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">الاسم الإنجليزي</label>
+                      <label className="f">{isEn ? 'English Name' : 'الاسم الإنجليزي'}</label>
                       <input
                         value={planForm.name || ''}
                         onChange={(e) => setPlanForm((p) => ({ ...p, name: e.target.value }))}
@@ -1415,16 +1740,16 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">الاسم العربي</label>
+                      <label className="f">{isEn ? 'Arabic Name' : 'الاسم العربي'}</label>
                       <input
                         value={planForm.nameAr || ''}
                         onChange={(e) => setPlanForm((p) => ({ ...p, nameAr: e.target.value }))}
-                        placeholder="احترافي تداول حقيقي"
-                        style={{ direction: 'rtl', textAlign: 'right' }}
+                        placeholder={isEn ? 'Optional Arabic title' : 'احترافي تداول حقيقي'}
+                        style={{ direction: isEn ? 'ltr' : 'rtl', textAlign: isEn ? 'left' : 'right' }}
                       />
                     </div>
                     <div>
-                      <label className="f">السعر (USD)</label>
+                      <label className="f">{isEn ? 'Price (USD)' : 'السعر (USD)'}</label>
                       <input
                         type="number"
                         value={planForm.priceUsd ?? 49}
@@ -1432,7 +1757,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">المدة (أيام)</label>
+                      <label className="f">{isEn ? 'Duration (Days)' : 'المدة (أيام)'}</label>
                       <input
                         type="number"
                         value={planForm.durationDays ?? 30}
@@ -1440,7 +1765,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">الحد الأقصى للأجهزة</label>
+                      <label className="f">{isEn ? 'Max Devices' : 'الحد الأقصى للأجهزة'}</label>
                       <input
                         type="number"
                         value={planForm.maxDevices ?? 2}
@@ -1448,7 +1773,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">الحد الأقصى للاستراتيجيات</label>
+                      <label className="f">{isEn ? 'Max Strategies' : 'الحد الأقصى للاستراتيجيات'}</label>
                       <input
                         type="number"
                         min={1}
@@ -1505,7 +1830,15 @@ export default function AdminDashboard() {
                   <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
                     <button type="submit" disabled={busy} className="btn pri">
                       <Plus size={14} />
-                      <span>{planForm.id ? 'تحديث الباقة' : 'إنشاء وحفظ الباقة'}</span>
+                      <span>
+                        {planForm.id
+                          ? isEn
+                            ? 'Update Plan'
+                            : 'تحديث الباقة'
+                          : isEn
+                            ? 'Create & Save Plan'
+                            : 'إنشاء وحفظ الباقة'}
+                      </span>
                     </button>
                     {planForm.id && (
                       <button
@@ -1513,7 +1846,7 @@ export default function AdminDashboard() {
                         className="btn"
                         onClick={() => setPlanForm(DEFAULT_PLAN_FORM)}
                       >
-                        باقة جديدة / مسح النموذج
+                        {isEn ? 'New Plan / Clear Form' : 'باقة جديدة / مسح النموذج'}
                       </button>
                     )}
                   </div>
@@ -1521,24 +1854,24 @@ export default function AdminDashboard() {
               </div>
 
               <div className="card cx-card-cyan">
-                <h3 style={{ marginBottom: 8 }}>الباقات المتاحة ({plans.length})</h3>
+                <h3 style={{ marginBottom: 8 }}>{isEn ? `Available Plans (${plans.length})` : `الباقات المتاحة (${plans.length})`}</h3>
                 <div className="tblw">
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>الرمز</th>
-                        <th>الاسم</th>
-                        <th>السعر / المدة</th>
-                        <th>الصلاحيات</th>
-                        <th>المنصات</th>
-                        <th>تعديل</th>
+                        <th>{isEn ? 'Code' : 'الرمز'}</th>
+                        <th>{isEn ? 'Name' : 'الاسم'}</th>
+                        <th>{isEn ? 'Price / Duration' : 'السعر / المدة'}</th>
+                        <th>{isEn ? 'Permissions' : 'الصلاحيات'}</th>
+                        <th>{isEn ? 'Exchanges' : 'المنصات'}</th>
+                        <th>{isEn ? 'Edit' : 'تعديل'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {plans.map((pl) => (
                         <tr key={pl.id}>
                           <td className="num">{pl.code}</td>
-                          <td>{pl.nameAr || pl.name}</td>
+                          <td>{isEn ? pl.name : pl.nameAr || pl.name}</td>
                           <td className="num">${pl.priceUsd} / {pl.durationDays}d</td>
                           <td style={{ fontSize: 11 }}>
                             Paper:{pl.allowPaper ? '✔' : '✕'} · Live:{pl.allowLive ? '✔' : '✕'} · Auto:{pl.allowAutoTrade ? '✔' : '✕'}
@@ -1546,7 +1879,7 @@ export default function AdminDashboard() {
                           <td className="num">{pl.allowedExchanges.join(', ').toUpperCase()}</td>
                           <td>
                             <button type="button" className="btn sm" onClick={() => setPlanForm(pl)}>
-                              تحرير
+                              {isEn ? 'Edit' : 'تحرير'}
                             </button>
                           </td>
                         </tr>
@@ -1562,42 +1895,48 @@ export default function AdminDashboard() {
           {section === 'codes' && (
             <>
               <div className="card cx-card-purple">
-                <div className="row" style={{ marginBottom: 10 }}>
-                  <KeyRound size={17} color="var(--purple)" />
-                  <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
-                    {isEn ? 'Generate Single or Bulk Activation Codes' : 'توليد أكواد تفعيل (فردي أو جماعي)'}
-                  </h2>
+                <div className="row sb wrap" style={{ marginBottom: 10, gap: 8 }}>
+                  <div className="row">
+                    <KeyRound size={17} color="var(--purple)" />
+                    <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                      {isEn ? 'Generate Single or Bulk Activation Codes' : 'توليد أكواد تفعيل (فردي أو جماعي)'}
+                    </h2>
+                  </div>
+                  <button type="button" className="btn sm" onClick={() => setSection('telegram')}>
+                    <Bot size={13} />
+                    <span>{isEn ? 'Configure Telegram Bot CTA' : 'إعداد زر بوت تيليجرام'}</span>
+                  </button>
                 </div>
                 <form onSubmit={handleGenerateCodes}>
                   <div className="grid g4" style={{ gap: 8 }}>
                     <div>
-                      <label className="f">الباقة</label>
+                      <label className="f">{isEn ? 'Plan' : 'الباقة'}</label>
                       <select
                         value={codeGenForm.planId || plans[0]?.id || ''}
                         onChange={(e) => setCodeGenForm((c) => ({ ...c, planId: e.target.value }))}
                       >
                         {plans.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.nameAr || p.name} (${p.priceUsd})
+                            {(isEn ? p.name : p.nameAr || p.name)} (${p.priceUsd})
                           </option>
                         ))}
                       </select>
                     </div>
                     <div>
-                      <label className="f">النوع (Tier)</label>
+                      <label className="f">{isEn ? 'Tier Type' : 'النوع (Tier)'}</label>
                       <select
                         value={codeGenForm.tierType}
                         onChange={(e) => setCodeGenForm((c) => ({ ...c, tierType: e.target.value as CodeTierType }))}
                       >
-                        <option value="paid">paid (مدفوع)</option>
-                        <option value="trial">trial (تجريبي)</option>
-                        <option value="free">free (مجاني/هدية)</option>
+                        <option value="paid">{isEn ? 'paid (Revenue)' : 'paid (مدفوع)'}</option>
+                        <option value="trial">{isEn ? 'trial (Demo)' : 'trial (تجريبي)'}</option>
+                        <option value="free">{isEn ? 'free (Gift/Promo)' : 'free (مجاني/هدية)'}</option>
                         <option value="vip">vip</option>
                         <option value="custom">custom</option>
                       </select>
                     </div>
                     <div>
-                      <label className="f">عدد الأكواد (1-200)</label>
+                      <label className="f">{isEn ? 'Code Count (1-200)' : 'عدد الأكواد (1-200)'}</label>
                       <input
                         type="number"
                         min={1}
@@ -1607,7 +1946,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">المدة (أيام)</label>
+                      <label className="f">{isEn ? 'Duration (Days)' : 'المدة (أيام)'}</label>
                       <input
                         type="number"
                         min={1}
@@ -1616,7 +1955,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">أقصى استخدامات للكود</label>
+                      <label className="f">{isEn ? 'Max Uses Per Code' : 'أقصى استخدامات للكود'}</label>
                       <input
                         type="number"
                         min={1}
@@ -1625,7 +1964,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">أقصى أجهزة</label>
+                      <label className="f">{isEn ? 'Max Devices' : 'أقصى أجهزة'}</label>
                       <input
                         type="number"
                         min={1}
@@ -1634,7 +1973,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">ربط بمستخدم محدد (اختياري)</label>
+                      <label className="f">{isEn ? 'Bind User ID (Optional)' : 'ربط بمستخدم محدد (اختياري)'}</label>
                       <input
                         value={codeGenForm.boundUserId}
                         onChange={(e) => setCodeGenForm((c) => ({ ...c, boundUserId: e.target.value }))}
@@ -1642,7 +1981,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">بادئة الكود (Prefix)</label>
+                      <label className="f">{isEn ? 'Code Prefix' : 'بادئة الكود (Prefix)'}</label>
                       <input
                         value={codeGenForm.prefix}
                         maxLength={6}
@@ -1651,7 +1990,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">تاريخ انتهاء الصلاحية (اختياري)</label>
+                      <label className="f">{isEn ? 'Expiration Date (Optional)' : 'تاريخ انتهاء الصلاحية (اختياري)'}</label>
                       <input
                         type="date"
                         value={codeGenForm.expiresAt}
@@ -1659,12 +1998,12 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">ملاحظات</label>
+                      <label className="f">{isEn ? 'Notes' : 'ملاحظات'}</label>
                       <input
                         value={codeGenForm.notes}
                         onChange={(e) => setCodeGenForm((c) => ({ ...c, notes: e.target.value }))}
-                        placeholder="دفعة مشتركين"
-                        style={{ direction: 'rtl', textAlign: 'right' }}
+                        placeholder={isEn ? 'Subscriber batch' : 'دفعة مشتركين'}
+                        style={{ direction: isEn ? 'ltr' : 'rtl', textAlign: isEn ? 'left' : 'right' }}
                       />
                     </div>
                   </div>
@@ -1676,11 +2015,11 @@ export default function AdminDashboard() {
                         onChange={(e) => setCodeGenForm((c) => ({ ...c, allowReactivation: e.target.checked }))}
                         style={{ width: 'auto' }}
                       />
-                      <span>السماح بإعادة التفعيل لنفس المستخدم</span>
+                      <span>{isEn ? 'Allow reactivation for same user' : 'السماح بإعادة التفعيل لنفس المستخدم'}</span>
                     </label>
                     <button type="submit" disabled={busy} className="btn pri">
                       <KeyRound size={14} />
-                      <span>توليد الأكواد الآن</span>
+                      <span>{isEn ? 'Generate Codes' : 'توليد الأكواد الآن'}</span>
                     </button>
                   </div>
                 </form>
@@ -1698,7 +2037,9 @@ export default function AdminDashboard() {
                     <div className="row sb wrap" style={{ marginBottom: 8 }}>
                       <strong style={{ color: 'var(--green)' }}>
                         <CheckCircle2 size={14} style={{ display: 'inline', marginInlineEnd: 5 }} />
-                        الأكواد المولدة (تظهر لمرة واحدة فقط — لا تُخزن كنص صريح):
+                        {isEn
+                          ? 'Generated Codes (shown once only — stored hashed on server):'
+                          : 'الأكواد المولدة (تظهر لمرة واحدة فقط — لا تُخزن كنص صريح):'}
                       </strong>
                       <div className="row" style={{ gap: 6 }}>
                         <button
@@ -1706,11 +2047,11 @@ export default function AdminDashboard() {
                           className="btn sm"
                           onClick={() => {
                             navigator.clipboard?.writeText(generatedOnce.map((g) => g.rawCode).join('\n'));
-                            notify('تم نسخ جميع الأكواد ✔');
+                            notify(isEn ? 'All codes copied' : 'تم نسخ جميع الأكواد ✔');
                           }}
                         >
                           <Copy size={12} />
-                          <span>نسخ الكل</span>
+                          <span>{isEn ? 'Copy All' : 'نسخ الكل'}</span>
                         </button>
                         <button
                           type="button"
@@ -1730,7 +2071,7 @@ export default function AdminDashboard() {
                           }
                         >
                           <Download size={12} />
-                          <span>تصدير CSV</span>
+                          <span>{isEn ? 'Export CSV' : 'تصدير CSV'}</span>
                         </button>
                       </div>
                     </div>
@@ -1752,20 +2093,20 @@ export default function AdminDashboard() {
 
               <div className="card cx-card-cyan">
                 <div className="row sb wrap" style={{ marginBottom: 10, gap: 10 }}>
-                  <h3 style={{ margin: 0 }}>سجل الأكواد ({filteredCodes.length})</h3>
+                  <h3 style={{ margin: 0 }}>{isEn ? `Activation Codes (${filteredCodes.length})` : `سجل الأكواد (${filteredCodes.length})`}</h3>
                   <div className="cx-filter-bar" style={{ maxWidth: 460 }}>
                     <div className="cx-search-wrap">
                       <input
-                        className="cx-input-rtl"
+                        className={isEn ? '' : 'cx-input-rtl'}
                         value={codeSearch}
                         onChange={(e) => setCodeSearch(e.target.value)}
-                        placeholder="بحث بالبادئة أو الباقة..."
+                        placeholder={isEn ? 'Search prefix or plan...' : 'بحث بالبادئة أو الباقة...'}
                         style={{ paddingInlineStart: 32 }}
                       />
                       <Search size={14} className="cx-search-icon" />
                     </div>
                     <select value={codeStatusFilter} onChange={(e) => setCodeStatusFilter(e.target.value)}>
-                      <option value="ALL">كل الحالات</option>
+                      <option value="ALL">{isEn ? 'All Statuses' : 'كل الحالات'}</option>
                       <option value="UNUSED">UNUSED</option>
                       <option value="ACTIVE">ACTIVE</option>
                       <option value="SUSPENDED">SUSPENDED</option>
@@ -1778,12 +2119,12 @@ export default function AdminDashboard() {
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>البادئة (Hash المخزن)</th>
-                        <th>الباقة / النوع</th>
-                        <th>المدة / الاستخدام / الأجهزة</th>
-                        <th>الانتهاء والربط</th>
-                        <th>الحالة</th>
-                        <th>إجراءات</th>
+                        <th>{isEn ? 'Prefix (Hashed)' : 'البادئة (Hash المخزن)'}</th>
+                        <th>{isEn ? 'Plan / Tier' : 'الباقة / النوع'}</th>
+                        <th>{isEn ? 'Duration / Uses / Devices' : 'المدة / الاستخدام / الأجهزة'}</th>
+                        <th>{isEn ? 'Expiry & Binding' : 'الانتهاء والربط'}</th>
+                        <th>{isEn ? 'Status' : 'الحالة'}</th>
+                        <th>{isEn ? 'Actions' : 'إجراءات'}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1797,7 +2138,7 @@ export default function AdminDashboard() {
                             {c.durationDays}d · {c.usesCount}/{c.maxUses} · {c.maxDevices} dev
                           </td>
                           <td className="mut" style={{ fontSize: 11 }}>
-                            {c.expiresAt ? fmtDt(c.expiresAt) : 'مفتوح'} {c.boundUserId ? `· ${c.boundUserId}` : ''}
+                            {c.expiresAt ? fmtDt(c.expiresAt) : isEn ? 'Open' : 'مفتوح'} {c.boundUserId ? `· ${c.boundUserId}` : ''}
                           </td>
                           <td>
                             <span
@@ -1816,7 +2157,7 @@ export default function AdminDashboard() {
                                   className="btn sm red"
                                   onClick={() => handleManageCode(c.id, 'revoke')}
                                 >
-                                  إلغاء (Revoke)
+                                  {isEn ? 'Revoke' : 'إلغاء (Revoke)'}
                                 </button>
                               )}
                               {c.status === 'SUSPENDED' || c.status === 'REVOKED' ? (
@@ -1825,7 +2166,7 @@ export default function AdminDashboard() {
                                   className="btn sm green"
                                   onClick={() => handleManageCode(c.id, 'activate')}
                                 >
-                                  تفعيل
+                                  {isEn ? 'Activate' : 'تفعيل'}
                                 </button>
                               ) : (
                                 <button
@@ -1833,7 +2174,7 @@ export default function AdminDashboard() {
                                   className="btn sm"
                                   onClick={() => handleManageCode(c.id, 'suspend')}
                                 >
-                                  تعليق
+                                  {isEn ? 'Suspend' : 'تعليق'}
                                 </button>
                               )}
                               <button
@@ -1841,20 +2182,20 @@ export default function AdminDashboard() {
                                 className="btn sm"
                                 onClick={() => handleManageCode(c.id, 'extend', 30)}
                               >
-                                +30ي
+                                +30d
                               </button>
                               <button
                                 type="button"
                                 className="btn sm"
                                 onClick={() => handleManageCode(c.id, 'regenerate')}
                               >
-                                إعادة توليد
+                                {isEn ? 'Regenerate' : 'إعادة توليد'}
                               </button>
                               <button
                                 type="button"
                                 className="btn sm red"
                                 onClick={() => handleManageCode(c.id, 'delete')}
-                                title="حذف"
+                                title={isEn ? 'Delete' : 'حذف'}
                               >
                                 <Trash2 size={12} />
                               </button>
@@ -1864,6 +2205,189 @@ export default function AdminDashboard() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 4B. TELEGRAM ACTIVATION BOT CONFIG */}
+          {section === 'telegram' && (
+            <>
+              <div className="card cx-card-cyan">
+                <div className="row sb wrap" style={{ marginBottom: 12, gap: 10 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <Bot size={18} color="var(--cyan)" />
+                    <h2 style={{ fontSize: 15, margin: 0, fontWeight: 700 }}>
+                      {isEn ? 'Telegram Activation Bot CTA Settings' : 'إعدادات بوت تيليجرام للحصول على كود التفعيل'}
+                    </h2>
+                  </div>
+                  <span className={`b ${tgForm.enabled ? 'b-open' : 'b-short'}`}>
+                    {tgForm.enabled ? (isEn ? 'ENABLED' : 'مفعل') : isEn ? 'DISABLED' : 'معطل'}
+                  </span>
+                </div>
+
+                <p className="hint" style={{ marginBottom: 14 }}>
+                  {isEn
+                    ? 'Configure the official Telegram bot link displayed on the Activation Gate so traders can obtain or renew activation codes. Only verified https://t.me/ or https://telegram.me/ links are accepted.'
+                    : 'تحكم ببيانات ورابط بوت تيليجرام الرسمي الظاهر في شاشة التفعيل ليتمكن المستخدمون من طلب أو شراء كود التفعيل. تُقبل روابط https://t.me/ أو https://telegram.me/ فقط.'}
+                </p>
+
+                <form onSubmit={handleSaveTelegramSettings}>
+                  <div className="tog" style={{ marginBottom: 10 }}>
+                    <div>
+                      <strong style={{ fontSize: 13 }}>
+                        {isEn ? 'Show Telegram Bot Button on Activation Screen' : 'إظهار زر بوت تيليجرام في شاشة التفعيل'}
+                      </strong>
+                      <div className="hint" style={{ fontSize: 11.5 }}>
+                        {isEn
+                          ? 'Displays a dedicated green CTA card right below the activation code form.'
+                          : 'يعرض بطاقة وزر مباشر أسفل نموذج إدخال كود التفعيل.'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`sw ${tgForm.enabled ? 'on' : ''}`}
+                      onClick={() => setTgForm((p) => ({ ...p, enabled: !p.enabled }))}
+                      aria-label={isEn ? 'Toggle Telegram activation bot button' : 'تفعيل زر بوت تيليجرام'}
+                    />
+                  </div>
+
+                  <div className="grid g2" style={{ gap: 10 }}>
+                    <div>
+                      <label className="f">{isEn ? 'Bot Username (without @)' : 'اسم مستخدم البوت (بدون @)'}</label>
+                      <input
+                        value={tgForm.botUsername}
+                        onChange={(e) => setTgForm((p) => ({ ...p, botUsername: e.target.value.replace(/^@+/, '') }))}
+                        placeholder="CipherActivationBot"
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Custom Bot URL (Optional Override, https://t.me/...)' : 'رابط البوت المخصص (اختياري، https://t.me/...)'}</label>
+                      <input
+                        value={tgForm.botUrl}
+                        onChange={(e) => setTgForm((p) => ({ ...p, botUrl: e.target.value }))}
+                        placeholder="https://t.me/CipherActivationBot"
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Deep-Link Start Parameter (?start=...)' : 'معامل البداية (?start=...)'}</label>
+                      <input
+                        value={tgForm.startParam}
+                        onChange={(e) => setTgForm((p) => ({ ...p, startParam: e.target.value }))}
+                        placeholder="activate"
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Support Handle (Optional, without @)' : 'حساب الدعم الفني (اختياري، بدون @)'}</label>
+                      <input
+                        value={tgForm.supportHandle}
+                        onChange={(e) => setTgForm((p) => ({ ...p, supportHandle: e.target.value.replace(/^@+/, '') }))}
+                        placeholder="CipherSupport"
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Button Label (English)' : 'نص الزر (إنجليزي)'}</label>
+                      <input
+                        value={tgForm.buttonLabelEn}
+                        onChange={(e) => setTgForm((p) => ({ ...p, buttonLabelEn: e.target.value }))}
+                        placeholder="Get Activation Code via Telegram Bot"
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Button Label (Arabic)' : 'نص الزر (عربي)'}</label>
+                      <input
+                        value={tgForm.buttonLabelAr}
+                        onChange={(e) => setTgForm((p) => ({ ...p, buttonLabelAr: e.target.value }))}
+                        placeholder="الحصول على كود التفعيل عبر بوت تيليجرام"
+                        style={{ direction: 'rtl', textAlign: 'right' }}
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Helper Text (English)' : 'النص التوضيحي (إنجليزي)'}</label>
+                      <input
+                        value={tgForm.helperTextEn}
+                        onChange={(e) => setTgForm((p) => ({ ...p, helperTextEn: e.target.value }))}
+                        placeholder="Open our official Telegram bot to request or purchase an activation key."
+                      />
+                    </div>
+                    <div>
+                      <label className="f">{isEn ? 'Helper Text (Arabic)' : 'النص التوضيحي (عربي)'}</label>
+                      <input
+                        value={tgForm.helperTextAr}
+                        onChange={(e) => setTgForm((p) => ({ ...p, helperTextAr: e.target.value }))}
+                        placeholder="افتح بوت تيليجرام الرسمي لطلب أو شراء كود التفعيل."
+                        style={{ direction: 'rtl', textAlign: 'right' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row wrap sb" style={{ marginTop: 14, gap: 10 }}>
+                    <button type="submit" disabled={busy} className="btn pri">
+                      <Send size={14} />
+                      <span>{isEn ? 'Save Telegram Bot Settings' : 'حفظ إعدادات بوت التفعيل'}</span>
+                    </button>
+                    {tgForm.updatedAt && (
+                      <span className="hint num" style={{ fontSize: 11 }}>
+                        {isEn ? 'Last updated' : 'آخر تحديث'}: {fmtDt(tgForm.updatedAt)}
+                      </span>
+                    )}
+                  </div>
+                </form>
+              </div>
+
+              <div className="card cx-card-green">
+                <h3 style={{ marginBottom: 8 }}>
+                  <ExternalLink size={15} color="var(--green)" />
+                  <span>{isEn ? 'Live Activation Screen Preview' : 'معاينة مباشرة للزر في شاشة التفعيل'}</span>
+                </h3>
+                <div className="kv" style={{ fontSize: 12, marginBottom: 10 }}>
+                  <span>{isEn ? 'Resolved Bot URL' : 'الرابط النهائي المعتمد'}</span>
+                  <span className="num" style={{ color: liveTelegramPreviewHref ? 'var(--cyan)' : 'var(--tx3)' }}>
+                    {liveTelegramPreviewHref || (isEn ? 'Not configured / Disabled' : 'غير مضبوط أو معطل')}
+                  </span>
+                </div>
+                <div
+                  className="card"
+                  style={{
+                    marginBottom: 0,
+                    padding: 14,
+                    background: 'linear-gradient(135deg, rgba(0, 148, 255, 0.14), rgba(0, 229, 255, 0.08))',
+                    borderColor: 'rgba(0, 229, 255, 0.44)',
+                  }}
+                >
+                  <div className="row sb wrap" style={{ gap: 8, marginBottom: 8 }}>
+                    <div className="row" style={{ gap: 7 }}>
+                      <Bot size={16} style={{ color: 'var(--cyan)' }} />
+                      <strong style={{ fontSize: 13 }}>
+                        {isEn ? 'Official Activation Bot' : 'بوت التفعيل الرسمي'}
+                      </strong>
+                    </div>
+                    {tgForm.botUsername && (
+                      <span className="b b-good mono">@{tgForm.botUsername}</span>
+                    )}
+                  </div>
+                  <p className="hint" style={{ fontSize: 11.5, margin: '0 0 10px' }}>
+                    {isEn ? tgForm.helperTextEn : tgForm.helperTextAr}
+                  </p>
+                  {liveTelegramPreviewHref ? (
+                    <a
+                      href={liveTelegramPreviewHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn green"
+                      style={{ width: '100%', textDecoration: 'none' }}
+                    >
+                      <Send size={15} />
+                      <span>{isEn ? tgForm.buttonLabelEn : tgForm.buttonLabelAr}</span>
+                      <ExternalLink size={13} />
+                    </a>
+                  ) : (
+                    <div className="mut" style={{ fontSize: 12 }}>
+                      {isEn
+                        ? 'Enter a valid Bot Username or https://t.me/... URL above to preview the active link.'
+                        : 'أدخل اسم مستخدم البوت أو رابط https://t.me/... صالح لمعاينة الرابط الفعّال.'}
+                    </div>
+                  )}
                 </div>
               </div>
             </>
@@ -1880,33 +2404,79 @@ export default function AdminDashboard() {
               </div>
               <div className="grid g2" style={{ gap: 12 }}>
                 <div className="tile">
-                  <div className="l" style={{ marginBottom: 6 }}>المشتركون حسب الباقة</div>
+                  <div className="l" style={{ marginBottom: 6 }}>{isEn ? 'Subscribers by Plan' : 'المشتركون حسب الباقة'}</div>
                   {(analytics.plansBreakdown || []).map((pb: any) => (
                     <div key={pb.planId} className="kv">
                       <span>{pb.name} ({pb.code})</span>
-                      <span className="num">نشط: {pb.activeSubscribers} · أكواد: {pb.codesIssued}</span>
+                      <span className="num">
+                        {isEn ? 'Active' : 'نشط'}: {pb.activeSubscribers} · {isEn ? 'Codes' : 'أكواد'}: {pb.codesIssued}
+                      </span>
                     </div>
                   ))}
                 </div>
                 <div className="tile">
-                  <div className="l" style={{ marginBottom: 6 }}>الأكواد حسب النوع</div>
+                  <div className="l" style={{ marginBottom: 6 }}>{isEn ? 'Codes by Tier' : 'الأكواد حسب النوع'}</div>
                   {(analytics.codeTiersBreakdown || []).map((tb: any) => (
                     <div key={tb.tierType} className="kv">
                       <span className="num">{tb.tierType}</span>
-                      <span className="num">مستخدم {tb.used} / {tb.total}</span>
+                      <span className="num">
+                        {isEn ? 'Used' : 'مستخدم'} {tb.used} / {tb.total}
+                      </span>
                     </div>
                   ))}
                 </div>
               </div>
-              {analytics.topSymbolsLive?.length > 0 && (
-                <div style={{ marginTop: 12 }}>
-                  <h4 style={{ fontSize: 13 }}>أكثر العملات تداولاً في الوضع الحقيقي</h4>
-                  <div className="chips">
-                    {analytics.topSymbolsLive.map((s: any) => (
-                      <span key={s.symbol} className="b b-open">
-                        {s.symbol} ({s.count})
-                      </span>
-                    ))}
+              <div className="grid g2" style={{ gap: 12, marginTop: 12 }}>
+                <div className="tile">
+                  <div className="row sb" style={{ marginBottom: 6 }}>
+                    <span className="l">{isEn ? 'Most Traded Pairs — PAPER' : 'أكثر العملات تداولاً — PAPER (التجريبي)'}</span>
+                    <span className="b b-open">PAPER</span>
+                  </div>
+                  {(analytics.topSymbolsPaper || []).length === 0 ? (
+                    <div className="mut" style={{ fontSize: 11 }}>{isEn ? 'No paper trades recorded yet.' : 'لا توجد صفقات تجريبية مسجلة.'}</div>
+                  ) : (
+                    <div className="chips">
+                      {analytics.topSymbolsPaper.map((s: any) => (
+                        <span key={s.symbol} className="b b-open num">
+                          {s.symbol} ({s.count}) · {Number(s.netPnl || 0) >= 0 ? '+' : ''}
+                          {Number(s.netPnl || 0).toFixed(1)}$
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="tile">
+                  <div className="row sb" style={{ marginBottom: 6 }}>
+                    <span className="l">{isEn ? 'Most Traded Pairs — LIVE' : 'أكثر العملات تداولاً — LIVE (الحقيقي)'}</span>
+                    <span className="b b-short">LIVE</span>
+                  </div>
+                  {(analytics.topSymbolsLive || []).length === 0 ? (
+                    <div className="mut" style={{ fontSize: 11 }}>{isEn ? 'No live positions recorded yet.' : 'لا توجد مراكز حقيقية مسجلة.'}</div>
+                  ) : (
+                    <div className="chips">
+                      {analytics.topSymbolsLive.map((s: any) => (
+                        <span key={s.symbol} className="b b-short num">
+                          {s.symbol} ({s.count}) · {Number(s.netPnl || 0) >= 0 ? '+' : ''}
+                          {Number(s.netPnl || 0).toFixed(1)}$
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {analytics.paperVsLiveSummary && (
+                <div className="grid g2" style={{ gap: 12, marginTop: 12 }}>
+                  <div className="tile">
+                    <div className="l" style={{ marginBottom: 6 }}>{isEn ? 'PAPER Performance Summary' : 'ملخص أداء PAPER'}</div>
+                    <div className="kv"><span>{isEn ? 'Win Rate' : 'معدل الفوز'}</span><span className="num">{Number(analytics.paperVsLiveSummary.paper?.winRate || 0).toFixed(1)}%</span></div>
+                    <div className="kv"><span>Profit Factor</span><span className="num">{Number(analytics.paperVsLiveSummary.paper?.profitFactor || 0).toFixed(2)}</span></div>
+                    <div className="kv"><span>{isEn ? 'Net PnL' : 'صافي الربح'}</span><span className="num">${Number(analytics.paperVsLiveSummary.paper?.realizedPnlUsdt || 0).toFixed(2)}</span></div>
+                  </div>
+                  <div className="tile">
+                    <div className="l" style={{ marginBottom: 6 }}>{isEn ? 'LIVE Performance Summary' : 'ملخص أداء LIVE'}</div>
+                    <div className="kv"><span>{isEn ? 'Win Rate' : 'معدل الفوز'}</span><span className="num">{Number(analytics.paperVsLiveSummary.live?.winRate || 0).toFixed(1)}%</span></div>
+                    <div className="kv"><span>Profit Factor</span><span className="num">{Number(analytics.paperVsLiveSummary.live?.profitFactor || 0).toFixed(2)}</span></div>
+                    <div className="kv"><span>{isEn ? 'Realized Net PnL' : 'صافي الربح المحقق'}</span><span className="num">${Number(analytics.paperVsLiveSummary.live?.realizedPnlUsdt || 0).toFixed(2)}</span></div>
                   </div>
                 </div>
               )}
@@ -1925,28 +2495,28 @@ export default function AdminDashboard() {
                 </div>
                 <div className="grid g4" style={{ gap: 8, marginBottom: 14 }}>
                   <div className="tile">
-                    <div className="l">إيراد اليوم (Paid)</div>
+                    <div className="l">{isEn ? 'Revenue Today (Paid)' : 'إيراد اليوم (Paid)'}</div>
                     <div className="v pos">${Number(financeSummary?.revenueTodayUsd || 0).toFixed(2)}</div>
                   </div>
                   <div className="tile">
-                    <div className="l">إيراد الشهر (Paid)</div>
+                    <div className="l">{isEn ? 'Revenue This Month (Paid)' : 'إيراد الشهر (Paid)'}</div>
                     <div className="v pos">${Number(financeSummary?.revenueMonthUsd || 0).toFixed(2)}</div>
                   </div>
                   <div className="tile">
-                    <div className="l">إجمالي الإيراد الموثق</div>
+                    <div className="l">{isEn ? 'All-Time Verified Revenue' : 'إجمالي الإيراد الموثق'}</div>
                     <div className="v">${Number(financeSummary?.revenueAllTimeUsd || 0).toFixed(2)}</div>
                   </div>
                   <div className="tile">
-                    <div className="l">أكواد مجانية / ترويجية (0$ إيراد)</div>
+                    <div className="l">{isEn ? 'Free / Promo Codes ($0 Rev)' : 'أكواد مجانية / ترويجية (0$ إيراد)'}</div>
                     <div className="v">{financeSummary?.freePromoCodesCount ?? 0}</div>
                   </div>
                 </div>
 
                 <form onSubmit={handleRecordPayment}>
-                  <h4 style={{ fontSize: 13, marginBottom: 8 }}>تسجيل دفعة موثقة يدوياً</h4>
+                  <h4 style={{ fontSize: 13, marginBottom: 8 }}>{isEn ? 'Record Manual Verified Payment' : 'تسجيل دفعة موثقة يدوياً'}</h4>
                   <div className="grid g3" style={{ gap: 8 }}>
                     <div>
-                      <label className="f">معرّف المستخدم</label>
+                      <label className="f">{isEn ? 'Target User ID' : 'معرّف المستخدم'}</label>
                       <input
                         value={paymentForm.userId}
                         onChange={(e) => setPaymentForm((p) => ({ ...p, userId: e.target.value }))}
@@ -1954,20 +2524,20 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">النوع</label>
+                      <label className="f">{isEn ? 'Payment Type' : 'النوع'}</label>
                       <select
                         value={paymentForm.paymentType}
                         onChange={(e) => setPaymentForm((p) => ({ ...p, paymentType: e.target.value as PaymentType }))}
                       >
-                        <option value="Paid">Paid (مدفوع موثق)</option>
-                        <option value="Promotional">Promotional (ترويجي — 0$)</option>
-                        <option value="Comped">Comped (إهداء — 0$)</option>
-                        <option value="Pending">Pending (معلق)</option>
-                        <option value="Refunded">Refunded (مسترد)</option>
+                        <option value="Paid">{isEn ? 'Paid (Verified Revenue)' : 'Paid (مدفوع موثق)'}</option>
+                        <option value="Promotional">{isEn ? 'Promotional ($0)' : 'Promotional (ترويجي — 0$)'}</option>
+                        <option value="Comped">{isEn ? 'Comped ($0)' : 'Comped (إهداء — 0$)'}</option>
+                        <option value="Pending">{isEn ? 'Pending' : 'Pending (معلق)'}</option>
+                        <option value="Refunded">{isEn ? 'Refunded' : 'Refunded (مسترد)'}</option>
                       </select>
                     </div>
                     <div>
-                      <label className="f">المبلغ (USD)</label>
+                      <label className="f">{isEn ? 'Amount (USD)' : 'المبلغ (USD)'}</label>
                       <input
                         type="number"
                         step="0.01"
@@ -1976,7 +2546,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">رقم المرجع</label>
+                      <label className="f">{isEn ? 'Transaction Ref' : 'رقم المرجع'}</label>
                       <input
                         value={paymentForm.transactionRef}
                         onChange={(e) => setPaymentForm((p) => ({ ...p, transactionRef: e.target.value }))}
@@ -1984,7 +2554,7 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div>
-                      <label className="f">الباقة</label>
+                      <label className="f">{isEn ? 'Plan' : 'الباقة'}</label>
                       <select
                         value={paymentForm.planId}
                         onChange={(e) => setPaymentForm((p) => ({ ...p, planId: e.target.value }))}
@@ -1992,37 +2562,37 @@ export default function AdminDashboard() {
                         <option value="">—</option>
                         {plans.map((pl) => (
                           <option key={pl.id} value={pl.id}>
-                            {pl.nameAr || pl.name}
+                            {isEn ? pl.name : pl.nameAr || pl.name}
                           </option>
                         ))}
                       </select>
                     </div>
                     <div>
-                      <label className="f">ملاحظة</label>
+                      <label className="f">{isEn ? 'Notes' : 'ملاحظة'}</label>
                       <input
                         value={paymentForm.notes}
                         onChange={(e) => setPaymentForm((p) => ({ ...p, notes: e.target.value }))}
-                        style={{ direction: 'rtl', textAlign: 'right' }}
+                        style={{ direction: isEn ? 'ltr' : 'rtl', textAlign: isEn ? 'left' : 'right' }}
                       />
                     </div>
                   </div>
                   <button type="submit" disabled={busy} className="btn pri" style={{ marginTop: 10 }}>
-                    تسجيل السجل المالي
+                    {isEn ? 'Record Payment Entry' : 'تسجيل السجل المالي'}
                   </button>
                 </form>
               </div>
 
               <div className="card cx-card-cyan">
-                <h3 style={{ marginBottom: 8 }}>سجل المدفوعات ({payments.length})</h3>
+                <h3 style={{ marginBottom: 8 }}>{isEn ? `Payment Ledger (${payments.length})` : `سجل المدفوعات (${payments.length})`}</h3>
                 <div className="tblw">
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>التاريخ</th>
-                        <th>المستخدم</th>
-                        <th>النوع</th>
-                        <th>المبلغ</th>
-                        <th>المصدر والمرجع</th>
+                        <th>{isEn ? 'Date' : 'التاريخ'}</th>
+                        <th>{isEn ? 'User' : 'المستخدم'}</th>
+                        <th>{isEn ? 'Type' : 'النوع'}</th>
+                        <th>{isEn ? 'Amount' : 'المبلغ'}</th>
+                        <th>{isEn ? 'Source & Ref' : 'المصدر والمرجع'}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2058,15 +2628,15 @@ export default function AdminDashboard() {
                   <input
                     value={auditUserFilter}
                     onChange={(e) => setAuditUserFilter(e.target.value)}
-                    placeholder="تصفية حسب userId"
+                    placeholder={isEn ? 'Filter by userId' : 'تصفية حسب userId'}
                   />
                   <input
                     value={auditActionFilter}
                     onChange={(e) => setAuditActionFilter(e.target.value)}
-                    placeholder="تصفية حسب الإجراء"
+                    placeholder={isEn ? 'Filter by action' : 'تصفية حسب الإجراء'}
                   />
                   <button type="button" className="btn sm pri" onClick={fetchFilteredAudit}>
-                    بحث
+                    {isEn ? 'Search' : 'بحث'}
                   </button>
                 </div>
               </div>
@@ -2074,12 +2644,12 @@ export default function AdminDashboard() {
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>التاريخ</th>
-                      <th>الفاعل</th>
-                      <th>الدور</th>
-                      <th>الإجراء</th>
-                      <th>النتيجة</th>
-                      <th>السبب</th>
+                      <th>{isEn ? 'Date' : 'التاريخ'}</th>
+                      <th>{isEn ? 'Actor' : 'الفاعل'}</th>
+                      <th>{isEn ? 'Role' : 'الدور'}</th>
+                      <th>{isEn ? 'Action' : 'الإجراء'}</th>
+                      <th>{isEn ? 'Outcome' : 'النتيجة'}</th>
+                      <th>{isEn ? 'Reason' : 'السبب'}</th>
                     </tr>
                   </thead>
                   <tbody>

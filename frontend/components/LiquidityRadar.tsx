@@ -31,39 +31,39 @@ const VERDICT_META: Record<
   { label: string; cls: string; pillCls: string; dotCls: string; short: string }
 > = {
   CONFIRMED: {
-    label: 'مؤكد بالسيولة والتدفق',
+    label: 'Confirmed by Liquidity & Flow',
     cls: 'b-open',
     pillCls: 'ok',
     dotCls: 'ok',
-    short: 'مؤكد',
+    short: 'Confirmed',
   },
   ABSORPTION: {
-    label: 'امتصاص سيولة مؤسسي',
+    label: 'Institutional Absorption',
     cls: 'b-strong',
     pillCls: 'gold',
     dotCls: 'ok',
-    short: 'امتصاص',
+    short: 'Absorption',
   },
   NEUTRAL: {
-    label: 'تدفق متوازن (قيد المراقبة)',
+    label: 'Balanced Flow (Monitoring)',
     cls: 'b-watch',
     pillCls: 'ok',
     dotCls: 'ok',
-    short: 'متوازن',
+    short: 'Balanced',
   },
   COUNTER_FLOW: {
-    label: 'تدفق صغرى معاكس للإشارة',
+    label: 'Counter Micro-Timeframe Flow',
     cls: 'b-short',
     pillCls: 'bad',
     dotCls: 'bad',
-    short: 'معاكس',
+    short: 'Counter-Flow',
   },
   ILLIQUID: {
-    label: 'لم يجتز فلتر السيولة',
+    label: 'Failed Liquidity Filter',
     cls: 'b-pend',
     pillCls: 'warn',
     dotCls: 'warn',
-    short: 'سيولة ضعيفة',
+    short: 'Thin Liq',
   },
 };
 
@@ -94,6 +94,9 @@ export default function LiquidityRadar({
     const serverPatch: Record<string, any> = {};
     if (patch.minVolM !== undefined) serverPatch.minVolumeUsdt = next.minVolM * 1_000_000;
     if (patch.maxSpreadBps !== undefined) serverPatch.maxSpreadBps = next.maxSpreadBps;
+    if (patch.liquidityRadarGate !== undefined) {
+      serverPatch.liquidityRadarGate = Boolean(next.liquidityRadarGate);
+    }
     if (Object.keys(serverPatch).length > 0) {
       fetch('/api/auto-trade', {
         method: 'POST',
@@ -142,12 +145,12 @@ export default function LiquidityRadar({
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
           <div className="row" style={{ gap: 8 }}>
             <Activity size={17} color="#00e5ff" />
-            <h3 style={{ margin: 0 }}>رادار سيولة الفريمات الصغرى (Order Flow)</h3>
+            <h3 style={{ margin: 0 }}>Micro-Timeframe Liquidity Radar (Order Flow)</h3>
           </div>
           <Droplets size={18} color="#00e5ff" />
         </div>
 
-        {/* Filter Pills Strip matching screenshot */}
+        {/* Filter Pills Strip */}
         <div className="row sb wrap" style={{ gap: 6, marginBottom: 10 }}>
           <div className="row wrap" style={{ gap: 6 }}>
             {onToggleFilterConfirmed && (
@@ -166,11 +169,11 @@ export default function LiquidityRadar({
                 onClick={() => onToggleFilterConfirmed(!filterOnlyConfirmed)}
               >
                 <CheckCircle2 size={13} color="#00ff88" />
-                <span>{filterOnlyConfirmed ? 'المؤكدة بالسيولة فقط' : 'كل الإشارات المؤكدة بالسيولة'}</span>
+                <span>{filterOnlyConfirmed ? 'Liquidity Confirmed Only' : 'All Liquidity-Verified Signals'}</span>
               </button>
             )}
             <span className="chip num" style={{ fontSize: 11 }}>
-              ≥{cfg.minVolM}M$
+              ≥${cfg.minVolM}M
             </span>
             <span className="chip num" style={{ fontSize: 11 }}>
               ≤{cfg.maxSpreadBps}bps
@@ -179,14 +182,14 @@ export default function LiquidityRadar({
               className="cx-verdict-pill ok num"
               style={{ padding: '4px 10px', fontSize: 11 }}
             >
-              اجتاز {passedCount}/{rows.length}
+              Passed {passedCount}/{rows.length}
             </span>
           </div>
         </div>
 
         {!rows.length ? (
           <div className="empty" style={{ padding: 14 }}>
-            جارٍ تجميع بيانات تدفق السيولة والأوامر من Binance…
+            Collecting live order flow & liquidity snapshots from Binance…
           </div>
         ) : (
           <>
@@ -231,7 +234,7 @@ export default function LiquidityRadar({
 
                     <div className="row sb wrap hint num" style={{ fontSize: 11.5, gap: 6 }}>
                       <span>
-                        تدفق:{' '}
+                        Flow:{' '}
                         <b className={clsPnL(flow!.netBias)}>
                           {flow!.netBias >= 0 ? '+' : ''}
                           {(flow!.netBias * 100).toFixed(0)}%
@@ -245,9 +248,9 @@ export default function LiquidityRadar({
                       </span>
                       <span>
                         {flow!.absorption === 'BULL' ? (
-                          <b className="pos">امتصاص شرائي</b>
+                          <b className="pos">Buy Absorption</b>
                         ) : flow!.absorption === 'BEAR' ? (
-                          <b className="neg">امتصاص بيعي</b>
+                          <b className="neg">Sell Absorption</b>
                         ) : (
                           <span className={flow!.liquidity.volPass ? '' : 'neg'}>
                             {fmtUsd(rec.vol)} · {spread != null ? `${spread.toFixed(1)}bp` : '—'}
@@ -264,12 +267,12 @@ export default function LiquidityRadar({
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>العملة</th>
-                    <th>الاتجاه / الدرجة</th>
-                    <th>تدفق السيولة</th>
-                    <th>الامتصاص</th>
-                    <th>سيولة 24س / السبريد</th>
-                    <th>حالة الفلتر</th>
+                    <th>Pair</th>
+                    <th>Bias / Score</th>
+                    <th>Liquidity Flow</th>
+                    <th>Absorption</th>
+                    <th>24h Vol / Spread</th>
+                    <th>Filter Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -320,9 +323,9 @@ export default function LiquidityRadar({
                         </td>
                         <td>
                           {flow!.absorption === 'BULL' ? (
-                            <span className="pos">امتصاص شرائي</span>
+                            <span className="pos">Buy Absorption</span>
                           ) : flow!.absorption === 'BEAR' ? (
-                            <span className="neg">امتصاص بيعي</span>
+                            <span className="neg">Sell Absorption</span>
                           ) : (
                             <span className="dim">—</span>
                           )}
@@ -379,7 +382,7 @@ export default function LiquidityRadar({
     try {
       await engine.enrich(activeSym, true);
       engine.analyze(activeSym, false);
-      onToast?.(`تم تحديث تدفقات السيولة لـ ${shortSym(activeSym)} ✔`, 'info');
+      onToast?.(`Refreshed liquidity flow for ${shortSym(activeSym)} ✔`, 'info');
     } finally {
       setRefreshing(false);
     }
@@ -389,10 +392,10 @@ export default function LiquidityRadar({
     return (
       <div className="card cx-card-cyan">
         <h3>
-          <Activity size={15} /> رادار السيولة (Order Flow)
+          <Activity size={15} /> Liquidity Radar (Order Flow)
         </h3>
         <div className="empty" style={{ padding: 14 }}>
-          جارٍ تحميل شموع الأطر الصغرى (1m / 5m) وبيانات السيولة…
+          Loading micro-timeframe candles (1m / 5m) and order flow data…
         </div>
       </div>
     );
@@ -415,27 +418,27 @@ export default function LiquidityRadar({
       <div className="row sb wrap" style={{ marginBottom: 8 }}>
         <div className="row" style={{ gap: 7 }}>
           <Activity size={16} color="var(--cyan)" />
-          <h3 style={{ margin: 0 }}>رادار السيولة (Order Flow)</h3>
+          <h3 style={{ margin: 0 }}>Liquidity Radar (Order Flow)</h3>
         </div>
         <div className="row" style={{ gap: 6 }}>
           <button
             type="button"
             className="btn sm"
             onClick={() => setShowFilterTuning((v) => !v)}
-            title="ضبط عتبات فلتر السيولة"
+            title="Tune liquidity filter thresholds"
           >
             <SlidersHorizontal size={12} />
-            <span>الفلتر</span>
+            <span>Filter</span>
           </button>
           <button
             type="button"
             className="btn sm"
             disabled={refreshing}
             onClick={handleManualRefresh}
-            title="تحديث تدفق 1m / 5m"
+            title="Refresh 1m / 5m flow"
           >
             <RefreshCw size={12} />
-            <span>{refreshing ? 'تحديث…' : 'تحديث'}</span>
+            <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
           </button>
         </div>
       </div>
@@ -445,7 +448,7 @@ export default function LiquidityRadar({
         <div className="seg" style={{ flex: 'none' }}>
           {(
             [
-              ['auto', `مدمج (${flow.primaryTf})`],
+              ['auto', `Auto (${flow.primaryTf})`],
               ...(flow.frames['1m'] ? [['1m', '1m'] as const] : []),
               ...(flow.frames['5m'] ? [['5m', '5m'] as const] : []),
             ] as const
@@ -464,8 +467,8 @@ export default function LiquidityRadar({
           ))}
         </div>
         <div className="hint num">
-          ثقة القراءة {(flow.confidence * 100).toFixed(0)}% ·{' '}
-          {rec.microAt ? fmtAgo(rec.microAt) : 'بيانات الإطار الحالي'}
+          Confidence {(flow.confidence * 100).toFixed(0)}% ·{' '}
+          {rec.microAt ? fmtAgo(rec.microAt) : 'Current candle feed'}
         </div>
       </div>
 
@@ -492,7 +495,7 @@ export default function LiquidityRadar({
             <span className={`b ${vm.cls}`}>{vm.label}</span>
           </div>
           <span className={`num ${clsPnL(flow.netBias)}`} style={{ fontSize: 14, fontWeight: 700 }}>
-            انحياز السيولة {flow.netBias >= 0 ? '+' : ''}
+            Flow Bias {flow.netBias >= 0 ? '+' : ''}
             {(flow.netBias * 100).toFixed(0)}%
           </span>
         </div>
@@ -500,17 +503,17 @@ export default function LiquidityRadar({
           {flow.verdictLabel}
         </div>
         <div className="kv" style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--bd)' }}>
-          <span>سيولة 24س (الحد ≥ {cfg.minVolM}M$)</span>
+          <span>24h Volume (Min ≥ ${cfg.minVolM}M)</span>
           <span className={`num ${flow.liquidity.volPass ? 'pos' : 'neg'}`}>
             {flow.liquidity.vol24hUsd != null ? fmtUsd(flow.liquidity.vol24hUsd) : '—'}{' '}
-            <small>{flow.liquidity.volPass ? '✔ مقبول' : '✘ منخفض'}</small>
+            <small>{flow.liquidity.volPass ? '✔ Pass' : '✘ Low'}</small>
           </span>
         </div>
         <div className="kv">
-          <span>السبريد الدفتري (الحد ≤ {cfg.maxSpreadBps} bps)</span>
+          <span>Book Spread (Max ≤ {cfg.maxSpreadBps} bps)</span>
           <span className={`num ${flow.liquidity.spreadPass ? 'pos' : 'neg'}`}>
             {flow.liquidity.spreadBps != null ? `${flow.liquidity.spreadBps.toFixed(2)} bps` : '—'}{' '}
-            <small>{flow.liquidity.spreadPass ? '✔ ضيق' : '✘ واسع'}</small>
+            <small>{flow.liquidity.spreadPass ? '✔ Tight' : '✘ Wide'}</small>
           </span>
         </div>
       </div>
@@ -524,7 +527,7 @@ export default function LiquidityRadar({
           <div className="grid g2" style={{ gap: 8 }}>
             <div>
               <label className="f" style={{ marginTop: 0 }}>
-                أدنى سيولة 24س (مليون $)
+                Min 24h Liquidity ($M)
               </label>
               <input
                 type="number"
@@ -537,7 +540,7 @@ export default function LiquidityRadar({
             </div>
             <div>
               <label className="f" style={{ marginTop: 0 }}>
-                أقصى سبريد مسموح (bps)
+                Max Allowed Spread (bps)
               </label>
               <input
                 type="number"
@@ -550,7 +553,7 @@ export default function LiquidityRadar({
             </div>
           </div>
           <div className="tog" style={{ borderBottom: 0, paddingBottom: 2, marginTop: 4 }}>
-            <span style={{ fontSize: 12 }}>ربط بوابة الرادار بفلترة إصدار الإشارات</span>
+            <span style={{ fontSize: 12 }}>Enforce Radar Gate on Signal Emission</span>
             <div
               className={`sw ${cfg.liquidityRadarGate ? 'on' : ''}`}
               onClick={() =>
@@ -568,11 +571,11 @@ export default function LiquidityRadar({
             <div className="ph">
               <span>
                 <ArrowDownUp size={12} style={{ display: 'inline', marginInlineEnd: 4 }} />
-                توازن المشترين vs البائعين ({chosenFrame.tf} · آخر {chosenFrame.bars} شمعة)
+                Buyers vs Sellers ({chosenFrame.tf} · Last {chosenFrame.bars} bars)
               </span>
               <span className="num">
-                <span className="pos">{buyPct}% شراء</span> /{' '}
-                <span className="neg">{sellPct}% بيع</span>
+                <span className="pos">{buyPct}% Buy</span> /{' '}
+                <span className="neg">{sellPct}% Sell</span>
               </span>
             </div>
             <div
@@ -594,34 +597,34 @@ export default function LiquidityRadar({
               />
             </div>
             <div className="row sb hint num" style={{ marginTop: 4 }}>
-              <span className="pos">شراء: {fmtUsd(chosenFrame.buyVolUsd)}</span>
-              <span className="neg">بيع: {fmtUsd(chosenFrame.sellVolUsd)}</span>
+              <span className="pos">Buy: {fmtUsd(chosenFrame.buyVolUsd)}</span>
+              <span className="neg">Sell: {fmtUsd(chosenFrame.sellVolUsd)}</span>
             </div>
           </div>
 
           <div className="grid g4" style={{ gap: 6, marginTop: 8, marginBottom: 10 }}>
             <div className="tile">
-              <div className="l">صافي الدلتا ({chosenFrame.tf})</div>
+              <div className="l">Net Delta ({chosenFrame.tf})</div>
               <div className={`v ${clsPnL(chosenFrame.netDeltaUsd)}`} style={{ fontSize: 13 }}>
                 {chosenFrame.netDeltaUsd >= 0 ? '+' : '-'}
                 {fmtUsd(Math.abs(chosenFrame.netDeltaUsd))}
               </div>
             </div>
             <div className="tile">
-              <div className="l">ميل CVD</div>
+              <div className="l">CVD Slope</div>
               <div className={`v ${clsPnL(chosenFrame.cvdSlope)}`} style={{ fontSize: 13 }}>
                 {chosenFrame.cvdSlope >= 0 ? '+' : ''}
                 {(chosenFrame.cvdSlope * 100).toFixed(0)}%
               </div>
             </div>
             <div className="tile">
-              <div className="l">تدفق $/دقيقة</div>
+              <div className="l">Flow $/min</div>
               <div className="v cy" style={{ fontSize: 13 }}>
                 {fmtUsd(chosenFrame.usdPerMin)}
               </div>
             </div>
             <div className="tile">
-              <div className="l">RVOL / متوسط الصفقة</div>
+              <div className="l">RVOL / Avg Trade</div>
               <div className="v" style={{ fontSize: 12.5 }}>
                 {chosenFrame.rvol.toFixed(1)}x{' '}
                 <span className="dim">
@@ -634,11 +637,11 @@ export default function LiquidityRadar({
           {recentBars.length > 0 && (
             <div style={{ marginTop: 6 }}>
               <div className="row sb hint" style={{ marginBottom: 4 }}>
-                <span>نبض الدلتا اللحظي ({chosenFrame.tf})</span>
+                <span>Live Delta Pulse ({chosenFrame.tf})</span>
                 <span className="num">
                   {hoveredBar
-                    ? `${fmtClock(hoveredBar.t)} · ${hoveredBar.deltaUsd >= 0 ? '+' : '-'}${fmtUsd(Math.abs(hoveredBar.deltaUsd))} (${(hoveredBar.buyRatio * 100).toFixed(0)}% شراء)`
-                    : `آخر 18 شمعة ${chosenFrame.tf}`}
+                    ? `${fmtClock(hoveredBar.t)} · ${hoveredBar.deltaUsd >= 0 ? '+' : '-'}${fmtUsd(Math.abs(hoveredBar.deltaUsd))} (${(hoveredBar.buyRatio * 100).toFixed(0)}% Buy)`
+                    : `Last 18 ${chosenFrame.tf} bars`}
                 </span>
               </div>
               <div
@@ -664,7 +667,7 @@ export default function LiquidityRadar({
                       type="button"
                       onMouseEnter={() => setHoveredBar(b)}
                       onClick={() => setHoveredBar(b)}
-                      aria-label={`دلتا ${fmtClock(b.t)}`}
+                      aria-label={`Delta ${fmtClock(b.t)}`}
                       style={{
                         flex: 1,
                         height: `${pct}%`,
