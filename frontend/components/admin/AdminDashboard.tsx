@@ -2221,9 +2221,20 @@ export default function AdminDashboard() {
                       {isEn ? 'Telegram Activation Bot CTA Settings' : 'إعدادات بوت تيليجرام للحصول على كود التفعيل'}
                     </h2>
                   </div>
-                  <span className={`b ${tgForm.enabled ? 'b-open' : 'b-short'}`}>
-                    {tgForm.enabled ? (isEn ? 'ENABLED' : 'مفعل') : isEn ? 'DISABLED' : 'معطل'}
-                  </span>
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    <span className={`b ${tgForm.enabled ? 'b-open' : 'b-short'}`}>
+                      {tgForm.enabled ? (isEn ? 'ENABLED' : 'مفعل') : isEn ? 'DISABLED' : 'معطل'}
+                    </span>
+                    <span className={`b ${tgForm.enabled && liveTelegramPreviewHref ? 'b-good' : 'b-pend'}`}>
+                      {tgForm.enabled && liveTelegramPreviewHref
+                        ? isEn
+                          ? 'Visible on Activation Gate'
+                          : 'ظاهر في شاشة التفعيل'
+                        : isEn
+                          ? 'Hidden until URL/username saved'
+                          : 'مخفي حتى حفظ الرابط'}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="hint" style={{ marginBottom: 14 }}>

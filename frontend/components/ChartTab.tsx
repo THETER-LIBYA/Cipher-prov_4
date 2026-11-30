@@ -17,7 +17,15 @@ import {
 import { f2 } from '@/shared/cx-engine/analyzer';
 import { isN, TF_MS } from '@/shared/cx-engine/indicators';
 import { headline, sizePosition } from '@/shared/cx-engine/planner';
-import type { LiveAccountSnapshot, ModeConfig, PaperPosition, TradingMode } from '@/shared/cx-engine/types';
+import {
+  isLivePositionActive,
+  type ExchangeConnectionPublic,
+  type LiveAccountSnapshot,
+  type LivePositionRecord,
+  type ModeConfig,
+  type PaperPosition,
+  type TradingMode,
+} from '@/shared/cx-engine/types';
 import CandlestickChart, { type ChartOverlayData } from '@/frontend/components/CandlestickChart';
 import LiquidityRadar from '@/frontend/components/LiquidityRadar';
 import NeonModal from '@/frontend/components/NeonModal';
@@ -41,6 +49,8 @@ interface ChartTabProps {
   openPositions: PaperPosition[];
   tradingMode?: TradingMode;
   liveSnapshot?: LiveAccountSnapshot | null;
+  livePositions?: LivePositionRecord[];
+  activeConnection?: ExchangeConnectionPublic | null;
   onOpenWallet?: () => void;
   onExecutePaper: (sym: string, evaluation?: any) => Promise<void>;
   onExecuteLive?: (sym: string, evaluation?: any) => Promise<void>;
@@ -60,6 +70,8 @@ export default function ChartTab({
   openPositions,
   tradingMode = 'PAPER',
   liveSnapshot,
+  livePositions = [],
+  activeConnection = null,
   onOpenWallet,
   onExecutePaper,
   onExecuteLive,
@@ -79,9 +91,23 @@ export default function ChartTab({
   const R = r.report;
   const tfs = engine.tfs();
   const tick = r.meta.tick;
-  const activePaper = openPositions.find(
-    (p) => p.symbol === sym && (p.status === 'OPEN' || p.status === 'PENDING')
-  );
+  const activeMarketType =
+    tradingMode === 'LIVE'
+      ? (activeConnection?.marketType || r.meta.marketType || 'futures')
+      : (r.meta.marketType || 'futures');
+  const isSpot = activeMarketType === 'spot';
+  const activeExchangeLabel =
+    tradingMode === 'LIVE' && activeConnection
+      ? `${activeConnection.exchange.toUpperCase()} ${isSpot ? 'Spot' : 'Futures'}`
+      : 'Binance Futures';
+  const activePaper =
+    tradingMode === 'PAPER'
+      ? openPositions.find((p) => p.symbol === sym && (p.status === 'OPEN' || p.status === 'PENDING'))
+      : undefined;
+  const activeLive =
+    tradingMode === 'LIVE'
+      ? livePositions.find((p) => p.symbol === sym && isLivePositionActive(p.status))
+      : undefined;
 
   useEffect(() => {
     const update = () => {
@@ -159,7 +185,14 @@ export default function ChartTab({
   }
 
   const liveSig = engine.getLiveSignals().find((s) => s.sym === sym);
-  if (activePaper) {
+  if (activeLive) {
+    overlay.plan = {
+      entry: activeLive.entryPrice,
+      stop: activeLive.stopLoss || activeLive.entryPrice,
+      type: 'MARKET',
+      tps: activeLive.takeProfit ? [{ p: activeLive.takeProfit, r: 2 }] : [],
+    };
+  } else if (activePaper) {
     overlay.plan = {
       entry: activePaper.entryPrice,
       stop: activePaper.stopCurrent,
@@ -271,7 +304,7 @@ export default function ChartTab({
         <div className="pricehead">
           <div>
             <div className="hint" style={{ color: 'var(--cyan)', fontWeight: 700 }}>
-              {shortSym(sym)}/USDT PERP · {tf}
+              {shortSym(sym)}/USDT {isSpot ? 'SPOT' : 'PERP'} · {tf} ({activeExchangeLabel})
             </div>
             <div className="px">{fmtP(r.price, tick)}</div>
           </div>
@@ -285,6 +318,33 @@ export default function ChartTab({
 
         <CandlestickChart data={overlay} />
       </div>
+
+      {activeLive && (
+        <div
+          className={`card ${activeLive.side === 'LONG' ? 'cx-card-green' : 'cx-card-red'}`}
+          style={{ padding: '12px 14px' }}
+        >
+          <div className="row sb wrap">
+            <div className="row wrap" style={{ gap: 6 }}>
+              <span className={`b ${activeLive.side === 'LONG' ? 'b-long' : 'b-short'}`}>
+                LIVE {activeLive.side} {activeLive.leverage}x Position
+              </span>
+              <span className="b b-open">{activeLive.exchange.toUpperCase()}</span>
+              <span className="b b-good">{activeLive.status}</span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <span className={`num ${clsPnL(activeLive.unrealizedPnlUsdt)}`} style={{ fontWeight: 700 }}>
+                {activeLive.unrealizedPnlUsdt >= 0 ? '+' : ''}
+                {activeLive.unrealizedPnlUsdt.toFixed(2)}$
+              </span>
+              <button type="button" className="btn sm red" onClick={() => onOpenWallet?.()}>
+                <Wallet size={13} />
+                <span>Manage LIVE Position</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {activePaper && (
         <div
@@ -538,6 +598,7 @@ export default function ChartTab({
             ) : (
               (() => {
                 const P = R.plan!;
+                const liveCtx = engine.getLiveContext();
                 const sz =
                   tradingMode === 'LIVE' &&
                   liveSnapshot &&
@@ -549,15 +610,18 @@ export default function ChartTab({
                         entry: P.entry,
                         stop: P.stop,
                         equity: liveSnapshot.totalBalanceUsdt,
-                        riskPct: cfg.riskPct,
-                        maxLev: cfg.maxLev,
+                        riskPct: liveCtx?.riskPct ?? cfg.riskPct,
+                        maxLev: liveCtx?.maxLeverage ?? cfg.maxLev,
                         mmr: cfg.mmr,
-                        takerFee: cfg.takerFee,
-                        minSafetyPct: cfg.minLiqSafetyPct,
+                        takerFee: r.meta.takerFee ?? cfg.takerFee,
+                        minSafetyPct: liveCtx?.minLiqSafetyPct ?? cfg.minLiqSafetyPct,
                         step: r.meta.step,
                         minQty: r.meta.minQty,
                         minNotional: r.meta.minNotional,
                         long: Boolean(P.long),
+                        marketType: activeMarketType,
+                        symbolMaxLev: r.meta.maxLeverage,
+                        leverageBrackets: r.meta.leverageBrackets,
                       })
                     : P.size!;
                 const rows = [
@@ -626,16 +690,29 @@ export default function ChartTab({
                           ? `Size: ${sz.qty} · Lev ${sz.lev}x · Margin $${sz.margin.toFixed(1)} · Risk $${sz.effRiskUsd.toFixed(2)}`
                           : sz.note}
                       </div>
-                      {tradingMode === 'LIVE' && onExecuteLive ? (
-                        <button
-                          type="button"
-                          className="btn sm red"
-                          disabled={!sz.ok || !sz.safetyOk || executing}
-                          onClick={() => setConfirmLive(true)}
-                        >
-                          <PlayCircle size={13} />
-                          <span>Execute LIVE</span>
-                        </button>
+                      {tradingMode === 'LIVE' ? (
+                        activeLive ? (
+                          <button
+                            type="button"
+                            className="btn sm red"
+                            onClick={() => onOpenWallet?.()}
+                          >
+                            <Wallet size={13} />
+                            <span>Manage LIVE Position</span>
+                          </button>
+                        ) : isSpot && !P.long ? (
+                          <span className="b b-watch">Spot 1x Long-Only</span>
+                        ) : onExecuteLive ? (
+                          <button
+                            type="button"
+                            className="btn sm red"
+                            disabled={!sz.ok || !sz.safetyOk || executing}
+                            onClick={() => setConfirmLive(true)}
+                          >
+                            <PlayCircle size={13} />
+                            <span>Execute LIVE</span>
+                          </button>
+                        ) : null
                       ) : activePaper ? (
                         <button
                           type="button"
@@ -849,11 +926,11 @@ export default function ChartTab({
             tickVersion={tickVersion}
           />
 
-          {/* Derivatives */}
+          {/* Derivatives / Exchange Market Feed */}
           <div className="card cx-card-cyan">
             <h3>
               <Gauge size={16} color="var(--cyan)" />
-              <span>Derivatives (Binance Futures)</span>
+              <span>{isSpot ? `Spot Feed (${activeExchangeLabel})` : `Derivatives (${activeExchangeLabel})`}</span>
               <span className="sub">Live Feed</span>
             </h3>
             <div className="kv">
@@ -1086,7 +1163,7 @@ export default function ChartTab({
             <button
               type="button"
               className="btn red"
-              disabled={!R?.plan?.size?.ok || !R?.plan?.size?.safetyOk || executing}
+              disabled={!R?.plan?.size?.ok || !R?.plan?.size?.safetyOk || (isSpot && !R?.plan?.long) || executing}
               onClick={async () => {
                 if (!onExecuteLive || !R) return;
                 setExecuting(true);
@@ -1104,28 +1181,51 @@ export default function ChartTab({
           </>
         }
       >
-        {R?.plan?.ok && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
-              <div className="hint" style={{ color: '#ffd5de' }}>
-                A real order will be placed on your connected exchange with real funds and a stop loss at{' '}
-                <strong className="num">{fmtP(R.plan.stop, tick)}</strong>.
+        {R?.plan?.ok && (() => {
+          const liveCtx = engine.getLiveContext();
+          const modalSz =
+            liveSnapshot && isN(liveSnapshot.totalBalanceUsdt) && liveSnapshot.totalBalanceUsdt > 0 && R.plan.entry && R.plan.stop
+              ? sizePosition({
+                  entry: R.plan.entry,
+                  stop: R.plan.stop,
+                  equity: liveSnapshot.totalBalanceUsdt,
+                  riskPct: liveCtx?.riskPct ?? cfg.riskPct,
+                  maxLev: liveCtx?.maxLeverage ?? cfg.maxLev,
+                  mmr: cfg.mmr,
+                  takerFee: r.meta.takerFee ?? cfg.takerFee,
+                  minSafetyPct: liveCtx?.minLiqSafetyPct ?? cfg.minLiqSafetyPct,
+                  step: r.meta.step,
+                  minQty: r.meta.minQty,
+                  minNotional: r.meta.minNotional,
+                  long: Boolean(R.plan.long),
+                  marketType: activeMarketType,
+                  symbolMaxLev: r.meta.maxLeverage,
+                  leverageBrackets: r.meta.leverageBrackets,
+                })
+              : R.plan.size;
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="card cx-card-red" style={{ marginBottom: 0, padding: 12 }}>
+                <div className="hint" style={{ color: '#ffd5de' }}>
+                  A real order will be placed on {activeExchangeLabel} with real funds and a stop loss at{' '}
+                  <strong className="num">{fmtP(R.plan.stop, tick)}</strong>.
+                </div>
               </div>
-            </div>
-            <div className="grid g2" style={{ gap: 8 }}>
-              <div className="tile">
-                <div className="l">Entry Price</div>
-                <div className="v num">{fmtP(R.plan.entry, tick)}</div>
-              </div>
-              <div className="tile">
-                <div className="l">Risk / Leverage</div>
-                <div className="v num">
-                  ${R.plan.size?.effRiskUsd.toFixed(2)} · {R.plan.size?.lev}x
+              <div className="grid g2" style={{ gap: 8 }}>
+                <div className="tile">
+                  <div className="l">Entry Price</div>
+                  <div className="v num">{fmtP(R.plan.entry, tick)}</div>
+                </div>
+                <div className="tile">
+                  <div className="l">Risk / Leverage</div>
+                  <div className="v num">
+                    ${modalSz?.effRiskUsd.toFixed(2)} · {modalSz?.lev}x
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </NeonModal>
     </div>
   );

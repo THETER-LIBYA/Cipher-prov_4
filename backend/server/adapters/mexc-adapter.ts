@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Candle, ExchangeMarketType, LiveAssetBalance, SymbolMeta } from '../../../shared/cx-engine/types';
 import {
+  buildDefaultExchangeBrackets,
   normalizeExchangeError,
   quantizeStep,
   quantizeTick,
@@ -776,9 +777,17 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
 
   async fetchSymbolRules(symbol: string): Promise<ExchangeSymbolRules> {
     const exSym = this.formatSymbol(symbol);
+    const normSym = this.normalizeSymbol(symbol);
     const key = `${this.marketType}:${exSym}`;
     const cached = this.rulesCache[key];
     if (cached && Date.now() - cached.at < 1800_000) return cached.rules;
+
+    const defaultTakerFee = this.marketType === 'futures' ? 0.0002 : 0.001;
+    const defaultMakerFee = this.marketType === 'futures' ? 0.0 : 0.001;
+    const fallbackBrackets = buildDefaultExchangeBrackets({
+      symbol: normSym,
+      marketType: this.marketType,
+    });
 
     try {
       if (this.marketType === 'spot') {
@@ -793,8 +802,12 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
           if (s) {
             const tickSize = Math.pow(10, -Number(s.quotePrecision ?? 4));
             const stepSize = Math.pow(10, -Number(s.baseAssetPrecision ?? 4));
+            const spotBrackets = buildDefaultExchangeBrackets({
+              symbol: normSym,
+              marketType: 'spot',
+            });
             const rules: ExchangeSymbolRules = {
-              symbol: this.normalizeSymbol(symbol),
+              symbol: normSym,
               exchangeSymbol: exSym,
               tickSize,
               stepSize,
@@ -802,13 +815,17 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
               minNotional: Number(s.quoteAmountPrecision || 5),
               contractSize: 1,
               maxLeverage: 1,
+              leverageBrackets: spotBrackets.leverageBrackets,
+              takerFee: defaultTakerFee,
+              makerFee: defaultMakerFee,
+              marketType: 'spot',
               symbolExists: true,
             };
             this.rulesCache[key] = { rules, at: Date.now() };
             return rules;
           }
           return {
-            symbol: this.normalizeSymbol(symbol),
+            symbol: normSym,
             exchangeSymbol: exSym,
             tickSize: 0.01,
             stepSize: 0.001,
@@ -816,6 +833,10 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
             minNotional: 5,
             contractSize: 1,
             maxLeverage: 1,
+            leverageBrackets: fallbackBrackets.leverageBrackets,
+            takerFee: defaultTakerFee,
+            makerFee: defaultMakerFee,
+            marketType: 'spot',
             symbolExists: false,
           };
         }
@@ -828,29 +849,47 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
           const json = JSON.parse(await res.text());
           const d = json?.data;
           if (d && (!d.symbol || String(d.symbol).toUpperCase() === exSym)) {
+            const maxLev = Number(d.maxLeverage || 20);
+            const takerFee = Number(d.takerFeeRate ?? defaultTakerFee);
+            const makerFee = Number(d.makerFeeRate ?? defaultMakerFee);
+            const baseMmr = Number(d.maintenanceMarginRate || 0) || undefined;
+            const brackets = buildDefaultExchangeBrackets({
+              symbol: normSym,
+              marketType: 'futures',
+              exchangeMaxLev: maxLev,
+              baseMmr,
+            });
             const rules: ExchangeSymbolRules = {
-              symbol: this.normalizeSymbol(symbol),
+              symbol: normSym,
               exchangeSymbol: exSym,
               tickSize: Number(d.priceUnit || 0.01),
               stepSize: Number(d.volUnit || 1),
               minQty: Number(d.minVol || 1),
               minNotional: 5,
               contractSize: Number(d.contractSize || 0.0001),
-              maxLeverage: Number(d.maxLeverage || 20),
+              maxLeverage: maxLev,
+              leverageBrackets: brackets.leverageBrackets,
+              takerFee,
+              makerFee,
+              marketType: 'futures',
               symbolExists: true,
             };
             this.rulesCache[key] = { rules, at: Date.now() };
             return rules;
           }
           return {
-            symbol: this.normalizeSymbol(symbol),
+            symbol: normSym,
             exchangeSymbol: exSym,
             tickSize: 0.01,
             stepSize: 1,
             minQty: 1,
             minNotional: 5,
             contractSize: 0.001,
-            maxLeverage: 20,
+            maxLeverage: fallbackBrackets.maxLeverage,
+            leverageBrackets: fallbackBrackets.leverageBrackets,
+            takerFee: defaultTakerFee,
+            makerFee: defaultMakerFee,
+            marketType: 'futures',
             symbolExists: false,
           };
         }
@@ -860,14 +899,18 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
     }
 
     return {
-      symbol: this.normalizeSymbol(symbol),
+      symbol: normSym,
       exchangeSymbol: exSym,
       tickSize: 0.01,
       stepSize: this.marketType === 'futures' ? 1 : 0.001,
       minQty: this.marketType === 'futures' ? 1 : 0.001,
       minNotional: 5,
       contractSize: this.marketType === 'futures' ? 0.001 : 1,
-      maxLeverage: this.marketType === 'futures' ? 20 : 1,
+      maxLeverage: fallbackBrackets.maxLeverage,
+      leverageBrackets: fallbackBrackets.leverageBrackets,
+      takerFee: defaultTakerFee,
+      makerFee: defaultMakerFee,
+      marketType: this.marketType,
       symbolExists: false,
     };
   }
@@ -885,6 +928,13 @@ export class MexcExchangeAdapter implements ExchangeAdapter {
       onboard: 0,
       pp: Math.max(0, Math.round(-Math.log10(Math.max(1e-8, r.tickSize)))),
       qp: Math.max(0, Math.round(-Math.log10(Math.max(1e-8, r.stepSize * (r.contractSize || 1))))),
+      maxLeverage: r.maxLeverage,
+      leverageBrackets: r.leverageBrackets,
+      marketType: r.marketType ?? this.marketType,
+      exchange: 'mexc',
+      takerFee: r.takerFee,
+      makerFee: r.makerFee,
+      contractSize: r.contractSize,
     };
   }
 

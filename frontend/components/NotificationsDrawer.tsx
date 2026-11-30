@@ -18,6 +18,7 @@ interface NotificationsDrawerProps {
 }
 
 const EVENT_LABELS: Record<string, string> = {
+  SIGNAL_NEW: 'New Signal',
   TRADE_OPEN: 'Trade Open',
   TRADE_CLOSE: 'Trade Close',
   TP_HIT: 'TP Hit',

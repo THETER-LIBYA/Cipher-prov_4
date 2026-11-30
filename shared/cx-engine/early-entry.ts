@@ -5,7 +5,7 @@
 import { f2, jOf, PreparedContext, tfState } from './analyzer';
 import { clamp, ind, isN, util } from './indicators';
 import { computeOrderFlowSnapshot } from './orderflow';
-import { sizePosition } from './planner';
+import { estimateExecutionSlippageBps, sizePosition } from './planner';
 import { smc } from './smc';
 import type {
   BtcContext,
@@ -613,9 +613,22 @@ export function evaluateEarlyEntry(
   const remainingRisk = Math.abs(price - stop);
   const remainingRR1 = remainingRisk > 0 ? (long ? tps[0].p - price : price - tps[0].p) / remainingRisk : 0;
 
-  const feeIn = orderType === 'MARKET' ? cfg.takerFee : cfg.makerFee;
-  const slipIn = orderType === 'MARKET' ? cfg.slip : 0;
-  const feeR = risk > 0 ? (entry * (feeIn + slipIn + cfg.takerFee + cfg.slip)) / risk : 9;
+  const effTakerFee = ctx.meta.takerFee ?? cfg.takerFee;
+  const effMakerFee = ctx.meta.makerFee ?? cfg.makerFee;
+  const estNotional = risk > 0 ? Math.min(cfg.equity * 2, ((cfg.equity * cfg.riskPct) / 100 / risk) * entry) : cfg.equity;
+  const slippageBps = estimateExecutionSlippageBps({
+    side: dir,
+    notionalUsd: estNotional,
+    price: entry,
+    book: BK,
+    atrPct: T.atrp[i],
+    baseSlipBps: (cfg.slip ?? 0.0002) * 10_000,
+  });
+  const dynSlip = slippageBps / 10_000;
+  const feeIn = orderType === 'MARKET' ? effTakerFee : effMakerFee;
+  const slipIn = orderType === 'MARKET' ? dynSlip : 0;
+  const feeR = risk > 0 ? (entry * (feeIn + slipIn + effTakerFee + dynSlip)) / risk : 9;
+  const estSlippageCostR = risk > 0 ? (entry * (slipIn + dynSlip)) / risk : 0;
 
   // F. Stop / R:R Quality
   let stopRrNorm = 0;
@@ -672,6 +685,13 @@ export function evaluateEarlyEntry(
   }
   if (isN(opt.vol24h) && effMinVol > 0 && opt.vol24h < effMinVol) {
     capTo(58, `سيولة 24h منخفضة (${(opt.vol24h / 1e6).toFixed(1)}M$)`);
+  }
+  if (cfg.liquidityRadarGate && preOrderFlow) {
+    if (!preOrderFlow.liquidity.liquidityPass) {
+      capTo(60, `رادار السيولة: ${preOrderFlow.liquidity.reasons[0] || 'سيولة غير كافية'}`);
+    } else if (preOrderFlow.verdict === 'COUNTER_FLOW') {
+      capTo(62, `رادار السيولة (${preOrderFlow.primaryTf}): تدفق السيولة يعاكس الاتجاه`);
+    }
   }
   if (useBtcFilter && BTC && useBtcShock && BTC.shock && BTC.dir && BTC.dir !== dir) {
     capTo(64, `صدمة BTC الماكرو تعاكس الصفقة (${BTC.detail})`);
@@ -731,12 +751,15 @@ export function evaluateEarlyEntry(
     riskPct: effRiskPct,
     maxLev: cfg.maxLev,
     mmr: cfg.mmr,
-    takerFee: cfg.takerFee,
+    takerFee: effTakerFee,
     minSafetyPct: cfg.minLiqSafetyPct ?? 25,
     step: ctx.meta.step,
     minQty: ctx.meta.minQty,
     minNotional: ctx.meta.minNotional,
     long,
+    marketType: ctx.meta.marketType,
+    symbolMaxLev: ctx.meta.maxLeverage,
+    leverageBrackets: ctx.meta.leverageBrackets,
   });
 
   if (!size.safetyOk) {
@@ -776,7 +799,9 @@ export function evaluateEarlyEntry(
       ok: size.safetyOk,
       label: 'حماية التصفية والوقف',
       detail: size.safetyOk
-        ? `الوقف ${f2(stop)} يسبق التصفية ${f2(size.liq)} بهامش ${size.safetyBufferPct.toFixed(1)}%`
+        ? ctx.meta.marketType === 'spot'
+          ? `تداول فوري Spot (1x) · انزلاق متوقع ${slippageBps.toFixed(1)}bps`
+          : `الوقف ${f2(stop)} يسبق التصفية ${f2(size.liq)} بهامش ${size.safetyBufferPct.toFixed(1)}% (رافعة ${size.lev}x · حد الرمز ${size.bracketMaxLev ?? size.lev}x)`
         : size.note,
     },
   ];
@@ -807,6 +832,8 @@ export function evaluateEarlyEntry(
         rr2: tps[1].r,
         rr3: tps[2].r,
         feeR,
+        slippageBps,
+        estSlippageCostR: +estSlippageCostR.toFixed(3),
         checks,
         warnings: [...warns, ...(entryKind === 'EARLY_ENTRY' ? ['دخول مبكر: التزم بالوقف المحسوب وحجم المركز القياسي'] : [])],
         confirmed: confirmFactors.length >= 2,

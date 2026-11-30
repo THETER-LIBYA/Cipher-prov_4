@@ -22,11 +22,14 @@ import {
   Wallet,
 } from 'lucide-react';
 import { MODES, resolveModeConfig } from '@/shared/cx-engine/analyzer';
+import { DEFAULT_CLASSIC_WEIGHTS, normalizeClassicWeights } from '@/shared/cx-engine/analytics';
 import { DEFAULT_EARLY_WEIGHTS, normalizeEarlyWeights } from '@/shared/cx-engine/early-entry';
 import type { ResolvedAccessState } from '@/backend/server/subscription-service';
 import type {
   BotSettings,
+  ExchangeConnectionPublic,
   ExecutionMode,
+  LiveAccountSnapshot,
   PaperWallet,
   SmartTpSensitivity,
   TradingMode,
@@ -47,6 +50,8 @@ interface SettingsTabProps {
   botSettings?: BotSettings | null;
   access?: ResolvedAccessState | null;
   tradingMode?: TradingMode;
+  liveSnapshot?: LiveAccountSnapshot | null;
+  activeConnection?: ExchangeConnectionPublic | null;
   onOpenWallet?: () => void;
   pushSubscribed: boolean;
   onPushChange: (v: boolean) => void;
@@ -116,6 +121,8 @@ export default function SettingsTab({
   botSettings,
   access = null,
   tradingMode = 'PAPER',
+  liveSnapshot = null,
+  activeConnection = null,
   onOpenWallet,
   pushSubscribed,
   onPushChange,
@@ -202,6 +209,7 @@ export default function SettingsTab({
       filterFlags: updated.filterFlags,
       notifyPrefs: updated.notifyPrefs,
       earlyWeights: updated.earlyWeights,
+      classicWeights: updated.classicWeights,
       smartProfitShield: updated.smartProfitShield,
       smartTakeProfitEnabled: updated.smartTakeProfitEnabled,
       smartTakeProfitSensitivity: updated.smartTakeProfitSensitivity,
@@ -292,6 +300,7 @@ export default function SettingsTab({
         watchScore: D.watchScore,
         autoScan: D.autoScan,
         earlyWeights: { ...DEFAULT_EARLY_WEIGHTS },
+        classicWeights: { ...DEFAULT_CLASSIC_WEIGHTS },
       };
     } else if (section === 'B') {
       patch = {
@@ -636,6 +645,42 @@ export default function SettingsTab({
               </div>
             )}
 
+            <details style={{ marginTop: 10 }}>
+              <summary>Customize Classic 9-Factor Weights (HTF / Trend / Setup / Mom / SMC / Loc / Flow / Deriv / Book)</summary>
+              <div className="grid g3" style={{ gap: 8, marginTop: 8 }}>
+                {(
+                  [
+                    ['htf', 'HTF Bias'],
+                    ['trend', 'Trend Structure'],
+                    ['setup', 'Setup Alignment'],
+                    ['mom', 'Momentum / RSI'],
+                    ['smc', 'SMC Zones'],
+                    ['loc', 'Key Levels / Loc'],
+                    ['flow', 'Order Flow'],
+                    ['deriv', 'Derivatives / OI'],
+                    ['book', 'Order Book'],
+                  ] as const
+                ).map(([ck, clabel]) => (
+                  <div key={ck}>
+                    <label className="f">{clabel}</label>
+                    <NumInput
+                      value={s.classicWeights?.[ck] ?? DEFAULT_CLASSIC_WEIGHTS[ck]}
+                      min={1}
+                      max={40}
+                      onCommit={(v) =>
+                        commitUpdate({
+                          classicWeights: normalizeClassicWeights({
+                            ...(s.classicWeights || DEFAULT_CLASSIC_WEIGHTS),
+                            [ck]: v,
+                          }),
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            </details>
+
             <div className="hint" style={{ marginTop: 8 }}>
               Trigger {tfs.trigger} · Setup {tfs.setup} · Trend {tfs.trend}
               {tfs.htf ? ` · HTF ${tfs.htf}` : ''} —{' '}
@@ -723,9 +768,26 @@ export default function SettingsTab({
             </button>
           </div>
 
+          {tradingMode === 'LIVE' && (
+            <div className="card cx-card-red" style={{ marginBottom: 10, padding: '10px 12px' }}>
+              <div className="row sb wrap" style={{ gap: 8 }}>
+                <span className="hint" style={{ color: '#ffc0cb', margin: 0 }}>
+                  <b>LIVE Mode Active ({activeConnection ? `${activeConnection.exchange.toUpperCase()} ${activeConnection.marketType}` : 'Exchange'}):</b> Live trades enforce your Exchange Balance & Live Risk Limits first.
+                </span>
+                {onOpenWallet && (
+                  <button type="button" className="btn sm red" onClick={onOpenWallet}>
+                    Edit LIVE Limits
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="grid g2">
             <div>
-              <label className="f">Calculator Reference Equity (USDT)</label>
+              <label className="f">
+                {tradingMode === 'LIVE' ? 'Reference Equity (LIVE Exchange USDT)' : 'Calculator Reference Equity (USDT)'}
+              </label>
               <div className="row" style={{ gap: 6 }}>
                 <NumInput
                   value={s.equity}
@@ -733,7 +795,19 @@ export default function SettingsTab({
                   max={10000000}
                   onCommit={(v) => commitUpdate({ equity: v })}
                 />
-                {wallet && (
+                {tradingMode === 'LIVE' && liveSnapshot && liveSnapshot.totalBalanceUsdt > 0 ? (
+                  <button
+                    type="button"
+                    className="btn sm red"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      commitUpdate({ equity: Number(liveSnapshot.totalBalanceUsdt.toFixed(2)) });
+                      onToast('Synced with LIVE exchange balance ✔', 'info');
+                    }}
+                  >
+                    Sync LIVE ({liveSnapshot.totalBalanceUsdt.toFixed(0)}$)
+                  </button>
+                ) : wallet ? (
                   <button
                     type="button"
                     className="btn sm"
@@ -745,7 +819,7 @@ export default function SettingsTab({
                   >
                     Sync ({wallet.balanceUsdt.toFixed(0)}$)
                   </button>
-                )}
+                ) : null}
               </div>
             </div>
             <div>

@@ -1,6 +1,7 @@
 import {
   calcLiquidationPrice,
   calcMaintenanceMarginRate,
+  estimateExecutionSlippageBps,
   sizePosition,
   validateStopBeforeLiquidation,
 } from '../../shared/cx-engine/planner';
@@ -102,6 +103,7 @@ export interface OpenTradeInput {
   lastFundingTs?: number;
   vol24h?: number;
   spreadBps?: number;
+  book?: OrderBookAnalysis | null;
   btcContext?: BtcContext | null;
   expireBars?: number;
   triggerMs?: number;
@@ -283,7 +285,17 @@ export async function openPaperTrade(
   }
 
   const rawEntry = plan.entry!;
-  const slipRate = plan.type === 'MARKET' ? settings.slippage : 0;
+  const dynSlipBps = estimateExecutionSlippageBps({
+    side: long ? 'LONG' : 'SHORT',
+    notionalUsd: plan.size?.notional || wallet.balanceUsdt * 0.1,
+    price: rawEntry,
+    book: input.book || null,
+    spreadBps: input.spreadBps,
+    atrPct: R.atrp || 0,
+    baseSlipBps: Math.round((settings.slippage || 0.00025) * 1e4),
+    orderType: plan.type === 'LIMIT' ? 'LIMIT' : 'MARKET',
+  });
+  const slipRate = plan.type === 'MARKET' ? dynSlipBps / 1e4 : 0;
   const entryPrice =
     plan.type === 'MARKET'
       ? long
@@ -301,14 +313,19 @@ export async function openPaperTrade(
     settings.riskPct *
     adaptiveMult *
     (plan.type === 'MARKET' && !plan.confirmed ? 0.5 : 1);
+  const effTakerFee = meta?.takerFee ?? settings.takerFee;
+  const effMakerFee = meta?.makerFee ?? settings.makerFee;
   const size = sizePosition({
     entry: entryPrice,
     stop: stopLoss,
     equity: wallet.balanceUsdt,
     riskPct: effRiskPct,
     maxLev: settings.maxLeverage,
+    symbolMaxLev: meta?.maxLeverage,
+    marketType: meta?.marketType,
+    leverageBrackets: meta?.leverageBrackets,
     mmr: 0.005,
-    takerFee: settings.takerFee,
+    takerFee: effTakerFee,
     minSafetyPct: settings.minLiqSafetyPct,
     step: meta?.step,
     minQty: meta?.minQty,
@@ -366,13 +383,13 @@ export async function openPaperTrade(
     };
   }
 
-  const effMmr = calcMaintenanceMarginRate(size.notional, 0.005);
+  const effMmr = calcMaintenanceMarginRate(size.notional, 0.005, meta?.leverageBrackets);
   const liqPrice = calcLiquidationPrice({
     entry: entryPrice,
     lev: size.lev,
     mmr: effMmr,
     long,
-    takerFee: settings.takerFee,
+    takerFee: effTakerFee,
   });
   const safety = validateStopBeforeLiquidation({
     entry: entryPrice,
@@ -393,7 +410,7 @@ export async function openPaperTrade(
   }
 
   const isImmediate = plan.type === 'MARKET';
-  const feeRate = isImmediate ? settings.takerFee : settings.makerFee;
+  const feeRate = isImmediate ? effTakerFee : effMakerFee;
   const openFeeUsdt = isImmediate ? size.notional * feeRate : 0;
   const slippageUsdt = isImmediate ? Math.abs(entryPrice - rawEntry) * size.qty : 0;
   const posId = `pos-${symbol}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -460,6 +477,12 @@ export async function openPaperTrade(
       confirmFactors: R.earlyEntry?.confirmFactors || plan.confirmBits || [],
       missingConfirmations: R.earlyEntry?.missingConfirmations || [],
       scoreBreakdown: R.earlyEntry?.breakdown || {},
+      slippageBps: dynSlipBps,
+      takerFeeRate: effTakerFee,
+      makerFeeRate: effMakerFee,
+      marketType: meta?.marketType || 'futures',
+      leverageBrackets: meta?.leverageBrackets,
+      atrPct: R.atrp || 0,
     },
   };
 
@@ -577,8 +600,17 @@ export async function closePaperPosition(params: {
   }
 
   const closeNotional = pos.remainingQty * params.exitPrice;
-  const closeFee = closeNotional * settings.takerFee;
-  const slipCost = params.isLiquidation ? 0 : closeNotional * settings.slippage;
+  const closeFeeRate = Number(pos.meta?.takerFeeRate ?? settings.takerFee);
+  const closeFee = closeNotional * closeFeeRate;
+  const exitSlipBps = estimateExecutionSlippageBps({
+    side: long ? 'SHORT' : 'LONG',
+    notionalUsd: closeNotional,
+    price: params.exitPrice,
+    atrPct: Number(pos.meta?.atrPct || 0),
+    baseSlipBps: Number(pos.meta?.slippageBps || Math.round((settings.slippage || 0.00025) * 1e4)),
+    orderType: 'MARKET',
+  });
+  const slipCost = params.isLiquidation ? 0 : closeNotional * (exitSlipBps / 1e4);
   const rawPricePnl = params.isLiquidation
     ? -pos.marginUsdt
     : dir * (params.exitPrice - pos.entryPrice) * pos.remainingQty;

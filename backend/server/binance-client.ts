@@ -1,4 +1,5 @@
 import type { Candle, OrderBookAnalysis, SymbolMeta } from '../../shared/cx-engine/types';
+import { buildDefaultExchangeBrackets } from './exchange-adapter';
 
 const BASE_URL = 'https://fapi.binance.com';
 
@@ -229,6 +230,10 @@ export const binanceServer = {
       }
       const f: Record<string, any> = {};
       for (const x of s.filters || []) f[x.filterType] = x;
+      const brackets = buildDefaultExchangeBrackets({
+        symbol: s.symbol,
+        marketType: 'futures',
+      });
       m[s.symbol] = {
         sym: s.symbol,
         base: s.baseAsset,
@@ -239,6 +244,12 @@ export const binanceServer = {
         onboard: s.onboardDate || 0,
         pp: s.pricePrecision,
         qp: s.quantityPrecision,
+        maxLeverage: brackets.maxLeverage,
+        leverageBrackets: brackets.leverageBrackets,
+        marketType: 'futures',
+        exchange: 'binance',
+        takerFee: 0.0005,
+        makerFee: 0.0002,
       };
     }
     return m;

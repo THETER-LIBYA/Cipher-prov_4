@@ -20,6 +20,8 @@ import type {
   EarlyEntryDetails,
   EarlyEntryWeights,
   EngineConfig,
+  ExchangeId,
+  ExchangeMarketType,
   ExecutionMode,
   ModeConfig,
   OrderBookAnalysis,
@@ -30,6 +32,20 @@ import type {
   TradingMode,
   TradingModeKey,
 } from '../../shared/cx-engine/types';
+
+export interface LiveContextConfig {
+  tradingMode: TradingMode;
+  exchange: ExchangeId;
+  marketType: ExchangeMarketType;
+  isTestnet: boolean;
+  connectionId?: string | null;
+  equityUsdt?: number;
+  maxLeverage?: number;
+  riskPct?: number;
+  minLiqSafetyPct?: number;
+  maxSpreadBps?: number;
+  allowedSymbols?: string[];
+}
 
 export interface ClientSettings {
   mode: TradingModeKey;
@@ -501,6 +517,14 @@ export class CipherClientEngine {
   private btcCtxCache: { key: string; ctx: BtcContext | null } = { key: '', ctx: null };
   private adaptiveProfile: AdaptiveIntelligenceProfile | null = null;
   private tradingModeState: TradingMode = 'PAPER';
+  private liveContext: LiveContextConfig = {
+    tradingMode: 'PAPER',
+    exchange: 'binance',
+    marketType: 'futures',
+    isTestnet: false,
+    connectionId: null,
+  };
+  private exchangeContextKey = 'binance:futures:false';
 
   constructor() {
     this.settingsData = { ...DEFAULT_CLIENT_SETTINGS };
@@ -580,6 +604,7 @@ export class CipherClientEngine {
     const savedSignals = lsGet<TrackedSignal[]>('cxp.signals.v1', []);
     if (Array.isArray(savedSignals) && savedSignals.length > 0) {
       this.signalsList = savedSignals;
+      this.reconcileStaleSignalsSilent(false);
       this.bus.emit('signals-changed', this.signalsList);
     }
     setInterval(() => {
@@ -621,6 +646,81 @@ export class CipherClientEngine {
 
   setTradingMode(mode: TradingMode) {
     this.tradingModeState = mode === 'LIVE' ? 'LIVE' : 'PAPER';
+    this.liveContext.tradingMode = this.tradingModeState;
+  }
+
+  getLiveContext(): LiveContextConfig {
+    return { ...this.liveContext };
+  }
+
+  setLiveContext(ctx: Partial<LiveContextConfig> | null) {
+    if (!ctx) return;
+    const prevKey = this.exchangeContextKey;
+    const prevMode = this.tradingModeState;
+    const next: LiveContextConfig = {
+      ...this.liveContext,
+      ...ctx,
+      tradingMode: ctx.tradingMode === 'LIVE' ? 'LIVE' : ctx.tradingMode === 'PAPER' ? 'PAPER' : this.liveContext.tradingMode,
+    };
+    this.liveContext = next;
+    this.tradingModeState = next.tradingMode;
+    const nextKey =
+      next.tradingMode === 'LIVE'
+        ? `${next.exchange}:${next.marketType}:${Boolean(next.isTestnet)}`
+        : 'binance:futures:false';
+    this.exchangeContextKey = nextKey;
+
+    if (next.tradingMode === 'LIVE') {
+      for (const rec of Object.values(this.storeState.recs)) {
+        rec.meta = {
+          ...rec.meta,
+          exchange: next.exchange,
+          marketType: next.marketType,
+        };
+      }
+    }
+
+    if (this.initialized && this.storeState.booted && prevKey !== nextKey) {
+      void this.reboot();
+      return;
+    }
+
+    if (prevMode !== this.tradingModeState) {
+      this.bus.emit('settings', this.settingsData);
+      if (this.storeState.active && this.rec(this.storeState.active).ready) {
+        this.analyze(this.storeState.active, false);
+      }
+    }
+  }
+
+  private isRemoteExchangeMode(): boolean {
+    return (
+      this.tradingModeState === 'LIVE' &&
+      (this.liveContext.exchange !== 'binance' ||
+        this.liveContext.marketType !== 'futures' ||
+        Boolean(this.liveContext.isTestnet))
+    );
+  }
+
+  private reconcileStaleSignalsSilent(persist = true) {
+    const now = Date.now();
+    let changed = false;
+    for (const s of this.signalsList) {
+      if (s.status === 'PENDING' && s.expireAt && now >= s.expireAt) {
+        s.status = 'CANCELLED';
+        s.outcome = 'EXPIRED';
+        s.tEnd = s.expireAt;
+        changed = true;
+      } else if (s.status === 'PENDING' && s.t0 && now - s.t0 > 24 * 3600e3) {
+        s.status = 'CANCELLED';
+        s.outcome = 'EXPIRED';
+        s.tEnd = now;
+        changed = true;
+      }
+    }
+    if (changed && persist) {
+      this.saveSignals(false);
+    }
   }
 
   normalizeScores() {
@@ -718,26 +818,46 @@ export class CipherClientEngine {
 
   engineCfg(): Partial<EngineConfig> {
     const d = this.settingsData;
+    const isLiveMode = this.tradingModeState === 'LIVE';
     const watchScore = Math.max(40, Math.min(85, Math.round(d.watchScore || 62)));
     const minScore = Math.max(watchScore + 2, Math.min(92, Math.round(d.minScore || 70)));
     const strongScore = Math.max(minScore + 2, Math.min(98, Math.round(d.strongScore || 80)));
+    const effectiveEquity =
+      isLiveMode && isN(this.liveContext.equityUsdt) && (this.liveContext.equityUsdt as number) > 0
+        ? Number(this.liveContext.equityUsdt)
+        : +d.equity;
+    const effectiveRiskPct =
+      isLiveMode && isN(this.liveContext.riskPct) && (this.liveContext.riskPct as number) > 0
+        ? Number(this.liveContext.riskPct)
+        : +d.riskPct;
+    const effectiveMaxLev =
+      isLiveMode && isN(this.liveContext.maxLeverage) && (this.liveContext.maxLeverage as number) >= 1
+        ? Number(this.liveContext.maxLeverage)
+        : +d.maxLev;
+    const effectiveMinSafety =
+      isLiveMode && isN(this.liveContext.minLiqSafetyPct) && (this.liveContext.minLiqSafetyPct as number) >= 5
+        ? Number(this.liveContext.minLiqSafetyPct)
+        : d.minLiqSafetyPct;
+
     return {
       mode: d.mode,
       earlyTriggerTf: d.earlyTriggerTf || '15m',
       minScore,
       strongScore,
       watchScore,
-      equity: +d.equity,
-      riskPct: +d.riskPct,
-      maxLev: +d.maxLev,
+      equity: effectiveEquity,
+      riskPct: effectiveRiskPct,
+      maxLev: effectiveMaxLev,
       mmr: d.mmr,
       takerFee: d.takerFee,
       makerFee: d.makerFee,
       slip: d.slip,
-      minLiqSafetyPct: d.minLiqSafetyPct,
+      minLiqSafetyPct: effectiveMinSafety,
       tpPcts: d.tpPcts || [40, 35, 25],
       limitExpireBars: d.limitExpireBars ?? 8,
       cancelChasedAtr: d.cancelChasedAtr ?? 2.4,
+      allowReentry: d.allowReentry !== false,
+      reentryCooldownBars: d.reentryCooldownBars ?? DEFAULTS.cooldownBars,
       trailingStopEnabled: d.trailingStopEnabled !== false,
       cooldownBars: d.reentryCooldownBars ?? DEFAULTS.cooldownBars,
       useFvgFilter: d.filterFlags?.useFvg !== false,
@@ -1200,6 +1320,76 @@ export class CipherClientEngine {
     if (cd.x) this.bus.emit('bar-close', { sym: d.s, tf: k.i, t: cd.t });
   }
 
+  private async loadSymbolFromServer(sym: string): Promise<boolean> {
+    const r = this.rec(sym);
+    try {
+      const qs = new URLSearchParams({
+        symbol: sym,
+        mode: this.settingsData.mode,
+        earlyTriggerTf: this.settingsData.earlyTriggerTf || '15m',
+      });
+      if (this.liveContext.connectionId) {
+        qs.set('connectionId', this.liveContext.connectionId);
+      }
+      const res = await fetch(`/api/market-data?${qs.toString()}`, { cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      if (json.candles && typeof json.candles === 'object') {
+        for (const [tf, arr] of Object.entries(json.candles)) {
+          if (Array.isArray(arr) && arr.length) {
+            r.candles[tf] = arr as Candle[];
+          }
+        }
+      }
+      if (json.micro && typeof json.micro === 'object') {
+        for (const [tf, arr] of Object.entries(json.micro)) {
+          if (Array.isArray(arr) && arr.length) {
+            r.micro[tf] = arr as Candle[];
+          }
+        }
+        r.microAt = Date.now();
+      }
+      if (json.meta && typeof json.meta === 'object') {
+        r.meta = {
+          ...r.meta,
+          ...json.meta,
+          exchange: json.exchange || this.liveContext.exchange,
+          marketType: json.marketType || this.liveContext.marketType,
+        };
+        this.storeState.meta[sym] = { ...(this.storeState.meta[sym] || {}), ...r.meta } as SymbolMeta;
+      }
+      if (isN(json.price) && json.price > 0) {
+        r.price = Number(json.price);
+        r.priceT = Date.now();
+      }
+      if (isN(json.mark) && json.mark > 0) {
+        r.mark = Number(json.mark);
+        r.markT = Date.now();
+      }
+      if (isN(json.index) && json.index > 0) r.index = Number(json.index);
+      if (isN(json.funding)) r.funding = Number(json.funding);
+      if (isN(json.chg)) r.chg = Number(json.chg);
+      if (isN(json.vol)) r.vol = Number(json.vol);
+      if (json.book) {
+        r.book = json.book;
+        r.bookAt = Date.now();
+      }
+      if (json.deriv) {
+        r.deriv = json.deriv;
+        r.derivAt = Date.now();
+      }
+      const tr = r.candles[this.tfs().trigger];
+      if (tr && tr.length && !isN(r.price)) r.price = tr[tr.length - 1].c;
+      r.ready = Boolean(tr && tr.length);
+      return r.ready;
+    } catch (e: any) {
+      r.err = String(e?.message || e);
+      return false;
+    }
+  }
+
   async loadSymbol(sym: string, pr = 5) {
     const r = this.rec(sym);
     if (r.loading) return r.ready;
@@ -1207,6 +1397,14 @@ export class CipherClientEngine {
     r.err = '';
     const tfs = this.tfs();
     try {
+      if (this.isRemoteExchangeMode()) {
+        const ok = await this.loadSymbolFromServer(sym);
+        if (ok) {
+          r.loading = false;
+          this.bus.emit('loaded', sym);
+          return true;
+        }
+      }
       const list = this.roles();
       const res = await Promise.all(list.map((tf) => this.klines(sym, tf, tf === tfs.htf ? 120 : 499, null, pr)));
       list.forEach((tf, k) => {
@@ -1227,6 +1425,16 @@ export class CipherClientEngine {
   async ensureFresh(sym: string) {
     const r = this.storeState.recs[sym];
     if (!r || !r.ready) return;
+    if (this.isRemoteExchangeMode()) {
+      const tr = this.tfs().trigger;
+      const a = r.candles[tr];
+      const ms = TF_MS[tr] || 60000;
+      const last = a && a.length ? a[a.length - 1] : null;
+      if (!last || this.now() - last.t > ms) {
+        await this.loadSymbolFromServer(sym);
+      }
+      return;
+    }
     const now = this.now();
     for (const tf of this.roles()) {
       const ms = TF_MS[tf];
@@ -1315,13 +1523,23 @@ export class CipherClientEngine {
       r.report = null;
       return null;
     }
+    const effectiveMeta: Partial<SymbolMeta> =
+      this.tradingModeState === 'LIVE'
+        ? {
+            ...r.meta,
+            exchange: this.liveContext.exchange,
+            marketType: this.liveContext.marketType,
+          }
+        : r.meta;
+
     let ctx = r.ctx;
     if (force || !ctx || r.ctxKey !== key) {
-      ctx = prepare(cs, tfs, r.meta, this.engineCfg());
+      ctx = prepare(cs, tfs, effectiveMeta, this.engineCfg());
       r.ctx = ctx;
       r.ctxKey = key;
     }
     ctx.cfg = { ...DEFAULTS, ...this.engineCfg() };
+    ctx.meta = { ...ctx.meta, ...effectiveMeta };
     const T = ctx.B.trigger;
     if (!T) return null;
     const price = isN(r.price) ? r.price : T.c[T.n - 1];
@@ -1332,6 +1550,12 @@ export class CipherClientEngine {
     if (!microCandles['5m']?.length && r.candles['5m']?.length) {
       microCandles['5m'] = r.candles['5m'].slice(-90);
     }
+    const minVolumeUsdt = this.settingsData.minVolM * 1e6;
+    const maxSpreadBps =
+      this.tradingModeState === 'LIVE' && isN(this.liveContext.maxSpreadBps)
+        ? Number(this.liveContext.maxSpreadBps)
+        : (this.settingsData.maxSpreadBps ?? 8);
+
     const R = evaluate(ctx, T.n - 1, {
       sym,
       price,
@@ -1340,8 +1564,8 @@ export class CipherClientEngine {
       btcContext,
       microCandles,
       vol24h: isN(r.vol) && r.vol > 0 ? r.vol : null,
-      minVolumeUsdt: this.settingsData.minVolM * 1e6,
-      maxSpreadBps: this.settingsData.maxSpreadBps ?? 8,
+      minVolumeUsdt,
+      maxSpreadBps,
       now: this.now(),
     });
     r.report = R;
@@ -1353,6 +1577,10 @@ export class CipherClientEngine {
 
   async enrich(sym: string, withBook = true) {
     const r = this.rec(sym);
+    if (this.isRemoteExchangeMode()) {
+      await this.loadSymbolFromServer(sym);
+      return;
+    }
     const needMicro = !r.micro['1m']?.length || Date.now() - r.microAt > 45e3;
     const tasks: Promise<any>[] = [
       this.fetchDeriv(sym).then((D) => {
@@ -1423,12 +1651,22 @@ export class CipherClientEngine {
     }
   }
   mergeRemoteSignals(remote: TrackedSignal[]) {
-    if (!Array.isArray(remote) || !remote.length) return;
+    if (!Array.isArray(remote) || !remote.length) {
+      this.reconcileStaleSignalsSilent(true);
+      return;
+    }
+    const now = Date.now();
     const byId = new Map<string, TrackedSignal>();
     for (const s of this.signalsList) byId.set(s.id, s);
     let changed = false;
-    for (const r of remote) {
-      if (!r || !r.id) continue;
+    for (const raw of remote) {
+      if (!raw || !raw.id) continue;
+      const r: TrackedSignal = { ...raw };
+      if (r.status === 'PENDING' && r.expireAt && now >= r.expireAt) {
+        r.status = 'CANCELLED';
+        r.outcome = 'EXPIRED';
+        r.tEnd = r.expireAt;
+      }
       const cur = byId.get(r.id);
       if (!cur) {
         byId.set(r.id, r);
@@ -1446,7 +1684,10 @@ export class CipherClientEngine {
       this.signalsList = [...byId.values()]
         .sort((a, b) => (a.t0 || 0) - (b.t0 || 0))
         .slice(-300);
+      this.reconcileStaleSignalsSilent(false);
       this.saveSignals(false);
+    } else {
+      this.reconcileStaleSignalsSilent(true);
     }
   }
   clearSignals() {
@@ -1658,6 +1899,14 @@ export class CipherClientEngine {
   /* ---- Signal Generation & 1m Tracking ---- */
   async considerSignal(sym: string) {
     const cfg = this.settingsData;
+    const isLiveMode = this.tradingModeState === 'LIVE';
+    if (isLiveMode && Array.isArray(this.liveContext.allowedSymbols) && this.liveContext.allowedSymbols.length > 0) {
+      if (!this.liveContext.allowedSymbols.includes(sym)) return;
+    }
+    if (isLiveMode && this.liveContext.marketType === 'spot') {
+      const rep = this.rec(sym).report;
+      if (rep && rep.dir < 0) return;
+    }
     const r = this.rec(sym);
     let R = r.report;
     if (!R || !R.plan || !R.plan.ok || !(R.tier === 'GOOD' || R.tier === 'STRONG') || RANK[R.tier] < RANK[cfg.minTier]) return;
@@ -1673,11 +1922,13 @@ export class CipherClientEngine {
     if (this.getLiveSignals().length >= 6) return;
 
     let price = r.price;
-    try {
-      const p = await this.apiGet('/fapi/v1/ticker/price', { symbol: sym }, { weight: 1, pr: 2 });
-      price = +p.price;
-    } catch {
-      // use existing price
+    if (!this.isRemoteExchangeMode()) {
+      try {
+        const p = await this.apiGet('/fapi/v1/ticker/price', { symbol: sym }, { weight: 1, pr: 2 });
+        price = +p.price;
+      } catch {
+        // use existing price
+      }
     }
     if (isN(price) && Math.abs(price - R.price) / R.price > 0.0001) {
       r.price = price;
@@ -1744,7 +1995,9 @@ export class CipherClientEngine {
     this.refreshStreams();
   }
 
-  async trackAll() {
+  async trackAll(opts?: { silent?: boolean }) {
+    const silent = Boolean(opts?.silent);
+    this.reconcileStaleSignalsSilent(false);
     for (const s of this.getLiveSignals()) {
       try {
         const beforeStatus = s.status;
@@ -1752,19 +2005,11 @@ export class CipherClientEngine {
         const funding = this.rec(s.sym).funding;
         let more = true;
         let guard = 0;
-        while (more && guard++ < 6 && isLive(s)) {
-          const arr = await this.apiGet(
-            '/fapi/v1/klines',
-            { symbol: s.sym, interval: '1m', startTime: s.lastT + 60000, limit: 500 },
-            { weight: 2, pr: 2 }
-          );
-          more = arr.length >= 500;
-          for (const a of arr) {
-            const k = this.K(a);
-            if (!k.x) {
-              more = false;
-              break;
-            }
+        if (this.isRemoteExchangeMode()) {
+          await this.loadSymbolFromServer(s.sym);
+          const m1 = this.rec(s.sym).micro['1m'] || [];
+          for (const k of m1) {
+            if (k.t <= s.lastT || k.x === false) continue;
             btStep(s, k, {
               fundingRate: isN(funding) ? funding : 0,
               smartProfitShield: this.settingsData.smartProfitShield !== false,
@@ -1772,24 +2017,55 @@ export class CipherClientEngine {
               smartTakeProfitMinR: this.settingsData.smartTakeProfitMinR ?? 0.6,
               smartTakeProfitPartialPct: this.settingsData.smartTakeProfitPartialPct ?? 50,
               smartTakeProfitSensitivity: this.settingsData.smartTakeProfitSensitivity || 'balanced',
+              trailingStopEnabled: this.settingsData.trailingStopEnabled !== false,
             });
             if (!isLive(s)) break;
           }
+        } else {
+          while (more && guard++ < 6 && isLive(s)) {
+            const arr = await this.apiGet(
+              '/fapi/v1/klines',
+              { symbol: s.sym, interval: '1m', startTime: s.lastT + 60000, limit: 500 },
+              { weight: 2, pr: 2 }
+            );
+            more = arr.length >= 500;
+            for (const a of arr) {
+              const k = this.K(a);
+              if (!k.x) {
+                more = false;
+                break;
+              }
+              btStep(s, k, {
+                fundingRate: isN(funding) ? funding : 0,
+                smartProfitShield: this.settingsData.smartProfitShield !== false,
+                smartTakeProfitEnabled: this.settingsData.smartTakeProfitEnabled !== false,
+                smartTakeProfitMinR: this.settingsData.smartTakeProfitMinR ?? 0.6,
+                smartTakeProfitPartialPct: this.settingsData.smartTakeProfitPartialPct ?? 50,
+                smartTakeProfitSensitivity: this.settingsData.smartTakeProfitSensitivity || 'balanced',
+                trailingStopEnabled: this.settingsData.trailingStopEnabled !== false,
+              });
+              if (!isLive(s)) break;
+            }
+          }
         }
         const hits = s.tps.filter((t) => t.hit).length;
-        if (beforeStatus === 'PENDING' && s.status !== 'PENDING' && s.status !== 'CANCELLED') {
-          this.onEventEmit(s, 'FILLED');
-        }
-        for (let k = beforeHits + 1; k <= hits && k <= 3; k++) {
-          if (!(k === 3 && s.status === 'CLOSED')) this.onEventEmit(s, 'TP' + k);
-        }
-        if (s.status === 'CLOSED' && beforeStatus !== 'CLOSED') {
-          this.onEventEmit(s, s.outcome === 'TP3' ? 'TP3' : s.outcome === 'SL' ? 'SL' : 'BE');
-          this.pushSignalTelemetry(s, true);
-        }
-        if (s.status === 'CANCELLED' && beforeStatus !== 'CANCELLED') {
-          this.onEventEmit(s, s.outcome || 'EXPIRED');
-          this.pushSignalTelemetry(s, true);
+        if (!silent) {
+          if (beforeStatus === 'PENDING' && s.status !== 'PENDING' && s.status !== 'CANCELLED') {
+            this.onEventEmit(s, 'FILLED');
+          }
+          for (let k = beforeHits + 1; k <= hits && k <= 3; k++) {
+            if (!(k === 3 && s.status === 'CLOSED')) this.onEventEmit(s, 'TP' + k);
+          }
+          if (s.status === 'CLOSED' && beforeStatus !== 'CLOSED') {
+            this.onEventEmit(s, s.outcome === 'TP3' ? 'TP3' : s.outcome === 'SL' ? 'SL' : 'BE');
+            this.pushSignalTelemetry(s, true);
+          }
+          if (s.status === 'CANCELLED' && beforeStatus !== 'CANCELLED') {
+            this.onEventEmit(s, s.outcome || 'EXPIRED');
+            this.pushSignalTelemetry(s, true);
+          }
+        } else if (s.status === 'CLOSED' || s.status === 'CANCELLED') {
+          if (beforeStatus !== s.status) this.pushSignalTelemetry(s, true);
         }
         if (s.status !== beforeStatus || hits !== beforeHits) {
           this.saveSignals();
@@ -1871,64 +2147,86 @@ export class CipherClientEngine {
     this.bus.emit('scan-state', { ...this.scanState });
 
     try {
-      await this.syncTime();
-      this.scanState.msg = 'Loading Binance Futures contracts…';
-      this.bus.emit('scan-state', { ...this.scanState });
+      this.reconcileStaleSignalsSilent(false);
+      if (this.isRemoteExchangeMode()) {
+        const c = this.settingsData;
+        const defaultSyms = [...new Set([...(c.favorites || []), 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT'])];
+        this.storeState.universe = defaultSyms.slice(0, Math.min(12, Math.max(c.universe, c.favorites.length)));
+        let done = 0;
+        this.scanState.msg = `Loading ${this.liveContext.exchange.toUpperCase()} ${this.liveContext.marketType} market data…`;
+        this.bus.emit('scan-state', { ...this.scanState });
+        await Promise.all(
+          this.storeState.universe.map(async (sym) => {
+            await this.loadSymbol(sym, 2);
+            done++;
+            this.scanState.progress = 0.1 + (0.8 * done) / this.storeState.universe.length;
+            this.scanState.msg = `Loading ${this.liveContext.exchange.toUpperCase()} candles ${done}/${this.storeState.universe.length}`;
+            this.bus.emit('scan-state', { ...this.scanState });
+          })
+        );
+      } else {
+        await this.syncTime();
+        this.scanState.msg = 'Loading Binance Futures contracts…';
+        this.bus.emit('scan-state', { ...this.scanState });
 
-      this.storeState.meta = await this.exchangeInfo();
-      const tk = await this.tickers();
-      let pm: Record<string, { mark: number; index: number; funding: number; next: number }> = {};
-      try {
-        pm = await this.premium();
-      } catch {
-        // optional
-      }
-
-      const c = this.settingsData;
-      const favs = c.favorites.filter((s) => this.storeState.meta[s]);
-      const minVol = c.minVolM * 1e6;
-      const old = Date.now() - 45 * 86400e3;
-      const ranked = Object.keys(this.storeState.meta)
-        .filter((s) => tk[s] && tk[s].vol >= minVol && (this.storeState.meta[s].onboard || 0) < old)
-        .sort((a, b) => tk[b].vol - tk[a].vol);
-
-      this.storeState.universe = [...new Set([...favs, ...ranked])].slice(0, Math.max(c.universe, favs.length));
-
-      for (const sym of Object.keys(tk)) {
-        if (!this.storeState.meta[sym]) continue;
-        const r = this.rec(sym);
-        r.meta = this.storeState.meta[sym];
-        Object.assign(r, {
-          price: tk[sym].price,
-          priceT: Date.now(),
-          chg: tk[sym].chg,
-          vol: tk[sym].vol,
-          hi: tk[sym].hi,
-          lo: tk[sym].lo,
-        });
-        if (pm[sym]) {
-          Object.assign(r, { mark: pm[sym].mark, index: pm[sym].index, funding: pm[sym].funding, next: pm[sym].next });
+        this.storeState.meta = await this.exchangeInfo();
+        const tk = await this.tickers();
+        let pm: Record<string, { mark: number; index: number; funding: number; next: number }> = {};
+        try {
+          pm = await this.premium();
+        } catch {
+          // optional
         }
+
+        const c = this.settingsData;
+        const favs = c.favorites.filter((s) => this.storeState.meta[s]);
+        const minVol = c.minVolM * 1e6;
+        const old = Date.now() - 45 * 86400e3;
+        const ranked = Object.keys(this.storeState.meta)
+          .filter((s) => tk[s] && tk[s].vol >= minVol && (this.storeState.meta[s].onboard || 0) < old)
+          .sort((a, b) => tk[b].vol - tk[a].vol);
+
+        this.storeState.universe = [...new Set([...favs, ...ranked])].slice(0, Math.max(c.universe, favs.length));
+
+        for (const sym of Object.keys(tk)) {
+          if (!this.storeState.meta[sym]) continue;
+          const r = this.rec(sym);
+          r.meta = this.storeState.meta[sym];
+          Object.assign(r, {
+            price: tk[sym].price,
+            priceT: Date.now(),
+            chg: tk[sym].chg,
+            vol: tk[sym].vol,
+            hi: tk[sym].hi,
+            lo: tk[sym].lo,
+          });
+          if (pm[sym]) {
+            Object.assign(r, { mark: pm[sym].mark, index: pm[sym].index, funding: pm[sym].funding, next: pm[sym].next });
+          }
+        }
+
+        let done = 0;
+        this.scanState.msg = 'Loading multi-timeframe candles…';
+        this.bus.emit('scan-state', { ...this.scanState });
+
+        await Promise.all(
+          this.storeState.universe.map(async (sym, k) => {
+            await this.loadSymbol(sym, k < 4 ? 2 : 5);
+            done++;
+            this.scanState.progress = 0.1 + (0.8 * done) / this.storeState.universe.length;
+            this.scanState.msg = `Loading candles ${done}/${this.storeState.universe.length}`;
+            this.bus.emit('scan-state', { ...this.scanState });
+          })
+        );
       }
-
-      let done = 0;
-      this.scanState.msg = 'Loading multi-timeframe candles…';
-      this.bus.emit('scan-state', { ...this.scanState });
-
-      await Promise.all(
-        this.storeState.universe.map(async (sym, k) => {
-          await this.loadSymbol(sym, k < 4 ? 2 : 5);
-          done++;
-          this.scanState.progress = 0.1 + (0.8 * done) / this.storeState.universe.length;
-          this.scanState.msg = `Loading candles ${done}/${this.storeState.universe.length}`;
-          this.bus.emit('scan-state', { ...this.scanState });
-        })
-      );
 
       const ok = this.storeState.universe.filter((s) => this.rec(s).ready);
       if (!ok.length) throw new Error(this.apiState.geo ? 'GEO_BLOCK' : this.apiState.lastErr || 'Failed to load any symbol');
       this.storeState.universe = ok;
       if (!this.storeState.active || !ok.includes(this.storeState.active)) this.storeState.active = ok[0];
+
+      // Quietly reconcile any previously tracked signals before going live
+      await this.trackAll({ silent: true });
 
       this.scanState.msg = 'Running initial analysis…';
       this.bus.emit('scan-state', { ...this.scanState });
@@ -1942,6 +2240,7 @@ export class CipherClientEngine {
       this.scanState.progress = 1;
       this.scanState.msg = '';
       this.scanState.cycleOpen = Math.floor(this.now() / TF_MS[this.tfs().trigger]);
+      this.storeState.booted = true;
       this.bus.emit('scan-state', { ...this.scanState });
       this.refreshStreams();
       this.bus.emit('boot-done');
@@ -1978,6 +2277,7 @@ export class CipherClientEngine {
     }, 1000);
 
     every(async () => {
+      if (this.isRemoteExchangeMode()) return;
       try {
         const pm = await this.premium();
         for (const sym of this.storeState.universe) {
@@ -1999,6 +2299,7 @@ export class CipherClientEngine {
     }, 10000);
 
     every(async () => {
+      if (this.isRemoteExchangeMode()) return;
       try {
         const tk = await this.tickers();
         for (const sym of this.storeState.universe) {

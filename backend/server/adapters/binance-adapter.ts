@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Candle, ExchangeMarketType, LiveAssetBalance, SymbolMeta } from '../../../shared/cx-engine/types';
 import {
+  buildDefaultExchangeBrackets,
   normalizeExchangeError,
   quantizeStep,
   quantizeTick,
@@ -661,6 +662,13 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
       step: rules.stepSize,
       minQty: rules.minQty,
       minNotional: rules.minNotional,
+      maxLeverage: rules.maxLeverage,
+      leverageBrackets: rules.leverageBrackets,
+      marketType: rules.marketType ?? this.marketType,
+      exchange: 'binance',
+      takerFee: rules.takerFee,
+      makerFee: rules.makerFee,
+      contractSize: rules.contractSize,
     };
   }
 
@@ -669,6 +677,13 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
     const cacheKey = `${this.marketType}:${Boolean(creds?.isTestnet)}:${sym}`;
     const cached = this.rulesCache[cacheKey];
     if (cached && Date.now() - cached.at < 1800_000) return cached.rules;
+
+    const bracketInfo = buildDefaultExchangeBrackets({
+      symbol: sym,
+      marketType: this.marketType,
+    });
+    const defaultTakerFee = this.marketType === 'futures' ? 0.0005 : 0.001;
+    const defaultMakerFee = this.marketType === 'futures' ? 0.0002 : 0.001;
 
     const infoPath =
       this.marketType === 'futures' ? '/fapi/v1/exchangeInfo' : `/api/v3/exchangeInfo?symbol=${sym}`;
@@ -684,7 +699,11 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
         minQty: 0.001,
         minNotional: 5,
         contractSize: 1,
-        maxLeverage: this.marketType === 'futures' ? 20 : 1,
+        maxLeverage: bracketInfo.maxLeverage,
+        leverageBrackets: bracketInfo.leverageBrackets,
+        takerFee: defaultTakerFee,
+        makerFee: defaultMakerFee,
+        marketType: this.marketType,
       };
     }
 
@@ -712,7 +731,11 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
       minQty,
       minNotional,
       contractSize: 1,
-      maxLeverage: this.marketType === 'futures' ? 20 : 1,
+      maxLeverage: bracketInfo.maxLeverage,
+      leverageBrackets: bracketInfo.leverageBrackets,
+      takerFee: defaultTakerFee,
+      makerFee: defaultMakerFee,
+      marketType: this.marketType,
     };
     this.rulesCache[cacheKey] = { rules, at: Date.now() };
     return rules;
@@ -727,7 +750,7 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
     try {
       await this.requestSigned(creds, 'POST', '/fapi/v1/leverage', {
         symbol: this.formatSymbol(symbol),
-        leverage: Math.max(1, Math.min(50, Math.round(leverage))),
+        leverage: Math.max(1, Math.min(125, Math.round(leverage))),
       });
       return { ok: true };
     } catch (err: any) {

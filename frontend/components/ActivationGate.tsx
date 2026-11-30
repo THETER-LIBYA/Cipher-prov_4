@@ -80,6 +80,10 @@ export default function ActivationGate({ access, onActivated, telegramActivation
 
   const tgConfig = telegramActivation || fetchedTg;
   const safeTelegramUrl = tgConfig?.enabled ? getSafeTelegramHref(tgConfig.resolvedUrl) : null;
+  const cleanSupportHandle = (tgConfig?.supportHandle || '').replace(/^@+/, '').trim();
+  const safeSupportUrl = cleanSupportHandle
+    ? getSafeTelegramHref(`https://t.me/${cleanSupportHandle}`)
+    : null;
 
   const isEn = lang === 'en';
   const reason = access?.gateReason || 'NO_SUBSCRIPTION';
@@ -335,7 +339,7 @@ export default function ActivationGate({ access, onActivated, telegramActivation
           </button>
         </form>
 
-        {safeTelegramUrl && tgConfig && (
+        {(safeTelegramUrl || safeSupportUrl) ? (
           <div
             className="card"
             style={{
@@ -353,31 +357,73 @@ export default function ActivationGate({ access, onActivated, telegramActivation
                   {isEn ? 'Official Activation Bot' : 'بوت التفعيل الرسمي'}
                 </strong>
               </div>
-              {tgConfig.botUsername && (
+              {(tgConfig?.botUsername || cleanSupportHandle) && (
                 <span className="b b-good mono" style={{ fontSize: 11 }}>
-                  @{tgConfig.botUsername}
+                  @{tgConfig?.botUsername || cleanSupportHandle}
                 </span>
               )}
             </div>
             <p className="hint" style={{ fontSize: 11.5, margin: '0 0 10px' }}>
-              {isEn ? tgConfig.helperTextEn : tgConfig.helperTextAr}
+              {safeTelegramUrl
+                ? isEn
+                  ? tgConfig?.helperTextEn || 'Open our official Telegram bot to request or purchase an activation key.'
+                  : tgConfig?.helperTextAr || 'افتح بوت تيليجرام الرسمي لطلب أو شراء كود التفعيل.'
+                : isEn
+                  ? 'Contact our official Telegram support handle to receive or renew your activation key.'
+                  : 'تواصل مع حساب الدعم الرسمي على تيليجرام للحصول على كود التفعيل أو التجديد.'}
             </p>
             <a
-              href={safeTelegramUrl}
+              href={safeTelegramUrl || safeSupportUrl!}
               target="_blank"
               rel="noopener noreferrer"
               className="btn green"
               style={{ width: '100%', textDecoration: 'none' }}
             >
               <Send size={15} />
-              <span>{isEn ? tgConfig.buttonLabelEn : tgConfig.buttonLabelAr}</span>
+              <span>
+                {safeTelegramUrl
+                  ? isEn
+                    ? tgConfig?.buttonLabelEn || 'Get Activation Code via Telegram Bot'
+                    : tgConfig?.buttonLabelAr || 'الحصول على كود التفعيل عبر بوت تيليجرام'
+                  : isEn
+                    ? `Message @${cleanSupportHandle} on Telegram`
+                    : `مراسلة @${cleanSupportHandle} على تيليجرام`}
+              </span>
               <ExternalLink size={13} />
             </a>
-            {tgConfig.supportHandle && (
+            {safeTelegramUrl && cleanSupportHandle && (
               <div className="hint mono" style={{ marginTop: 8, fontSize: 11, textAlign: 'center' }}>
-                {isEn ? `Support: @${tgConfig.supportHandle}` : `الدعم الفني: @${tgConfig.supportHandle}`}
+                {isEn ? `Support: @${cleanSupportHandle}` : `الدعم الفني: @${cleanSupportHandle}`}
               </div>
             )}
+          </div>
+        ) : (
+          <div
+            className="card"
+            style={{
+              marginTop: 14,
+              marginBottom: 0,
+              padding: 12,
+              background: 'rgba(10, 22, 46, 0.72)',
+              borderColor: 'rgba(0, 229, 255, 0.28)',
+            }}
+          >
+            <div className="row sb wrap" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 7 }}>
+                <Bot size={16} style={{ color: 'var(--cyan)' }} />
+                <strong style={{ fontSize: 12.5, color: '#eef6ff' }}>
+                  {isEn ? 'Telegram Activation Bot' : 'بوت التفعيل عبر تيليجرام'}
+                </strong>
+              </div>
+              <span className="b b-watch" style={{ fontSize: 10.5 }}>
+                {isEn ? 'Provider Managed' : 'عبر مزود الخدمة'}
+              </span>
+            </div>
+            <p className="hint" style={{ fontSize: 11.5, margin: '6px 0 0' }}>
+              {isEn
+                ? 'Automated Telegram bot link will appear here once published by your service provider.'
+                : 'سيظهر رابط بوت التفعيل الرسمي هنا فور نشره من قبل مزود الخدمة.'}
+            </p>
           </div>
         )}
 

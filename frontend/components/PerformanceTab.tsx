@@ -15,12 +15,16 @@ import {
 } from 'lucide-react';
 import { stats as calcBtStats } from '@/shared/cx-engine/backtest';
 import { isN } from '@/shared/cx-engine/indicators';
-import type {
-  ClassicFactorWeights,
-  EarlyEntryWeights,
-  SimulatedTrade,
-  StrategyPerformanceReport,
-  StrategyWeightSnapshot,
+import {
+  isLivePositionActive,
+  type ClassicFactorWeights,
+  type EarlyEntryWeights,
+  type LiveAccountSnapshot,
+  type LivePositionRecord,
+  type SimulatedTrade,
+  type StrategyPerformanceReport,
+  type StrategyWeightSnapshot,
+  type TradingMode,
 } from '@/shared/cx-engine/types';
 import { downloadCsv, downloadJson } from '@/frontend/client/export';
 import { clsPnL, fmtDt, OUT_MAP, REG_MAP, shortSym } from '@/frontend/client/formatters';
@@ -29,6 +33,9 @@ import NeonModal from './NeonModal';
 
 interface PerformanceTabProps {
   engine: CipherClientEngine;
+  tradingMode?: TradingMode;
+  livePositions?: LivePositionRecord[];
+  liveSnapshot?: LiveAccountSnapshot | null;
   onToast: (msg: string, kind?: 'long' | 'short' | 'bad' | 'info') => void;
   onWeightsUpdated?: () => void;
 }
@@ -151,8 +158,15 @@ function EquityCurveSvg({ curve }: { curve: { t: number | null; v: number }[] })
   );
 }
 
-export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: PerformanceTabProps) {
-  const [tab, setTab] = useState<'live' | 'analytics' | 'bt'>('live');
+export default function PerformanceTab({
+  engine,
+  tradingMode = 'PAPER',
+  livePositions = [],
+  liveSnapshot = null,
+  onToast,
+  onWeightsUpdated,
+}: PerformanceTabProps) {
+  const [tab, setTab] = useState<'live' | 'analytics' | 'bt'>(tradingMode === 'LIVE' ? 'analytics' : 'live');
   const [btSym, setBtSym] = useState<string>(
     engine.storeState.active || engine.storeState.universe[0] || 'BTCUSDT'
   );
@@ -766,15 +780,58 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                   </div>
                 </div>
 
+                {/* LIVE Focus & Paper -> Live Adaptive Knowledge Transfer Bridge */}
+                {tradingMode === 'LIVE' && (
+                  <div className="card cx-card-red" style={{ marginTop: 12, marginBottom: 4, padding: 12 }}>
+                    <div className="row sb wrap" style={{ marginBottom: 6 }}>
+                      <b style={{ color: '#ffb0bf', fontSize: 13 }}>
+                        ⚡ LIVE Mode Primary Analytics · Paper → Live Adaptive Knowledge Transfer
+                      </b>
+                      <span className="b b-open">Isolated Wallets · Shared Quant Model</span>
+                    </div>
+                    {(() => {
+                      const closedLive = livePositions.filter((p) => !isLivePositionActive(p.status));
+                      const openLive = livePositions.filter((p) => isLivePositionActive(p.status));
+                      const realizedLive = closedLive.reduce((s, p) => s + Number(p.realizedPnlUsdt || 0), 0);
+                      const edgeCount = Object.keys(anReport.adaptiveProfile?.symbolEdges || {}).length;
+                      return (
+                        <div className="grid g4" style={{ gap: 6 }}>
+                          <div className="tile">
+                            <div className="l">LIVE Equity</div>
+                            <div className="v cy">${Number(liveSnapshot?.totalBalanceUsdt ?? 0).toFixed(2)}</div>
+                          </div>
+                          <div className="tile">
+                            <div className="l">LIVE Open / Closed</div>
+                            <div className="v">{openLive.length} / {closedLive.length}</div>
+                          </div>
+                          <div className="tile">
+                            <div className="l">Realized LIVE PnL</div>
+                            <div className={`v ${clsPnL(realizedLive)}`}>
+                              {realizedLive >= 0 ? '+' : ''}${realizedLive.toFixed(2)}
+                            </div>
+                          </div>
+                          <div className="tile">
+                            <div className="l">Transferred Paper Edges</div>
+                            <div className="v pos">{edgeCount} pairs · {anReport.adaptiveProfile?.riskMultiplier?.toFixed(2) ?? '1.00'}x</div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
                 {/* PAPER vs LIVE Separated Performance */}
                 {anReport.byMode && (
                   <>
                     <div className="sep" />
                     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
-                      Performance Breakdown: PAPER vs LIVE Trading
+                      Performance Breakdown: {tradingMode === 'LIVE' ? 'LIVE (Primary) vs PAPER (Training)' : 'PAPER vs LIVE Trading'}
                     </div>
                     <div className="grid g2" style={{ gap: 10 }}>
-                      {[anReport.byMode.paper, anReport.byMode.live].map((m) => (
+                      {(tradingMode === 'LIVE'
+                        ? [anReport.byMode.live, anReport.byMode.paper]
+                        : [anReport.byMode.paper, anReport.byMode.live]
+                      ).map((m) => (
                         <div
                           key={m.key}
                           className={`card ${m.key === 'LIVE' ? 'cx-card-red' : 'cx-card-green'}`}
@@ -782,7 +839,7 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
                         >
                           <div className="row sb" style={{ marginBottom: 6 }}>
                             <b className={m.key === 'LIVE' ? 'neg' : 'pos'}>
-                              {m.key === 'LIVE' ? '⚡ LIVE Trading' : '🧪 PAPER Trading'}
+                              {m.key === 'LIVE' ? '⚡ LIVE Trading' : '🧪 PAPER Training'}
                             </b>
                             <span className="num hint">{m.closedCount} closed / {m.count} signals</span>
                           </div>
@@ -1270,9 +1327,10 @@ export default function PerformanceTab({ engine, onToast, onWeightsUpdated }: Pe
             )}
 
             <div className="hint" style={{ marginTop: 8 }}>
-              Calibrated Assumptions: MARKET fills at next bar open with slippage (
-              {(cfg.slip * 100).toFixed(3)}%) + fees ({(cfg.takerFee * 100).toFixed(3)}%) + 8h
+              Calibrated Assumptions: MARKET fills at next bar open with dynamic volatility slippage (base{' '}
+              {(cfg.slip * 100).toFixed(3)}%) + symbol fees ({(cfg.takerFee * 100).toFixed(3)}%) + tiered leverage brackets + 8h
               historical funding settlement + BTC macro context +{' '}
+              {cfg.allowReentry ? `re-entry after ${cfg.reentryCooldownBars} bars` : 're-entry paused'} +{' '}
               {btSmartShield || btSmartTp
                 ? `${btSmartShield ? 'Smart Profit Shield' : ''}${btSmartShield && btSmartTp ? ' + ' : ''}${btSmartTp ? `Smart Take-Profit (${cfg.smartTakeProfitSensitivity === 'aggressive' ? 'Fast' : cfg.smartTakeProfitSensitivity === 'conservative' ? 'Conservative' : 'Balanced'}, partial ${cfg.smartTakeProfitPartialPct}%)` : ''}.`
                 : 'breakeven stop shift after TP1 only.'}

@@ -862,6 +862,32 @@ export const platformRepo = {
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   },
 
+  async listActiveSubscribedUserIds(): Promise<string[]> {
+    const nowMs = Date.now();
+    const ids = new Set<string>();
+    const sb = await canUseSupabaseV4();
+    if (sb) {
+      const { data, error } = await sb
+        .from('cx_subscriptions')
+        .select('user_id, expires_at, status')
+        .eq('status', 'ACTIVE')
+        .limit(500);
+      if (!error && data) {
+        for (const r of data) {
+          const exp = r.expires_at ? new Date(String(r.expires_at)).getTime() : 0;
+          if (!exp || exp > nowMs) ids.add(String(r.user_id));
+        }
+        return [...ids];
+      }
+    }
+    for (const s of getLocal().subscriptions) {
+      if (s.status !== 'ACTIVE') continue;
+      const exp = s.expiresAt ? new Date(s.expiresAt).getTime() : 0;
+      if (!exp || exp > nowMs) ids.add(s.userId);
+    }
+    return [...ids];
+  },
+
   async saveSubscription(sub: SubscriptionRecord): Promise<SubscriptionRecord> {
     const next = { ...sub, updatedAt: new Date().toISOString() };
     const sb = await canUseSupabaseV4();
@@ -1759,7 +1785,25 @@ export const platformRepo = {
       }
     }
     const local = getLocal().telegramActivation;
-    return sanitizeTelegramActivationConfig(local || DEFAULT_TELEGRAM_ACTIVATION_CONFIG, { strict: false });
+    if (local) {
+      return sanitizeTelegramActivationConfig(local, { strict: false });
+    }
+    const envUser = sanitizeTelegramUsername(process.env.TELEGRAM_ACTIVATION_BOT_USERNAME, false);
+    const envUrl = sanitizeTelegramBotUrl(process.env.TELEGRAM_ACTIVATION_BOT_URL, false);
+    const envSupport = String(process.env.TELEGRAM_ACTIVATION_SUPPORT_HANDLE || '').trim().replace(/^@+/, '');
+    if (envUser || envUrl || envSupport) {
+      return sanitizeTelegramActivationConfig(
+        {
+          ...DEFAULT_TELEGRAM_ACTIVATION_CONFIG,
+          enabled: Boolean(envUser || envUrl),
+          botUsername: envUser,
+          botUrl: envUrl,
+          supportHandle: envSupport,
+        },
+        { strict: false }
+      );
+    }
+    return sanitizeTelegramActivationConfig(DEFAULT_TELEGRAM_ACTIVATION_CONFIG, { strict: false });
   },
 
   async saveTelegramActivationConfig(

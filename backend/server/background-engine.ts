@@ -5,15 +5,21 @@ import {
   DEFAULT_CLASSIC_WEIGHTS,
 } from '../../shared/cx-engine/analytics';
 import { buildBtcContext, prepare, resolveModeConfig } from '../../shared/cx-engine/analyzer';
+import { newTrade, step as btStep } from '../../shared/cx-engine/backtest';
 import { TF_MS } from '../../shared/cx-engine/indicators';
-import { evaluate } from '../../shared/cx-engine/planner';
+import { evaluate, headline } from '../../shared/cx-engine/planner';
 import {
   isLivePositionActive,
   type AdaptiveIntelligenceProfile,
+  type BotSettings,
   type BtcContext,
   type Candle,
   type DerivData,
+  type LiveTradingSettings,
+  type ModeConfig,
+  type OrderBookAnalysis,
   type SignalEvaluation,
+  type SimulatedTrade,
   type SymbolMeta,
 } from '../../shared/cx-engine/types';
 import { fetchExchangeMarketContext } from './exchange-market-data';
@@ -42,6 +48,7 @@ export interface AutoCandidate {
   priceSource?: string;
   vol24h?: number;
   spreadBps?: number;
+  book?: OrderBookAnalysis | null;
   trigMs: number;
   priorityScore: number;
 }
@@ -122,6 +129,8 @@ export class BackgroundTradingEngine {
   private last1mCheckTs: Record<string, number> = {};
   private lastShieldCheckTs: Record<string, number> = {};
   private lastStatePersistAt: Record<string, number> = {};
+  private notifiedSignalIds = new Set<string>();
+  private lastSignalReconcileTs: Record<string, number> = {};
   private lastErrorAlertAt = 0;
   private nextAllowedRunAt = 0;
   private readonly monitorLockKey = 'worker-monitor';
@@ -351,22 +360,40 @@ export class BackgroundTradingEngine {
       }, monitorRenewEvery);
 
       const userIds = await repo.getAllActiveAutoUsers();
+      const [liveUserList, subscribedUsers] = await Promise.all([
+        platformRepo.listAllLiveAutoUsers().catch(() => [] as string[]),
+        platformRepo.listActiveSubscribedUserIds().catch(() => [] as string[]),
+      ]);
+      for (const uid of [...liveUserList, ...subscribedUsers]) {
+        if (uid && uid !== SYSTEM_WORKER_USER_ID && !userIds.includes(uid)) {
+          userIds.push(uid);
+        }
+      }
 
       let anyOpen = false;
+      let anyActiveSignal = false;
       const openByUser: Record<string, Awaited<ReturnType<typeof repo.getTrades>>> = {};
+      const activeSignalsByUser: Record<string, any[]> = {};
       for (const uid of userIds) {
         if (leaseLost) return;
-        const trades = await repo.getTrades(uid);
+        const [trades, sigs] = await Promise.all([
+          repo.getTrades(uid),
+          repo.getSignals(uid, 120).catch(() => []),
+        ]);
         const live = trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING');
+        const actSigs = sigs.filter((s: any) => s && (s.status === 'OPEN' || s.status === 'PENDING'));
         openByUser[uid] = live;
+        activeSignalsByUser[uid] = actSigs;
         if (live.length > 0) anyOpen = true;
+        if (actSigs.length > 0) anyActiveSignal = true;
       }
 
       if (leaseLost) return;
 
-      const [pm, tk] = anyOpen
-        ? await Promise.all([binanceServer.premium(), binanceServer.tickers()])
-        : [{}, {}];
+      const [pm, tk] =
+        anyOpen || anyActiveSignal
+          ? await Promise.all([binanceServer.premium(), binanceServer.tickers()])
+          : [{}, {}];
 
       if (leaseLost) return;
 
@@ -482,6 +509,83 @@ export class BackgroundTradingEngine {
             }
           }
         }
+        // Reconcile & auto-expire active server signals cleanly 24/7 before browser loads
+        const userSignals = activeSignalsByUser[uid] || [];
+        if (!leaseLost && userSignals.length > 0) {
+          const sigCfg = userCfg || (await repo.getBotSettings(uid));
+          const updatedSigs: any[] = [];
+          for (const sig of userSignals) {
+            if (!(await verifyMonitorLease('monitor_signal'))) return;
+            const tInfo = tk[sig.sym];
+            const pInfo = pm[sig.sym];
+            const px = tInfo?.price ?? pInfo?.mark ?? 0;
+
+            // Fast expiry check for PENDING limit signals before network fetch
+            if (sig.status === 'PENDING' && sig.expireAt && now >= sig.expireAt) {
+              sig.status = 'CANCELLED';
+              sig.outcome = 'EXPIRED';
+              sig.tEnd = now;
+              updatedSigs.push(sig);
+              continue;
+            }
+
+            if (!(now - (this.lastSignalReconcileTs[sig.id] || 0) >= 20_000)) {
+              if (px > 0) {
+                const tickBar = { t: now, o: px, h: px, l: px, c: px };
+                const prevStatus = sig.status;
+                const prevOutcome = sig.outcome;
+                btStep(sig as SimulatedTrade, tickBar, {
+                  fundingRate: pInfo?.funding ?? 0,
+                  trailingStopEnabled: sigCfg.trailingStopEnabled !== false,
+                  smartProfitShield: sigCfg.smartProfitShield !== false,
+                  smartTakeProfitEnabled: sigCfg.smartTakeProfitEnabled !== false,
+                  smartTakeProfitMinR: sigCfg.smartTakeProfitMinR,
+                  smartTakeProfitPartialPct: sigCfg.smartTakeProfitPartialPct,
+                  smartTakeProfitSensitivity: sigCfg.smartTakeProfitSensitivity,
+                });
+                if (sig.status !== prevStatus || sig.outcome !== prevOutcome) {
+                  updatedSigs.push(sig);
+                }
+              }
+              continue;
+            }
+
+            this.lastSignalReconcileTs[sig.id] = now;
+            try {
+              const lastT = Number(sig.lastT || sig.t0 || now - 3600_000);
+              const mins = Math.min(240, Math.max(5, Math.ceil((now - lastT) / 60_000) + 2));
+              const c1m = await binanceServer.klines(sig.sym, '1m', mins);
+              if (leaseLost) return;
+              const prevStatus = sig.status;
+              const prevOutcome = sig.outcome;
+              const prevRem = sig.remaining;
+              for (const c of c1m) {
+                const ct = c.T ?? c.t + 60_000;
+                if (ct <= Number(sig.lastT || sig.t0 || 0)) continue;
+                btStep(sig as SimulatedTrade, c, {
+                  fundingRate: pInfo?.funding ?? 0,
+                  trailingStopEnabled: sigCfg.trailingStopEnabled !== false,
+                  smartProfitShield: sigCfg.smartProfitShield !== false,
+                  smartTakeProfitEnabled: sigCfg.smartTakeProfitEnabled !== false,
+                  smartTakeProfitMinR: sigCfg.smartTakeProfitMinR,
+                  smartTakeProfitPartialPct: sigCfg.smartTakeProfitPartialPct,
+                  smartTakeProfitSensitivity: sigCfg.smartTakeProfitSensitivity,
+                  candlesWindow: c1m,
+                });
+                if (sig.status === 'CLOSED' || sig.status === 'CANCELLED') break;
+              }
+              if (sig.status !== prevStatus || sig.outcome !== prevOutcome || sig.remaining !== prevRem) {
+                updatedSigs.push(sig);
+              }
+            } catch {
+              // ignore transient 1m fetch failure for signal tracking
+            }
+          }
+          if (updatedSigs.length > 0 && !leaseLost) {
+            await repo.upsertSignals(uid, updatedSigs).catch(() => undefined);
+          }
+        }
+
         if (leaseLost) return;
         await this.persistHeartbeat(uid);
       }
@@ -645,25 +749,33 @@ export class BackgroundTradingEngine {
         userIds.push(targetUserId);
       }
 
-      const liveAutoUserIds = await platformRepo.listAllLiveAutoUsers();
-      for (const lUid of liveAutoUserIds) {
-        if (!userIds.includes(lUid)) userIds.push(lUid);
+      const [liveAutoUserIds, subscribedUserIds] = await Promise.all([
+        platformRepo.listAllLiveAutoUsers().catch(() => [] as string[]),
+        platformRepo.listActiveSubscribedUserIds().catch(() => [] as string[]),
+      ]);
+      for (const uid of [...liveAutoUserIds, ...subscribedUserIds]) {
+        if (uid && uid !== SYSTEM_WORKER_USER_ID && !userIds.includes(uid)) {
+          userIds.push(uid);
+        }
       }
 
-      const activeConfigs = [];
+      const activeConfigs: BotSettings[] = [];
       for (const uid of userIds) {
         if (leaseLost) return { skipped: true, reason: 'lease_lost', abortedTrades: true };
-        const [cfg, liveCfg] = await Promise.all([
+        const [cfg, liveCfg, access] = await Promise.all([
           repo.getBotSettings(uid),
           platformRepo.getLiveSettings(uid),
+          getUserAccessState(uid),
         ]);
-        const paperAuto = cfg.autoTradeEnabled && cfg.executionMode !== 'MANUAL' && !cfg.emergencyStopped;
-        const liveAuto =
+        const isLiveMode =
           liveCfg.tradingMode === 'LIVE' &&
-          liveCfg.autoTradeEnabled &&
+          Boolean(liveCfg.liveConfirmedAt) &&
           !liveCfg.liveEmergencyStopped &&
-          Boolean(liveCfg.liveConfirmedAt);
-        if (paperAuto || liveAuto) {
+          access.hasAccess &&
+          access.capabilities.allowLive;
+        const canScanLive = isLiveMode;
+        const canScanPaper = !isLiveMode && !cfg.emergencyStopped && access.hasAccess;
+        if (canScanLive || canScanPaper || (forceNow && targetUserId === uid)) {
           activeConfigs.push(cfg);
         }
       }
@@ -710,11 +822,10 @@ export class BackgroundTradingEngine {
           access.capabilities.allowLive;
         const isLiveAuto = isLiveMode && liveCfg.autoTradeEnabled;
         const paperAccess = await checkPaperOperationAllowed(cfg.userId);
+        const isPaperScan = !isLiveMode && !cfg.emergencyStopped && paperAccess.allowed;
         const isPaperAuto =
-          liveCfg.tradingMode !== 'LIVE' &&
-          Boolean(cfg.autoTradeEnabled && cfg.executionMode !== 'MANUAL' && !cfg.emergencyStopped) &&
-          paperAccess.allowed;
-        if (!isPaperAuto && !isLiveAuto && !forceNow) continue;
+          isPaperScan && Boolean(cfg.autoTradeEnabled && cfg.executionMode !== 'MANUAL');
+        if (!isLiveMode && !isPaperScan && !forceNow) continue;
 
         const tfs = resolveModeConfig(cfg.mode, cfg.earlyTriggerTf);
         const trigMs = TF_MS[tfs.trigger] || 900e3;
@@ -770,11 +881,11 @@ export class BackgroundTradingEngine {
         let evaluatedCount = 0;
 
         const activeLiveConn =
-          isLiveAuto && liveCfg.activeConnectionId
+          isLiveMode && liveCfg.activeConnectionId
             ? await platformRepo.getPublicConnection(cfg.userId, liveCfg.activeConnectionId)
             : null;
         const activeLiveSnap =
-          isLiveAuto && liveCfg.activeConnectionId
+          isLiveMode && liveCfg.activeConnectionId
             ? await platformRepo.getLiveSnapshot(cfg.userId, liveCfg.activeConnectionId).catch(() => null)
             : null;
         const liveEquityUsdt =
@@ -782,7 +893,7 @@ export class BackgroundTradingEngine {
             ? activeLiveSnap.totalBalanceUsdt
             : liveCfg.maxPositionSizeUsdt || wallet.balanceUsdt;
         const useIsolatedExchangeFeed = Boolean(
-          isLiveAuto &&
+          isLiveMode &&
             activeLiveConn &&
             (activeLiveConn.exchange !== 'binance' ||
               activeLiveConn.marketType !== 'futures' ||
@@ -793,7 +904,7 @@ export class BackgroundTradingEngine {
         const btcFilterEnabled = cfg.btcFilterEnabled !== false;
         const btcShockBlock = cfg.filterFlags?.btcShockBlock ?? true;
 
-        const scanSymbols = isLiveAuto && liveCfg.allowedSymbols.length ? liveLiveSymbolFilter(cfg.allowedSymbols, liveCfg.allowedSymbols) : cfg.allowedSymbols;
+        const scanSymbols = isLiveMode && liveCfg.allowedSymbols.length ? liveLiveSymbolFilter(cfg.allowedSymbols, liveCfg.allowedSymbols) : cfg.allowedSymbols;
         function liveLiveSymbolFilter(a: string[], b: string[]) {
           const set = new Set(b);
           const inter = a.filter((s) => set.has(s));
@@ -887,6 +998,7 @@ export class BackgroundTradingEngine {
                   priceSource: exCtx.priceSource,
                   vol24h,
                   spreadBps: exCtx.spreadBps ?? book?.spreadBps,
+                  book,
                   trigMs,
                   priorityScore: computeCandidatePriority(R, sym, adaptiveProfile),
                 });
@@ -938,21 +1050,25 @@ export class BackgroundTradingEngine {
               candlesMap[tf] = klineResults[idx].filter((c) => c.x !== false);
             });
 
-            const ctx = prepare(candlesMap, tfs, meta[sym], {
+              const effCtxMeta =
+                isLiveMode && activeLiveConn?.marketType === 'spot'
+                  ? { ...meta[sym], marketType: 'spot' as const, maxLeverage: 1, takerFee: 0.001, makerFee: 0.001 }
+                  : meta[sym];
+              const ctx = prepare(candlesMap, tfs, effCtxMeta, {
               mode: cfg.mode,
               earlyTriggerTf: cfg.earlyTriggerTf,
               minScore: cfg.minScore,
               strongScore: cfg.strongScore,
               watchScore: cfg.watchScore,
-              equity: isLiveAuto ? liveEquityUsdt : wallet.balanceUsdt,
-              riskPct: isLiveAuto ? liveCfg.riskPct : cfg.riskPct,
-              maxLev: isLiveAuto ? liveCfg.maxLeverage : cfg.maxLeverage,
-              takerFee: cfg.takerFee,
-              makerFee: cfg.makerFee,
+              equity: isLiveMode ? liveEquityUsdt : wallet.balanceUsdt,
+              riskPct: isLiveMode ? liveCfg.riskPct : cfg.riskPct,
+              maxLev: isLiveMode ? liveCfg.maxLeverage : cfg.maxLeverage,
+              takerFee: effCtxMeta?.takerFee ?? cfg.takerFee,
+              makerFee: effCtxMeta?.makerFee ?? cfg.makerFee,
               slip: cfg.slippage,
-              minLiqSafetyPct: isLiveAuto ? liveCfg.minLiqSafetyPct : cfg.minLiqSafetyPct,
-              minVolumeUsdt: isLiveAuto ? liveCfg.minVolumeUsdt : cfg.minVolumeUsdt,
-              maxSpreadBps: isLiveAuto ? liveCfg.maxSpreadBps : cfg.maxSpreadBps,
+              minLiqSafetyPct: isLiveMode ? liveCfg.minLiqSafetyPct : cfg.minLiqSafetyPct,
+              minVolumeUsdt: isLiveMode ? liveCfg.minVolumeUsdt : cfg.minVolumeUsdt,
+              maxSpreadBps: isLiveMode ? liveCfg.maxSpreadBps : cfg.maxSpreadBps,
               tpPcts: cfg.tpPcts,
               limitExpireBars: cfg.limitExpireBars,
               cancelChasedAtr: cfg.cancelChasedAtr,
@@ -1038,8 +1154,8 @@ export class BackgroundTradingEngine {
               btcContext: sym === 'BTCUSDT' ? null : btcContext,
               microCandles,
               vol24h: tInfo?.vol,
-              minVolumeUsdt: cfg.minVolumeUsdt,
-              maxSpreadBps: cfg.maxSpreadBps,
+              minVolumeUsdt: isLiveMode ? liveCfg.minVolumeUsdt : cfg.minVolumeUsdt,
+              maxSpreadBps: isLiveMode ? liveCfg.maxSpreadBps : cfg.maxSpreadBps,
               now: nowMs,
             });
             evaluatedCount++;
@@ -1058,12 +1174,13 @@ export class BackgroundTradingEngine {
               candidates.push({
                 symbol: sym,
                 evaluation: R,
-                meta: meta[sym],
+                meta: effCtxMeta,
                 markPrice: pInfo?.mark ?? livePx,
                 feedTs: Date.now(),
-                priceSource: 'binance:futures',
+                priceSource: activeLiveConn ? `${activeLiveConn.exchange}:${activeLiveConn.marketType}` : 'binance:futures',
                 vol24h: tInfo?.vol,
                 spreadBps: book?.spreadBps,
+                book,
                 trigMs,
                 priorityScore: computeCandidatePriority(R, sym, adaptiveProfile),
               });
@@ -1107,13 +1224,112 @@ export class BackgroundTradingEngine {
         const ranked = rankAutoTradeCandidates(candidates);
         this.status.activeSignalsCount = ranked.length;
 
+        // Persist canonical server signals 24/7 for BOTH MANUAL and AUTO users + emit Web Push once per signal
+        if (ranked.length > 0 && !leaseLost) {
+          const existingSigs = await repo.getSignals(cfg.userId, 200).catch(() => []);
+          const existingIds = new Set(existingSigs.map((s: any) => String(s?.id || '')));
+          const newSignalsToPersist: any[] = [];
+          const equityForPlan = isLiveMode ? liveEquityUsdt : wallet.balanceUsdt;
+          const riskForPlan = isLiveMode ? liveCfg.riskPct : cfg.riskPct;
+          const exLabel = activeLiveConn ? activeLiveConn.exchange : 'binance';
+          const mktLabel = activeLiveConn ? activeLiveConn.marketType : 'futures';
+
+          for (const cand of ranked.slice(0, 12)) {
+            const R = cand.evaluation;
+            const modeTag = isLiveMode ? 'LIVE' : 'PAPER';
+            const sigId = `${cand.symbol}-${R.t}-${cfg.mode}-${isLiveMode ? 'live' : 'paper'}`;
+            if (existingIds.has(sigId)) continue;
+
+            const tr = newTrade(R.plan!, {
+              id: sigId,
+              sym: cand.symbol,
+              t: R.t,
+              tier: R.tier,
+              score: R.score,
+              tfMs: cand.trigMs,
+              meta: {
+                modeTag,
+                exchange: exLabel,
+                marketType: mktLabel,
+                serverGenerated: true,
+                slippageBps: R.plan?.slippageBps,
+              },
+            });
+
+            const posReasons = (R.parts || [])
+              .filter((p) => p.raw * R.dir > 0.15)
+              .map((p) => p.detail);
+            const oppReasons = (R.parts || [])
+              .filter((p) => p.raw * R.dir < -0.15)
+              .map((p) => p.detail);
+
+            const persistedSig = {
+              ...tr,
+              headline: headline(R, cand.symbol),
+              grade: R.grade,
+              aligned: R.aligned,
+              mode: cfg.mode,
+              strategyMode: cfg.mode,
+              earlyEntry: R.earlyEntry || null,
+              tfs,
+              price0: R.price,
+              atr: R.atr,
+              riskATR: R.plan?.riskATR ?? 0,
+              rr: (R.plan?.tps || []).map((x) => x.r) as [number, number, number],
+              zone: R.plan?.zone ?? null,
+              stopRef: R.plan?.stopRef ?? 'Swing',
+              checks: R.plan?.checks || [],
+              warnings: R.plan?.warnings || R.warns || [],
+              size: R.plan?.size,
+              confirmBits: R.plan?.confirmBits || [],
+              reasons: posReasons,
+              against: oppReasons,
+              gates: R.gates,
+              regime: R.regime?.type || 'range',
+              tick: cand.meta?.tick || 0,
+              equity: equityForPlan,
+              riskPct: riskForPlan,
+              hasDeriv: Boolean(R.deriv),
+              modeTag,
+              exchange: exLabel,
+              marketType: mktLabel,
+              serverGenerated: true,
+            };
+            newSignalsToPersist.push(persistedSig);
+
+            if (
+              !this.notifiedSignalIds.has(sigId) &&
+              (R.tier === 'STRONG' || R.tier === 'GOOD') &&
+              cfg.notifyPrefs?.push !== false
+            ) {
+              this.notifiedSignalIds.add(sigId);
+              if (this.notifiedSignalIds.size > 1500) {
+                const first = this.notifiedSignalIds.values().next().value;
+                if (first) this.notifiedSignalIds.delete(first);
+              }
+              await emitAlert({
+                userId: cfg.userId,
+                eventType: 'SIGNAL_NEW',
+                severity: R.tier === 'STRONG' ? 'success' : 'info',
+                symbol: cand.symbol,
+                title: `إشارة ${R.tier === 'STRONG' ? 'قوية' : 'جيدة'} — ${cand.symbol} (${R.dir > 0 ? 'LONG' : 'SHORT'})`,
+                body: `الدرجة ${R.score}/100 · ${modeTag} (${exLabel.toUpperCase()}) · دخول ${R.plan?.entry ?? R.price} · R:R ${(R.plan?.rr1 || 1).toFixed(2)}`,
+              }).catch(() => undefined);
+            }
+          }
+
+          if (newSignalsToPersist.length > 0) {
+            await repo.upsertSignals(cfg.userId, newSignalsToPersist).catch(() => undefined);
+          }
+        }
+
         await repo.appendEngineLog({
           userId: cfg.userId,
           level: 'INFO',
           category: 'SCAN',
           symbol: null,
           message: `اكتمل مسح ${evaluatedCount} عملة (${cfg.mode} · ${tfs.trigger}): ${ranked.length} إشارات مؤهلة · ${
-            isLiveAuto ? 'LIVE AUTO' : isPaperAuto ? 'PAPER AUTO' : 'وضع MANUAL'
+            isLiveAuto ? 'LIVE AUTO' : isLiveMode ? 'LIVE RADAR (MANUAL)' : isPaperAuto ? 'PAPER AUTO' : 'PAPER RADAR (MANUAL)'
           }`,
           details: { topSymbols: ranked.slice(0, 4).map((c) => `${c.symbol}:${c.evaluation.score}`) },
         });
@@ -1135,6 +1351,8 @@ export class BackgroundTradingEngine {
                 (activeLiveConn ? `${activeLiveConn.exchange}:${activeLiveConn.marketType}` : 'binance:futures'),
               vol24h: cand.vol24h,
               spreadBps: cand.spreadBps,
+              book: cand.book,
+              atrPct: cand.evaluation.atrp,
               adaptiveRiskMultiplier: adaptiveProfile.riskMultiplier,
               clientOrderId: `cx_auto_${cand.symbol}_${cand.evaluation.t}`,
               trigMs: cand.trigMs,
@@ -1174,6 +1392,7 @@ export class BackgroundTradingEngine {
               lastFundingTs: Date.now(),
               vol24h: cand.vol24h,
               spreadBps: cand.spreadBps,
+              book: cand.book,
               btcContext: cand.symbol === 'BTCUSDT' ? null : btcContext,
               expireBars: cand.evaluation.plan?.expireBars,
               triggerMs: cand.trigMs,

@@ -455,27 +455,54 @@ export default function LiveTradingPanel({
           </div>
 
           {snapshot ? (
-            <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
-              <div className="tile">
-                <div className="l">Total Balance</div>
-                <div className="v cy">${snapshot.totalBalanceUsdt.toFixed(2)}</div>
-              </div>
-              <div className="tile">
-                <div className="l">Available Balance</div>
-                <div className="v pos">${snapshot.availableBalanceUsdt.toFixed(2)}</div>
-              </div>
-              <div className="tile">
-                <div className="l">Margin Used</div>
-                <div className="v">${snapshot.marginUsedUsdt.toFixed(2)}</div>
-              </div>
-              <div className="tile">
-                <div className="l">Unrealized PnL</div>
-                <div className={`v ${clsPnL(snapshot.unrealizedPnlUsdt)}`}>
-                  {snapshot.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                  ${snapshot.unrealizedPnlUsdt.toFixed(2)}
+            <>
+              <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
+                <div className="tile">
+                  <div className="l">Total Balance</div>
+                  <div className="v cy">${snapshot.totalBalanceUsdt.toFixed(2)}</div>
+                </div>
+                <div className="tile">
+                  <div className="l">Available Balance</div>
+                  <div className="v pos">${snapshot.availableBalanceUsdt.toFixed(2)}</div>
+                </div>
+                <div className="tile">
+                  <div className="l">Margin Used</div>
+                  <div className="v">${snapshot.marginUsedUsdt.toFixed(2)}</div>
+                </div>
+                <div className="tile">
+                  <div className="l">Unrealized PnL</div>
+                  <div className={`v ${clsPnL(snapshot.unrealizedPnlUsdt)}`}>
+                    {snapshot.unrealizedPnlUsdt >= 0 ? '+' : ''}
+                    ${snapshot.unrealizedPnlUsdt.toFixed(2)}
+                  </div>
                 </div>
               </div>
-            </div>
+              {(() => {
+                const liveNet = closedLivePositions.reduce((s, p) => s + Number(p.realizedPnlUsdt || 0), 0);
+                const liveWins = closedLivePositions.filter((p) => Number(p.realizedPnlUsdt || 0) > 0).length;
+                const liveWr = closedLivePositions.length ? (100 * liveWins) / closedLivePositions.length : 0;
+                return (
+                  <div className="row wrap hint num" style={{ gap: 10, fontSize: 11.5, marginBottom: 4 }}>
+                    <span>
+                      Market Spec:{' '}
+                      <b className="cy">
+                        {snapshot.exchange.toUpperCase()} {snapshot.marketType.toUpperCase()}
+                      </b>{' '}
+                      {snapshot.marketType === 'spot' ? '(Spot 1x Long-Only)' : '(Tiered Leverage Brackets)'}
+                    </span>
+                    <span>
+                      Closed Live Trades: <b>{closedLivePositions.length}</b> ({liveWr.toFixed(0)}% Win)
+                    </span>
+                    <span>
+                      Realized Live PnL:{' '}
+                      <b className={clsPnL(liveNet)}>
+                        {liveNet >= 0 ? '+' : ''}${liveNet.toFixed(2)}
+                      </b>
+                    </span>
+                  </div>
+                );
+              })()}
+            </>
           ) : (
             <div className="empty" style={{ padding: 10 }}>
               No live exchange balance synced yet — connect Binance or MEXC under Connected Exchanges.

@@ -215,11 +215,27 @@ export default function CipherXApp() {
         if (Array.isArray(json.positions)) setLivePositions(json.positions);
         if (Array.isArray(json.orders)) setLiveOrders(json.orders);
         if (json.preFlight) setLivePreFlight(json.preFlight);
+
+        const conns = Array.isArray(json.connections) ? json.connections : [];
+        const conn = conns.find((c: ExchangeConnectionPublic) => c.id === json.liveSettings?.activeConnectionId) || null;
+        engine.setLiveContext({
+          tradingMode: json.liveSettings?.tradingMode === 'LIVE' ? 'LIVE' : 'PAPER',
+          exchange: conn?.exchange || 'binance',
+          marketType: conn?.marketType || 'futures',
+          isTestnet: Boolean(conn?.isTestnet),
+          connectionId: json.liveSettings?.activeConnectionId || null,
+          equityUsdt: json.snapshot?.totalBalanceUsdt,
+          maxLeverage: json.liveSettings?.maxLeverage,
+          riskPct: json.liveSettings?.riskPct,
+          minLiqSafetyPct: json.liveSettings?.minLiqSafetyPct,
+          maxSpreadBps: json.liveSettings?.maxSpreadBps,
+          allowedSymbols: json.liveSettings?.allowedSymbols || [],
+        });
       }
     } catch {
       // Transient fetch failure
     }
-  }, []);
+  }, [engine]);
 
   const refreshServerState = useCallback(async () => {
     try {
@@ -261,13 +277,28 @@ export default function CipherXApp() {
         }
         if (lJson.liveSettings) {
           setLiveSettings(lJson.liveSettings);
-          engine.setTradingMode(lJson.liveSettings.tradingMode === 'LIVE' ? 'LIVE' : 'PAPER');
         }
         if (Array.isArray(lJson.connections)) setConnections(lJson.connections);
         setLiveSnapshot(lJson.snapshot ?? null);
         if (Array.isArray(lJson.positions)) setLivePositions(lJson.positions);
         if (Array.isArray(lJson.orders)) setLiveOrders(lJson.orders);
         if (lJson.preFlight) setLivePreFlight(lJson.preFlight);
+
+        const conns = Array.isArray(lJson.connections) ? lJson.connections : [];
+        const conn = conns.find((c: ExchangeConnectionPublic) => c.id === lJson.liveSettings?.activeConnectionId) || null;
+        engine.setLiveContext({
+          tradingMode: lJson.liveSettings?.tradingMode === 'LIVE' ? 'LIVE' : 'PAPER',
+          exchange: conn?.exchange || 'binance',
+          marketType: conn?.marketType || 'futures',
+          isTestnet: Boolean(conn?.isTestnet),
+          connectionId: lJson.liveSettings?.activeConnectionId || null,
+          equityUsdt: lJson.snapshot?.totalBalanceUsdt,
+          maxLeverage: lJson.liveSettings?.maxLeverage,
+          riskPct: lJson.liveSettings?.riskPct,
+          minLiqSafetyPct: lJson.liveSettings?.minLiqSafetyPct,
+          maxSpreadBps: lJson.liveSettings?.maxSpreadBps,
+          allowedSymbols: lJson.liveSettings?.allowedSymbols || [],
+        });
       } else {
         setAccessLoaded(true);
       }
@@ -281,6 +312,7 @@ export default function CipherXApp() {
         }
       }
 
+      const serverIsLive = lJson?.liveSettings?.tradingMode === 'LIVE';
       if (pJson.ok) {
         setWallet(pJson.wallet);
         setTrades(pJson.trades || []);
@@ -291,7 +323,10 @@ export default function CipherXApp() {
         if (pJson.workerState) setWorkerState(pJson.workerState);
         if (Array.isArray(pJson.engineLogs)) setEngineLogs(pJson.engineLogs);
         if (!initialServerSyncRef.current) {
-          engine.applyServerBotSettings(pJson.settings, pJson.wallet?.balanceUsdt);
+          engine.applyServerBotSettings(
+            pJson.settings,
+            serverIsLive ? lJson?.snapshot?.totalBalanceUsdt : pJson.wallet?.balanceUsdt
+          );
         } else if (pJson.settings) {
           const cur = engine.getSettings();
           const syncPatch: Partial<BotSettings> = {};
@@ -304,6 +339,12 @@ export default function CipherXApp() {
             JSON.stringify(pJson.settings.earlyWeights) !== JSON.stringify(cur.earlyWeights)
           ) {
             syncPatch.earlyWeights = pJson.settings.earlyWeights;
+          }
+          if (
+            pJson.settings.classicWeights &&
+            JSON.stringify(pJson.settings.classicWeights) !== JSON.stringify(cur.classicWeights)
+          ) {
+            syncPatch.classicWeights = pJson.settings.classicWeights;
           }
           if (Object.keys(syncPatch).length > 0) {
             engine.applyServerBotSettings(syncPatch);
@@ -973,6 +1014,9 @@ export default function CipherXApp() {
                 openPositions={trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING')}
                 tradingMode={activeTradingMode}
                 liveSnapshot={liveSnapshot}
+                livePositions={livePositions}
+                liveSettings={liveSettings}
+                activeConnection={activeConn}
                 restCls={restCls}
                 wsCls={wsCls}
                 workerState={workerState}
@@ -1002,6 +1046,8 @@ export default function CipherXApp() {
                 openPositions={trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING')}
                 tradingMode={activeTradingMode}
                 liveSnapshot={liveSnapshot}
+                livePositions={livePositions}
+                activeConnection={activeConn}
                 onOpenWallet={() => navigateTab('wallet')}
                 onExecutePaper={handleExecutePaper}
                 onExecuteLive={handleExecuteLive}
@@ -1037,6 +1083,9 @@ export default function CipherXApp() {
             {page === 'perf' && (
               <PerformanceTab
                 engine={engine}
+                tradingMode={activeTradingMode}
+                livePositions={livePositions}
+                liveSnapshot={liveSnapshot}
                 onToast={(m, k) => addToast(m, k)}
                 onWeightsUpdated={refreshServerState}
               />
@@ -1048,6 +1097,8 @@ export default function CipherXApp() {
                 botSettings={botSettings}
                 access={access}
                 tradingMode={activeTradingMode}
+                liveSnapshot={liveSnapshot}
+                activeConnection={activeConn}
                 onOpenWallet={() => navigateTab('wallet')}
                 pushSubscribed={pushSubscribed}
                 onPushChange={setPushSubscribed}

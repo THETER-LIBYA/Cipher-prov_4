@@ -4,6 +4,7 @@ import type {
   ExchangeId,
   ExchangeMarketType,
   ExchangePermissions,
+  LeverageBracket,
   LiveAssetBalance,
   SymbolMeta,
 } from '../../shared/cx-engine/types';
@@ -24,6 +25,73 @@ export interface ExchangeSymbolRules {
   minNotional: number;
   contractSize: number; // 1 for Binance & Spot; contract val (e.g. 0.0001 BTC) for MEXC Futures
   maxLeverage: number;
+  leverageBrackets?: LeverageBracket[];
+  takerFee?: number;
+  makerFee?: number;
+  marketType?: ExchangeMarketType;
+}
+
+const MAJOR_HIGH_LEV_BASES = new Set(['BTC', 'ETH']);
+const LARGE_ALT_LEV_BASES = new Set([
+  'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'SUI', 'TON', 'DOT', 'LTC', 'BCH', 'TRX', 'NEAR', 'APT', 'ARB', 'OP',
+]);
+
+export function buildDefaultExchangeBrackets(params: {
+  symbol: string;
+  marketType: ExchangeMarketType;
+  exchangeMaxLev?: number;
+  baseMmr?: number;
+}): { maxLeverage: number; leverageBrackets: LeverageBracket[] } {
+  const { symbol, marketType } = params;
+  if (marketType === 'spot') {
+    return {
+      maxLeverage: 1,
+      leverageBrackets: [{ notionalFloor: 0, notionalCap: 100_000_000, initialLeverage: 1, maintMarginRatio: 0 }],
+    };
+  }
+
+  const sym = String(symbol || '').toUpperCase().replace(/_/g, '');
+  const base = sym.replace(/(USDT|USDC|USD)$/, '');
+  let topLev = Number(params.exchangeMaxLev || 0);
+  if (!(topLev > 0)) {
+    if (base === 'BTC') topLev = 125;
+    else if (base === 'ETH') topLev = 100;
+    else if (LARGE_ALT_LEV_BASES.has(base)) topLev = 50;
+    else topLev = 25;
+  }
+  topLev = Math.max(1, Math.min(200, Math.round(topLev)));
+
+  const mmr0 = Math.max(
+    0.004,
+    Math.min(0.025, Number(params.baseMmr || (MAJOR_HIGH_LEV_BASES.has(base) ? 0.004 : topLev >= 50 ? 0.005 : 0.01)))
+  );
+
+  const leverageBrackets: LeverageBracket[] =
+    topLev >= 100
+      ? [
+          { notionalFloor: 0, notionalCap: 50_000, initialLeverage: topLev, maintMarginRatio: mmr0 },
+          { notionalFloor: 50_000, notionalCap: 250_000, initialLeverage: Math.min(topLev, 75), maintMarginRatio: Math.max(mmr0, 0.005) },
+          { notionalFloor: 250_000, notionalCap: 1_000_000, initialLeverage: 50, maintMarginRatio: 0.01 },
+          { notionalFloor: 1_000_000, notionalCap: 5_000_000, initialLeverage: 25, maintMarginRatio: 0.025 },
+          { notionalFloor: 5_000_000, notionalCap: 20_000_000, initialLeverage: 10, maintMarginRatio: 0.05 },
+          { notionalFloor: 20_000_000, notionalCap: 100_000_000, initialLeverage: 5, maintMarginRatio: 0.1 },
+        ]
+      : topLev >= 50
+        ? [
+            { notionalFloor: 0, notionalCap: 25_000, initialLeverage: topLev, maintMarginRatio: mmr0 },
+            { notionalFloor: 25_000, notionalCap: 150_000, initialLeverage: Math.min(topLev, 35), maintMarginRatio: Math.max(mmr0, 0.0065) },
+            { notionalFloor: 150_000, notionalCap: 500_000, initialLeverage: 20, maintMarginRatio: 0.0125 },
+            { notionalFloor: 500_000, notionalCap: 2_500_000, initialLeverage: 10, maintMarginRatio: 0.025 },
+            { notionalFloor: 2_500_000, notionalCap: 15_000_000, initialLeverage: 5, maintMarginRatio: 0.05 },
+          ]
+        : [
+            { notionalFloor: 0, notionalCap: 20_000, initialLeverage: topLev, maintMarginRatio: mmr0 },
+            { notionalFloor: 20_000, notionalCap: 100_000, initialLeverage: Math.max(1, Math.min(topLev, 15)), maintMarginRatio: Math.max(mmr0, 0.015) },
+            { notionalFloor: 100_000, notionalCap: 500_000, initialLeverage: Math.max(1, Math.min(topLev, 10)), maintMarginRatio: 0.025 },
+            { notionalFloor: 500_000, notionalCap: 2_500_000, initialLeverage: Math.max(1, Math.min(topLev, 5)), maintMarginRatio: 0.05 },
+          ];
+
+  return { maxLeverage: topLev, leverageBrackets };
 }
 
 export interface ExchangeTestResult {

@@ -3,7 +3,7 @@
    ============================================================ */
 import { buildBtcContext, DEFAULTS, prepare } from './analyzer';
 import { isN } from './indicators';
-import { evaluate } from './planner';
+import { estimateExecutionSlippageBps, evaluate } from './planner';
 import { detectMomentumReversalSignal } from './smart-tp';
 import type {
   Candle,
@@ -98,6 +98,7 @@ export function step(
     fundingRate?: number;
     fundingIntervalMs?: number;
     fundingRates?: { t: number; r: number }[];
+    trailingStopEnabled?: boolean;
     smartProfitShield?: boolean;
     smartTakeProfitEnabled?: boolean;
     smartTakeProfitMinR?: number;
@@ -208,7 +209,8 @@ export function step(
     return tr;
   }
 
-  // Baseline: TP1 moves stop to Net Break-Even ONLY; TP2 moves stop to TP1.
+  // Baseline: when trailingStopEnabled !== false, TP1 moves stop to Net Break-Even ONLY; TP2 moves stop to TP1.
+  const useTrailing = opt?.trailingStopEnabled !== false;
   let nextStopCur = stopEnteringBar;
   for (let k = 0; k < tr.tps.length; k++) {
     const t = tr.tps[k];
@@ -218,11 +220,11 @@ export function step(
       const part = Math.min(tr.remaining, t.pct / 100);
       tr.realized += part * rOf(tr, t.p);
       tr.remaining -= part;
-      if (k === 0) {
+      if (useTrailing && k === 0) {
         const beStop = tr.entry + tr.dir * (tr.feeR + tr.fundingR) * tr.risk;
         nextStopCur = long ? Math.max(nextStopCur, beStop) : Math.min(nextStopCur, beStop);
       }
-      if (k === 1 && tr.tps[0]) {
+      if (useTrailing && k === 1 && tr.tps[0]) {
         nextStopCur = long
           ? Math.max(nextStopCur, tr.tps[0].p)
           : Math.min(nextStopCur, tr.tps[0].p);
@@ -676,6 +678,7 @@ export async function runBacktest(
         step(active, bar, {
           fundingRate: defaultFunding,
           fundingRates: opt?.fundingRates,
+          trailingStopEnabled: cfgx.trailingStopEnabled !== false,
           smartProfitShield: useSmartShield,
           smartTakeProfitEnabled: useSmartTp,
           smartTakeProfitMinR: smartTpMinR,
@@ -685,11 +688,16 @@ export async function runBacktest(
           meanBarVol,
         });
         if (active.status === 'CLOSED' || active.status === 'CANCELLED') {
+          const isWin = active.status === 'CLOSED' && (active.R ?? 0) > 0.25;
           if (active.status === 'CLOSED') {
             rangeTrades.push(active);
             settledDeltaR = active.R ?? 0;
           }
-          cool = i + cfgx.cooldownBars;
+          const cd =
+            cfgx.allowReentry && isWin
+              ? Math.min(cfgx.cooldownBars, cfgx.reentryCooldownBars ?? 4)
+              : cfgx.cooldownBars;
+          cool = i + cd;
           active = null;
         }
       }
@@ -706,7 +714,14 @@ export async function runBacktest(
           let actualEntry = R.plan.entry!;
 
           if (R.plan.type === 'MARKET') {
-            actualEntry = long ? nextOpen * (1 + slip) : nextOpen * (1 - slip);
+            const dynSlip =
+              estimateExecutionSlippageBps({
+                side: R.plan.dir!,
+                price: nextOpen,
+                atrPct: T.atrp[i],
+                baseSlipBps: slip * 10_000,
+              }) / 10_000;
+            actualEntry = long ? nextOpen * (1 + dynSlip) : nextOpen * (1 - dynSlip);
             if (long ? actualEntry <= R.plan.stop! : actualEntry >= R.plan.stop!) {
               // skip invalid gap past stop
             } else {

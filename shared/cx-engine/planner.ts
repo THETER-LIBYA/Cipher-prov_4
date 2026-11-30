@@ -8,19 +8,130 @@ import type {
   BtcContext,
   Candle,
   DerivData,
+  ExchangeMarketType,
+  LeverageBracket,
   OrderBookAnalysis,
   PositionSizeResult,
   SignalEvaluation,
   TradePlan,
 } from './types';
 
-export function calcMaintenanceMarginRate(notional: number, fallbackMmr = 0.005): number {
+export function calcMaintenanceMarginRate(
+  notional: number,
+  fallbackMmr = 0.005,
+  brackets?: LeverageBracket[]
+): number {
+  if (brackets && brackets.length > 0) {
+    const absNotional = Math.max(0, isN(notional) ? notional : 0);
+    const matched =
+      brackets.find((b) => absNotional >= b.notionalFloor && absNotional <= b.notionalCap) ||
+      brackets[brackets.length - 1];
+    if (matched && isN(matched.maintMarginRatio) && matched.maintMarginRatio > 0) {
+      return Math.max(matched.maintMarginRatio, 0.001);
+    }
+  }
   if (!isN(notional) || notional <= 0) return fallbackMmr;
   if (notional <= 50_000) return Math.max(0.004, fallbackMmr);
   if (notional <= 250_000) return Math.max(0.005, fallbackMmr);
   if (notional <= 1_000_000) return 0.01;
   if (notional <= 5_000_000) return 0.025;
   return 0.05;
+}
+
+export function resolveSymbolMaxLeverage(params: {
+  notional: number;
+  symbolMaxLev?: number;
+  userMaxLev?: number;
+  brackets?: LeverageBracket[];
+  marketType?: ExchangeMarketType;
+}): { effectiveMaxLev: number; exchangeMaxLev: number; bracketMaxLev: number } {
+  if (params.marketType === 'spot') {
+    return { effectiveMaxLev: 1, exchangeMaxLev: 1, bracketMaxLev: 1 };
+  }
+  const topBracketLev = params.brackets?.[0]?.initialLeverage;
+  const exchangeMaxLev = Math.max(1, Math.floor(params.symbolMaxLev || topBracketLev || 125));
+  let bracketMaxLev = exchangeMaxLev;
+  if (params.brackets && params.brackets.length > 0) {
+    const absNotional = Math.max(0, isN(params.notional) ? params.notional : 0);
+    const matched =
+      params.brackets.find((b) => absNotional >= b.notionalFloor && absNotional <= b.notionalCap) ||
+      params.brackets[params.brackets.length - 1];
+    if (matched && matched.initialLeverage >= 1) {
+      bracketMaxLev = Math.max(1, Math.floor(matched.initialLeverage));
+    }
+  }
+  const userCap = Math.max(1, Math.floor(params.userMaxLev || 20));
+  const effectiveMaxLev = Math.max(1, Math.min(userCap, exchangeMaxLev, bracketMaxLev));
+  return { effectiveMaxLev, exchangeMaxLev, bracketMaxLev };
+}
+
+export function estimateExecutionSlippageBps(params: {
+  side: 'LONG' | 'SHORT' | number;
+  notionalUsd?: number;
+  notionalUsdt?: number;
+  price?: number;
+  book?: OrderBookAnalysis | null;
+  spreadBps?: number;
+  atrPct?: number;
+  baseSlipBps?: number;
+  orderType?: 'MARKET' | 'LIMIT';
+}): number {
+  if (params.orderType === 'LIMIT') {
+    return 0;
+  }
+  const baseBps = Math.max(0.5, params.baseSlipBps ?? 2);
+  const book = params.book;
+  const isLong = params.side === 'LONG' || params.side === 1 || (typeof params.side === 'number' && params.side > 0);
+  let spreadComponent = 0;
+  let depthImpactBps = 0;
+
+  const rawSpreadBps =
+    book && isN(book.spreadBps) && book.spreadBps > 0
+      ? book.spreadBps
+      : isN(params.spreadBps) && params.spreadBps! > 0
+        ? params.spreadBps!
+        : 0;
+  if (rawSpreadBps > 0) {
+    spreadComponent = rawSpreadBps * 0.5;
+  }
+
+  const notional = params.notionalUsd ?? params.notionalUsdt ?? 0;
+  const mid = book?.mid && book.mid > 0 ? book.mid : (params.price || 0);
+  if (book && notional > 0 && mid > 0) {
+    const levels = isLong ? book.asks : book.bids;
+    if (levels && levels.length > 0) {
+      let remaining = notional;
+      let filledUsd = 0;
+      let weightedSum = 0;
+      for (const [px, qty] of levels) {
+        if (!(px > 0) || !(qty > 0)) continue;
+        const lvlUsd = px * qty;
+        const takeUsd = Math.min(remaining, lvlUsd);
+        filledUsd += takeUsd;
+        weightedSum += takeUsd * px;
+        remaining -= takeUsd;
+        if (remaining <= 0) break;
+      }
+      if (filledUsd > 0) {
+        const vwap = weightedSum / filledUsd;
+        const impact = (Math.abs(vwap - mid) / mid) * 10_000;
+        depthImpactBps += impact;
+      }
+      if (remaining > 0) {
+        // Order exceeds visible orderbook depth -> conservative illiquidity impact penalty
+        const unFilledRatio = remaining / notional;
+        depthImpactBps += Math.min(40, 6 + unFilledRatio * 24);
+      }
+    }
+  }
+
+  const volBps =
+    params.atrPct && isN(params.atrPct) && params.atrPct > 1.2
+      ? Math.min(15, (params.atrPct - 1.2) * 1.6)
+      : 0;
+
+  const total = Math.max(baseBps, spreadComponent + depthImpactBps + volBps);
+  return +clamp(total, 1, 60).toFixed(2);
 }
 
 export function calcLiquidationPrice(params: {
@@ -89,6 +200,9 @@ export function sizePosition(p: {
   minQty?: number;
   minNotional?: number;
   long: boolean;
+  marketType?: ExchangeMarketType;
+  symbolMaxLev?: number;
+  leverageBrackets?: LeverageBracket[];
 }): PositionSizeResult {
   const {
     entry,
@@ -103,6 +217,9 @@ export function sizePosition(p: {
     minQty = 0,
     minNotional = 5,
     long,
+    marketType,
+    symbolMaxLev,
+    leverageBrackets,
   } = p;
 
   const dist = Math.abs(entry - stop);
@@ -123,6 +240,8 @@ export function sizePosition(p: {
     maintenanceMarginUsd: 0,
     safetyBufferPct: 0,
     safetyOk: false,
+    exchangeMaxLev: marketType === 'spot' ? 1 : symbolMaxLev,
+    bracketMaxLev: marketType === 'spot' ? 1 : symbolMaxLev,
   };
 
   if (!(dist > 0) || !(equity > 0) || !(entry > 0)) {
@@ -133,19 +252,80 @@ export function sizePosition(p: {
   const riskUsd = (equity * riskPct) / 100;
   let qty = riskUsd / dist;
 
-  // Iteratively refine safeMax using tiered MMR on estimated notional
+  if (marketType === 'spot') {
+    let limited = false;
+    if (qty * entry > equity) {
+      qty = equity / entry;
+      limited = true;
+    }
+    if (step > 0) {
+      const d = Math.max(0, Math.round(-Math.log10(step)));
+      qty = +(Math.floor(qty / step + 1e-9) * step).toFixed(d);
+    }
+    const notional = qty * entry;
+    out.qty = qty;
+    out.notional = notional;
+    out.lev = 1;
+    out.safeMax = 1;
+    out.exchangeMaxLev = 1;
+    out.bracketMaxLev = 1;
+    out.riskUsd = riskUsd;
+    out.effRiskUsd = qty * dist;
+    out.effRiskPct = (100 * qty * dist) / equity;
+    out.margin = notional;
+    out.limited = limited;
+    out.liq = 0;
+    out.mmr = 0;
+    out.maintenanceMarginUsd = 0;
+    out.safetyBufferPct = 100;
+    out.safetyOk = long && stop > 0 && stop < entry;
+    if (!long) {
+      out.note = 'سوق Spot لا يدعم البيع على المكشوف بالرافعة';
+      return out;
+    }
+    if (minQty > 0 && qty < minQty) {
+      out.note = `الكمية ${qty} أقل من الحد الأدنى ${minQty} — ارفع رأس المال أو نسبة المخاطرة`;
+      return out;
+    }
+    if (minNotional > 0 && notional < minNotional) {
+      out.note = `قيمة الصفقة ${notional.toFixed(2)}$ أقل من الحد الأدنى ${minNotional}$`;
+      return out;
+    }
+    out.ok = qty > 0 && out.safetyOk;
+    if (limited && out.ok) {
+      out.note = `تداول فوري Spot (1x): تم تحجيم المركز حسب الرصيد المتاح (المخاطرة ${out.effRiskPct.toFixed(2)}%)`;
+    }
+    return out;
+  }
+
+  // Iteratively refine safeMax, tiered MMR & exchange notional bracket max leverage
   const safetyMultiplier = 1 / Math.max(0.2, 1 - minSafetyPct / 100);
   const effectiveMult = Math.max(1.5, safetyMultiplier);
-  let tierMmr = calcMaintenanceMarginRate(qty * entry, mmr);
+  let tierMmr = calcMaintenanceMarginRate(qty * entry, mmr, leverageBrackets);
   let safeMax = Math.max(1, Math.floor(1 / ((effectiveMult * dist) / entry + tierMmr + takerFee)));
-  for (let pass = 0; pass < 2; pass++) {
-    const capLev = Math.min(maxLev || 20, safeMax);
+  let resolvedLev = resolveSymbolMaxLeverage({
+    notional: qty * entry,
+    symbolMaxLev,
+    userMaxLev: maxLev || 20,
+    brackets: leverageBrackets,
+    marketType,
+  });
+
+  for (let pass = 0; pass < 3; pass++) {
+    const capLev = Math.min(resolvedLev.effectiveMaxLev, safeMax);
     const estNotional = Math.min(qty * entry, equity * capLev);
-    tierMmr = calcMaintenanceMarginRate(estNotional, mmr);
+    tierMmr = calcMaintenanceMarginRate(estNotional, mmr, leverageBrackets);
+    resolvedLev = resolveSymbolMaxLeverage({
+      notional: estNotional,
+      symbolMaxLev,
+      userMaxLev: maxLev || 20,
+      brackets: leverageBrackets,
+      marketType,
+    });
     safeMax = Math.max(1, Math.floor(1 / ((effectiveMult * dist) / entry + tierMmr + takerFee)));
   }
 
-  const levCap = Math.min(maxLev || 20, safeMax);
+  const levCap = Math.min(resolvedLev.effectiveMaxLev, safeMax);
   // Target allocating at most ~12% of equity as initial margin per trade and avoid 1x (-99.45% liq) when safeMax allows >=2x
   const targetMargin = Math.max(1, equity * 0.12);
   const levNeeded = (qty * entry) / targetMargin;
@@ -163,7 +343,14 @@ export function sizePosition(p: {
   }
 
   const notional = qty * entry;
-  const effMmr = calcMaintenanceMarginRate(notional, mmr);
+  const finalLevInfo = resolveSymbolMaxLeverage({
+    notional,
+    symbolMaxLev,
+    userMaxLev: maxLev || 20,
+    brackets: leverageBrackets,
+    marketType,
+  });
+  const effMmr = calcMaintenanceMarginRate(notional, mmr, leverageBrackets);
   const liq = calcLiquidationPrice({ entry, lev, mmr: effMmr, long, takerFee });
   const safetyCheck = validateStopBeforeLiquidation({
     entry,
@@ -177,6 +364,8 @@ export function sizePosition(p: {
   out.notional = notional;
   out.lev = lev;
   out.safeMax = safeMax;
+  out.exchangeMaxLev = finalLevInfo.exchangeMaxLev;
+  out.bracketMaxLev = finalLevInfo.bracketMaxLev;
   out.riskUsd = riskUsd;
   out.effRiskUsd = qty * dist;
   out.effRiskPct = (100 * qty * dist) / equity;
@@ -201,7 +390,7 @@ export function sizePosition(p: {
     return out;
   }
   if (limited) {
-    out.note = `تم تقليص الحجم لأن الرافعة الآمنة القصوى ${levCap}x (المخاطرة الفعلية ${out.effRiskPct.toFixed(2)}%)`;
+    out.note = `تم تقليص الحجم لأن الرافعة الآمنة القصوى ${levCap}x (حد الرمز ${finalLevInfo.bracketMaxLev}x · المخاطرة الفعلية ${out.effRiskPct.toFixed(2)}%)`;
   }
   out.ok = qty > 0 && safetyCheck.safetyOk;
   return out;
@@ -388,13 +577,14 @@ export function buildPlan(
     }
   }
   const confirmed = confirmBits.length >= 1;
+  const cancelChasedAtr = cfg.cancelChasedAtr ?? 2.4;
   const ext = (dir * (price - T.ema21[i])) / atr;
   const inside = best.dist === 0;
   let touched = false;
   for (let b = Math.max(0, i - 2); b <= i; b++) {
     if (T.l[b] <= best.hi && T.h[b] >= best.lo) touched = true;
   }
-  const marketOk = (inside || (best.dist <= 0.5 && touched && confirmed)) && ext <= 2.4;
+  const marketOk = (inside || (best.dist <= 0.5 && touched && confirmed)) && ext <= cancelChasedAtr;
 
   let type: 'MARKET' | 'LIMIT';
   let entry: number;
@@ -491,19 +681,56 @@ export function buildPlan(
     }
   }
 
-  // Accurate bidirectional fees & slippage accounting
-  const feeIn = type === 'MARKET' ? cfg.takerFee : cfg.makerFee;
-  const slipIn = type === 'MARKET' ? cfg.slip : 0;
-  const feeOut = cfg.takerFee;
-  const slipOut = cfg.slip;
+  const adaptiveMult = cfg.adaptiveProfile
+    ? clamp(cfg.adaptiveProfile.riskMultiplier, 0.55, 1.05)
+    : 1;
+  const effRiskPct = +(cfg.riskPct * (type === 'MARKET' && !confirmed ? 0.5 : 1) * adaptiveMult).toFixed(3);
+
+  const effTakerFee = ctx.meta.takerFee ?? cfg.takerFee;
+  const effMakerFee = ctx.meta.makerFee ?? cfg.makerFee;
+
+  const size = sizePosition({
+    entry,
+    stop,
+    equity: cfg.equity,
+    riskPct: effRiskPct,
+    maxLev: cfg.maxLev,
+    mmr: cfg.mmr,
+    takerFee: effTakerFee,
+    minSafetyPct: cfg.minLiqSafetyPct ?? 25,
+    step: ctx.meta.step,
+    minQty: ctx.meta.minQty,
+    minNotional: ctx.meta.minNotional,
+    long,
+    marketType: ctx.meta.marketType,
+    symbolMaxLev: ctx.meta.maxLeverage,
+    leverageBrackets: ctx.meta.leverageBrackets,
+  });
+
+  // Dynamic execution slippage using orderbook depth, spread & volatility ATR% + symbol-specific fees
+  const slippageBps = estimateExecutionSlippageBps({
+    side: dir,
+    notionalUsd: size.notional > 0 ? size.notional : Math.min(cfg.equity * 2, ((cfg.equity * effRiskPct) / 100 / risk) * entry),
+    price: entry,
+    book: A.book,
+    atrPct: A.atrp,
+    baseSlipBps: (cfg.slip ?? 0.0002) * 10_000,
+  });
+  const dynSlip = slippageBps / 10_000;
+  const feeIn = type === 'MARKET' ? effTakerFee : effMakerFee;
+  const slipIn = type === 'MARKET' ? dynSlip : 0;
+  const feeOut = effTakerFee;
+  const slipOut = dynSlip;
   const feeR = (entry * (feeIn + slipIn + feeOut + slipOut)) / risk;
+  const estSlippageCostR = (entry * (slipIn + slipOut)) / risk;
   if (feeR > (cfg.maxFeeR || 0.3)) {
-    return fail(`الرسوم+الانزلاق تأكل ${feeR.toFixed(2)}R (الحد ${(cfg.maxFeeR || 0.3).toFixed(2)}R) — وقف ضيق جداً لهذا الإطار`);
+    return fail(`الرسوم+الانزلاق (${slippageBps.toFixed(1)}bps) تأكل ${feeR.toFixed(2)}R (الحد ${(cfg.maxFeeR || 0.3).toFixed(2)}R) — وقف ضيق جداً لهذا الإطار`);
   }
   if (tps[0].r - feeR < cfg.minRR1 * 0.85) {
-    return fail(`العائد الصافي إلى TP1 (${(tps[0].r - feeR).toFixed(2)}R) أقل من الحد بعد الرسوم`);
+    return fail(`العائد الصافي إلى TP1 (${(tps[0].r - feeR).toFixed(2)}R) أقل من الحد بعد الرسوم والانزلاق`);
   }
 
+  const limitExpireBars = cfg.limitExpireBars ?? 8;
   const zoneTxt = `[${f2(best.lo)} – ${f2(best.hi)}]`;
   const checks: { ok: boolean | null; label: string; detail: string }[] = [];
   const nowRisk = Math.abs(price - stop);
@@ -516,9 +743,9 @@ export function buildPlan(
       detail: `السعر الحالي ${f2(price)} ${inside ? 'داخل' : 'خرج للتو (' + best.dist.toFixed(2) + '×ATR) بعد لمس ورفض من'} ${zoneTxt} — التقاء ${best.nK} عوامل: ${best.labels.slice(0, 4).join(' + ')}`,
     });
     checks.push({
-      ok: ext <= 2.4,
+      ok: ext <= cancelChasedAtr,
       label: 'غير مُطارَد',
-      detail: `البعد عن EMA21 = ${ext.toFixed(2)}×ATR (الحد 2.4) — الدخول ليس بعد اندفاع`,
+      detail: `البعد عن EMA21 = ${ext.toFixed(2)}×ATR (الحد ${cancelChasedAtr}) — الدخول ليس بعد اندفاع`,
     });
     checks.push({
       ok: true,
@@ -528,7 +755,7 @@ export function buildPlan(
     checks.push({
       ok: tps[0].r >= 1,
       label: 'مساحة للهدف',
-      detail: `TP1 = ${tps[0].r.toFixed(2)}R (${tps[0].label}) · TP2 = ${tps[1].r.toFixed(2)}R · رسوم+انزلاق ≈ ${feeR.toFixed(2)}R`,
+      detail: `TP1 = ${tps[0].r.toFixed(2)}R (${tps[0].label}) · TP2 = ${tps[1].r.toFixed(2)}R · رسوم+انزلاق (${slippageBps.toFixed(1)}bps) ≈ ${feeR.toFixed(2)}R`,
     });
     checks.push({
       ok: confirmed,
@@ -551,7 +778,7 @@ export function buildPlan(
     checks.push({
       ok: false,
       label: 'السعر الحالي ليس سعر دخول مناسب',
-      detail: `السعر ${f2(price)} يبعد ${fillDist.toFixed(2)}×ATR عن منطقة القيمة ${zoneTxt}${ext > 2.4 ? ` وهو ممدد ${ext.toFixed(1)}×ATR عن EMA21` : ''} — الدخول الآن يجعل الوقف ${(nowRisk / atr).toFixed(2)}×ATR ويخفض TP1 إلى ${rNow.toFixed(2)}R مقابل ${tps[0].r.toFixed(2)}R من السعر المعلّق`,
+      detail: `السعر ${f2(price)} يبعد ${fillDist.toFixed(2)}×ATR عن منطقة القيمة ${zoneTxt}${ext > cancelChasedAtr ? ` وهو ممدد ${ext.toFixed(1)}×ATR عن EMA21` : ''} — الدخول الآن يجعل الوقف ${(nowRisk / atr).toFixed(2)}×ATR ويخفض TP1 إلى ${rNow.toFixed(2)}R مقابل ${tps[0].r.toFixed(2)}R من السعر المعلّق`,
     });
     checks.push({
       ok: true,
@@ -566,39 +793,22 @@ export function buildPlan(
     checks.push({
       ok: true,
       label: 'شروط الإلغاء',
-      detail: `يُلغى إذا أُغلقت شمعة ${T.tf} ${long ? 'تحت' : 'فوق'} ${f2(stop)} قبل التنفيذ، أو بعد 8 شموع بدون تنفيذ`,
+      detail: `يُلغى إذا أُغلقت شمعة ${T.tf} ${long ? 'تحت' : 'فوق'} ${f2(stop)} قبل التنفيذ، أو بعد ${limitExpireBars} شموع بدون تنفيذ`,
     });
   }
 
   const warnings = [...A.warns];
-  if (feeR > 0.25) warnings.push(`الرسوم+الانزلاق تساوي ${feeR.toFixed(2)}R — وقف ضيق نسبياً`);
+  if (feeR > 0.25) warnings.push(`الرسوم+الانزلاق تساوي ${feeR.toFixed(2)}R (${slippageBps.toFixed(1)}bps) — وقف ضيق نسبياً`);
   if (type === 'MARKET' && !confirmed) warnings.push('بدون تأكيد شمعة — الحجم المقترح أقل');
-
-  const adaptiveMult = cfg.adaptiveProfile
-    ? clamp(cfg.adaptiveProfile.riskMultiplier, 0.55, 1.05)
-    : 1;
-  const effRiskPct = +(cfg.riskPct * (type === 'MARKET' && !confirmed ? 0.5 : 1) * adaptiveMult).toFixed(3);
-
-  const size = sizePosition({
-    entry,
-    stop,
-    equity: cfg.equity,
-    riskPct: effRiskPct,
-    maxLev: cfg.maxLev,
-    mmr: cfg.mmr,
-    takerFee: cfg.takerFee,
-    minSafetyPct: cfg.minLiqSafetyPct ?? 25,
-    step: ctx.meta.step,
-    minQty: ctx.meta.minQty,
-    minNotional: ctx.meta.minNotional,
-    long,
-  });
 
   if (size.safetyOk) {
     checks.push({
       ok: true,
       label: 'حماية التصفية',
-      detail: `سعر التصفية ${f2(size.liq)} يسبق الوقف بمسافة أمان ${size.safetyBufferPct.toFixed(1)}% (رافعة ${size.lev}x · MMR ${(size.mmr * 100).toFixed(2)}%)`,
+      detail:
+        ctx.meta.marketType === 'spot'
+          ? `تداول فوري Spot (1x) · الكمية ${size.qty}`
+          : `سعر التصفية ${f2(size.liq)} يسبق الوقف بمسافة أمان ${size.safetyBufferPct.toFixed(1)}% (رافعة ${size.lev}x · حد الرمز ${size.bracketMaxLev ?? size.lev}x · MMR ${(size.mmr * 100).toFixed(2)}%)`,
     });
   } else {
     warnings.push(size.note);
@@ -633,12 +843,14 @@ export function buildPlan(
     rr2: tps[1].r,
     rr3: tps[2].r,
     feeR,
+    slippageBps,
+    estSlippageCostR: +estSlippageCostR.toFixed(3),
     checks,
     warnings,
     confirmed,
     confirmBits,
     ext,
-    expireBars: type === 'LIMIT' ? (cfg.limitExpireBars ?? 8) : 12,
+    expireBars: type === 'LIMIT' ? limitExpireBars : 12,
     size,
     barrier: null,
   };

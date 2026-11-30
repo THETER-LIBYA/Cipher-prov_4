@@ -73,6 +73,8 @@ export const DEFAULTS: EngineConfig = {
   btcFilterEnabled: true,
   btcShockBlock: true,
   liquidityRadarGate: false,
+  allowReentry: false,
+  reentryCooldownBars: 4,
 };
 
 export interface PreparedContext {
@@ -748,6 +750,49 @@ export function analyzeAt(
       capTo(69, `رادار السيولة (${orderFlow.primaryTf}): تدفق السيولة اللحظي يعاكس الإشارة`);
     } else if (useOrderFlow && dir && hasMicro && orderFlow.verdict === 'ABSORPTION') {
       warns.push(orderFlow.verdictLabel);
+    }
+    if (cfg.liquidityRadarGate && dir) {
+      if (!orderFlow.liquidity.liquidityPass) {
+        capTo(60, `رادار السيولة: ${orderFlow.liquidity.reasons[0] || 'سيولة غير كافية أو سبريد واسع'}`);
+      } else if (orderFlow.verdict === 'COUNTER_FLOW') {
+        capTo(62, `بوابة رادار السيولة (${orderFlow.primaryTf}): تدفق السيولة يعاكس الاتجاه`);
+      } else if (hasMicro && orderFlow.verdict === 'NEUTRAL' && orderFlow.confidence < 0.25) {
+        warns.push('بوابة رادار السيولة: التدفق اللحظي محايد — يُفضّل تأكيد سيولة أوضح');
+      }
+    }
+  }
+
+  // Cross-module Quant Synergy & Microstructure Trap Vetoes
+  if (dir) {
+    // 1) Heavy opposing orderbook wall trap (< 0.7 ATR)
+    if (BK) {
+      const oppWall = dir > 0 ? BK.askWall : BK.bidWall;
+      const wallDistAtr = oppWall ? Math.abs(oppWall.p - price) / atr : 99;
+      if (oppWall && wallDistAtr < 0.7 && oppWall.usd >= Math.max(80_000, (opt.vol24h || 0) * 0.0005)) {
+        capTo(72, `جدار سيولة معاكس قريب (${f2(oppWall.p)} · ${wallDistAtr.toFixed(2)}×ATR) يعيق الحركة`);
+      }
+    }
+    // 2) SMC Sweep + OrderFlow Absorption / Confirmation Synergy
+    const recentSweep = sw.find((s) => s.dir === dir && s.ago <= 3);
+    const flowConfirmed =
+      orderFlow &&
+      (orderFlow.verdict === 'CONFIRMED' ||
+        orderFlow.absorption === (dir > 0 ? 'BULL' : 'BEAR'));
+    if (recentSweep && flowConfirmed) {
+      score = clamp(score + 3, 10, 100);
+      warns.push('تكامل ذكي: كنس سيولة SMC مدعوم بتأكيد تدفق الأوامر');
+    }
+    // 3) Squeeze Breakout + Derivatives Expansion Synergy
+    if (
+      regime.squeezeFired &&
+      D &&
+      isN(D.oiChg4h) &&
+      D.oiChg4h > 1.0 &&
+      isN(D.takerRatio) &&
+      ((dir > 0 && D.takerRatio >= 1.12) || (dir < 0 && D.takerRatio <= 0.88))
+    ) {
+      score = clamp(score + 2, 10, 100);
+      warns.push('تكامل ذكي: انفجار تذبذب مدعوم بتوسع OI وتفوق Taker');
     }
   }
 

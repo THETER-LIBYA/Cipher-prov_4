@@ -9,6 +9,7 @@ import {
   type LivePositionRecord,
   type LivePositionStatus,
   type LiveTradingSettings,
+  type OrderBookAnalysis,
   type ReconciliationStatus,
   type SignalEvaluation,
 } from '../../shared/cx-engine/types';
@@ -2104,6 +2105,8 @@ export const liveEngine = {
       priceSource?: string;
       vol24h?: number;
       spreadBps?: number;
+      book?: OrderBookAnalysis | null;
+      atrPct?: number;
       clientOrderId?: string;
       customRiskPct?: number;
       customLeverage?: number;
@@ -2222,6 +2225,8 @@ export const liveEngine = {
       priceSource: effectivePriceSource,
       vol24h: params.vol24h,
       spreadBps: params.spreadBps,
+      book: params.book,
+      atrPct: params.atrPct ?? params.evaluation.atrp,
       clientOrderId,
       customRiskPct: effectiveCustomRiskPct,
       customLeverage: params.customLeverage,

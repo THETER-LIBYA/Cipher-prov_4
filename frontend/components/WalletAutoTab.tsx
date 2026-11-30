@@ -121,6 +121,8 @@ export default function WalletAutoTab({
   const [closingId, setClosingId] = useState<string | null>(null);
   const [capitalDraft, setCapitalDraft] = useState<string>('');
   const [archiveOnReset, setArchiveOnReset] = useState<boolean>(true);
+  const [showPaperInLive, setShowPaperInLive] = useState<boolean>(false);
+  const isLiveMode = liveSettings?.tradingMode === 'LIVE';
 
   const [draft, setDraft] = useState<Partial<BotSettings> | null>(null);
   const effectiveSettings = { ...(botSettings || {}), ...(draft || {}) } as BotSettings;
@@ -383,6 +385,33 @@ export default function WalletAutoTab({
         onToast={onToast}
       />
 
+      {isLiveMode && (
+        <div className="card cx-card-purple" style={{ padding: '12px 14px' }}>
+          <div className="row sb wrap" style={{ gap: 10 }}>
+            <div style={{ flex: '1 1 260px' }}>
+              <div className="row" style={{ gap: 7 }}>
+                <ShieldCheck size={16} color="var(--cyan)" />
+                <strong style={{ fontSize: 13 }}>
+                  Paper Sandbox Paused · Adaptive Model Trained on Paper Active
+                </strong>
+              </div>
+              <div className="hint" style={{ marginTop: 4 }}>
+                LIVE mode owns Wallet & execution. Historical Paper telemetry continues calibrating adaptive entry filters and risk multipliers without mixing balances or placing paper distractions.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setShowPaperInLive((v) => !v)}
+            >
+              {showPaperInLive ? 'Hide Paper Sandbox' : 'Inspect Paper Sandbox (Paused)'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(!isLiveMode || showPaperInLive) && (
+        <>
       {/* Portfolio Summary Header Card */}
       <div className="card cx-card-green">
         <div className="row sb wrap" style={{ marginBottom: 10 }}>
@@ -1585,6 +1614,8 @@ export default function WalletAutoTab({
         </div>
         );
       })()}
+        </>
+      )}
 
       {/* Neon Confirmation Modals */}
       <NeonModal

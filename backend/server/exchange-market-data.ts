@@ -316,13 +316,21 @@ export async function fetchExchangeMarketContext(params: {
     }
   }
 
-  const effectiveMeta: Partial<SymbolMeta> = meta || {
+  const effectiveMeta: Partial<SymbolMeta> = {
     sym: rules.symbol,
     base: rules.symbol.replace(/(USDT|USDC)$/, ''),
     tick: rules.tickSize,
     step: rules.stepSize * (rules.contractSize || 1),
     minQty: rules.minQty * (rules.contractSize || 1),
     minNotional: rules.minNotional,
+    maxLeverage: rules.maxLeverage,
+    leverageBrackets: rules.leverageBrackets,
+    marketType: rules.marketType ?? marketType,
+    exchange,
+    takerFee: rules.takerFee,
+    makerFee: rules.makerFee,
+    contractSize: rules.contractSize,
+    ...(meta || {}),
   };
 
   return {

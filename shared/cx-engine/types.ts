@@ -138,6 +138,8 @@ export interface EngineConfig {
   btcFilterEnabled?: boolean;
   btcShockBlock?: boolean;
   liquidityRadarGate?: boolean;
+  allowReentry?: boolean;
+  reentryCooldownBars?: number;
   earlyWeights?: EarlyEntryWeights;
   classicWeights?: Partial<ClassicFactorWeights>;
   adaptiveProfile?: AdaptiveIntelligenceProfile | null;
@@ -198,6 +200,15 @@ export interface OrderFlowSnapshot {
   liquidity: LiquidityFilterSummary;
 }
 
+export interface LeverageBracket {
+  bracket?: number;
+  notionalCap: number;
+  notionalFloor: number;
+  initialLeverage: number;
+  maintMarginRatio: number;
+  cum?: number;
+}
+
 export interface SymbolMeta {
   sym: string;
   base?: string;
@@ -208,6 +219,13 @@ export interface SymbolMeta {
   onboard?: number;
   pp?: number;
   qp?: number;
+  maxLeverage?: number;
+  leverageBrackets?: LeverageBracket[];
+  marketType?: ExchangeMarketType;
+  exchange?: ExchangeId;
+  takerFee?: number;
+  makerFee?: number;
+  contractSize?: number;
 }
 
 export interface DerivData {
@@ -337,6 +355,8 @@ export interface PositionSizeResult {
   maintenanceMarginUsd: number;
   safetyBufferPct: number;
   safetyOk: boolean;
+  exchangeMaxLev?: number;
+  bracketMaxLev?: number;
 }
 
 export interface TradePlan {
@@ -359,6 +379,8 @@ export interface TradePlan {
   rr2?: number;
   rr3?: number;
   feeR?: number;
+  slippageBps?: number;
+  estSlippageCostR?: number;
   checks?: { ok: boolean | null; label: string; detail: string }[];
   warnings?: string[];
   confirmed?: boolean;
@@ -608,6 +630,7 @@ export interface AppNotification {
   id: string;
   userId: string;
   eventType:
+    | 'SIGNAL_NEW'
     | 'TRADE_OPEN'
     | 'TRADE_CLOSE'
     | 'TP_HIT'

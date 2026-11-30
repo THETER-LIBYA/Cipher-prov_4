@@ -30,13 +30,17 @@ import { MODES } from '@/shared/cx-engine/analyzer';
 import { isN, TF_MS } from '@/shared/cx-engine/indicators';
 import { sizePosition } from '@/shared/cx-engine/planner';
 import { unrealizedR } from '@/shared/cx-engine/backtest';
-import type {
-  BotSettings,
-  LiveAccountSnapshot,
-  PaperPosition,
-  PaperWallet,
-  TradingMode,
-  WorkerStatusRecord,
+import {
+  isLivePositionActive,
+  type BotSettings,
+  type ExchangeConnectionPublic,
+  type LiveAccountSnapshot,
+  type LivePositionRecord,
+  type LiveTradingSettings,
+  type PaperPosition,
+  type PaperWallet,
+  type TradingMode,
+  type WorkerStatusRecord,
 } from '@/shared/cx-engine/types';
 import { downloadCsv, downloadJson } from '@/frontend/client/export';
 import {
@@ -59,6 +63,9 @@ interface SignalsTabProps {
   openPositions?: PaperPosition[];
   tradingMode?: TradingMode;
   liveSnapshot?: LiveAccountSnapshot | null;
+  livePositions?: LivePositionRecord[];
+  liveSettings?: LiveTradingSettings | null;
+  activeConnection?: ExchangeConnectionPublic | null;
   restCls?: string;
   wsCls?: string;
   workerState?: WorkerStatusRecord | null;
@@ -96,6 +103,9 @@ export default function SignalsTab({
   openPositions = [],
   tradingMode = 'PAPER',
   liveSnapshot,
+  livePositions = [],
+  liveSettings = null,
+  activeConnection = null,
   restCls = '',
   wsCls = '',
   workerState = null,
@@ -292,7 +302,15 @@ export default function SignalsTab({
     const meta = r.meta || {};
     const open = s.status === 'OPEN';
     const ur = open ? unrealizedR(s, price) : null;
-    const activePaper = openPositions.find((p) => p.symbol === s.sym);
+    const activePaper = tradingMode === 'PAPER' ? openPositions.find((p) => p.symbol === s.sym) : undefined;
+    const activeLive =
+      tradingMode === 'LIVE'
+        ? livePositions.find((p) => p.symbol === s.sym && isLivePositionActive(p.status))
+        : undefined;
+    const activeMarketType =
+      tradingMode === 'LIVE'
+        ? (activeConnection?.marketType || meta.marketType || 'futures')
+        : (meta.marketType || 'futures');
     const liveFlow = r.report?.orderFlow || s.evalSnapshot?.orderFlow;
     const ee = s.earlyEntry || s.evalSnapshot?.earlyEntry || null;
     const isEarlyEntry = ee?.entryKind === 'EARLY_ENTRY';
@@ -322,19 +340,29 @@ export default function SignalsTab({
       liveSnapshot.totalBalanceUsdt > 0
         ? liveSnapshot.totalBalanceUsdt
         : (wallet?.balanceUsdt ?? cfg.equity);
+    const effRiskPct =
+      tradingMode === 'LIVE' && liveSettings?.riskPct ? liveSettings.riskPct : cfg.riskPct;
+    const effMaxLev =
+      tradingMode === 'LIVE' && liveSettings?.maxLeverage ? liveSettings.maxLeverage : cfg.maxLev;
     const sz = sizePosition({
       entry: s.entry,
       stop: s.stop,
       equity: effEquity,
-      riskPct: cfg.riskPct,
-      maxLev: cfg.maxLev,
+      riskPct: effRiskPct,
+      maxLev: effMaxLev,
       mmr: cfg.mmr,
-      takerFee: cfg.takerFee,
-      minSafetyPct: cfg.minLiqSafetyPct,
+      takerFee: meta.takerFee ?? cfg.takerFee,
+      minSafetyPct:
+        tradingMode === 'LIVE' && liveSettings?.minLiqSafetyPct
+          ? liveSettings.minLiqSafetyPct
+          : cfg.minLiqSafetyPct,
       step: meta.step,
       minQty: meta.minQty,
       minNotional: meta.minNotional,
       long: L,
+      marketType: activeMarketType,
+      symbolMaxLev: meta.maxLeverage,
+      leverageBrackets: meta.leverageBrackets,
     });
 
     return (
@@ -605,16 +633,27 @@ export default function SignalsTab({
         </details>
 
         <div className="row wrap" style={{ marginTop: 12 }}>
-          {tradingMode === 'LIVE' && onExecuteLive ? (
-            <button
-              type="button"
-              className="btn sm red"
-              disabled={executingId === s.id}
-              onClick={() => setConfirmLiveSigId(s.id)}
-            >
-              <PlayCircle size={13} />
-              <span>Execute LIVE</span>
-            </button>
+          {tradingMode === 'LIVE' ? (
+            activeLive ? (
+              <button type="button" className="btn sm pri" onClick={() => onOpenWallet?.()}>
+                <Wallet size={13} />
+                <span>LIVE Position Open ({activeLive.leverage}x)</span>
+              </button>
+            ) : activeMarketType === 'spot' && !L ? (
+              <span className="b b-short" title="Spot markets support LONG positions only">
+                Spot 1x Long-Only
+              </span>
+            ) : onExecuteLive ? (
+              <button
+                type="button"
+                className="btn sm red"
+                disabled={executingId === s.id}
+                onClick={() => setConfirmLiveSigId(s.id)}
+              >
+                <PlayCircle size={13} />
+                <span>Execute LIVE</span>
+              </button>
+            ) : null
           ) : activePaper ? (
             <button type="button" className="btn sm pri" onClick={() => onOpenWallet?.()}>
               <Wallet size={13} />
@@ -690,9 +729,34 @@ export default function SignalsTab({
 
   const engineRunning =
     scan.phase === 'ready' || scan.busy || workerState?.workerStatus === 'RUNNING';
+  const openLivePositionsCount = livePositions.filter((p) => isLivePositionActive(p.status)).length;
 
   return (
     <div>
+      {tradingMode === 'LIVE' && (
+        <div className="card cx-card-red" style={{ padding: '10px 14px', marginBottom: 10 }}>
+          <div className="row sb wrap" style={{ gap: 8 }}>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <span className="b b-short">LIVE FOCUS</span>
+              <b className="num" style={{ color: '#fff' }}>
+                Equity ${Number(liveSnapshot?.totalBalanceUsdt ?? 0).toFixed(2)}
+              </b>
+              {activeConnection && (
+                <span className="b b-open">
+                  {activeConnection.exchange.toUpperCase()} · {activeConnection.marketType.toUpperCase()}
+                  {activeConnection.isTestnet ? ' TESTNET' : ''}
+                </span>
+              )}
+            </div>
+            <div className="row wrap hint num" style={{ gap: 10, fontSize: 11.5 }}>
+              <span>Open Live: {openLivePositionsCount}</span>
+              <span>Risk: {liveSettings?.riskPct ?? cfg.riskPct}%</span>
+              <span>Max Lev: {activeConnection?.marketType === 'spot' ? '1x (Spot)' : `${liveSettings?.maxLeverage ?? cfg.maxLev}x`}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1. 4 Neon Mini-Cards Strip */}
       <div className="cx-mini-strip">
         <button

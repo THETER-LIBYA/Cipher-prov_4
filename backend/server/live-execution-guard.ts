@@ -5,9 +5,16 @@ import {
   type LiveOrderRecord,
   type LivePositionRecord,
   type LiveTradingSettings,
+  type OrderBookAnalysis,
   type SignalEvaluation,
 } from '../../shared/cx-engine/types';
-import { calcLiquidationPrice, validateStopBeforeLiquidation } from '../../shared/cx-engine/planner';
+import {
+  calcLiquidationPrice,
+  calcMaintenanceMarginRate,
+  estimateExecutionSlippageBps,
+  resolveSymbolMaxLeverage,
+  validateStopBeforeLiquidation,
+} from '../../shared/cx-engine/planner';
 import {
   quantizeStep,
   quantizeTick,
@@ -509,6 +516,8 @@ export interface LiveOrderGuardInput {
   priceSource?: string;
   vol24h?: number;
   spreadBps?: number;
+  book?: OrderBookAnalysis | null;
+  atrPct?: number;
   clientOrderId: string;
   customRiskPct?: number;
   customLeverage?: number;
@@ -531,6 +540,9 @@ export interface LiveOrderGuardResult {
     riskUsd: number;
     liqPrice: number;
     safetyBufferPct: number;
+    slippageBps?: number;
+    estFeeUsd?: number;
+    takerFeeRate?: number;
   };
 }
 
@@ -755,6 +767,10 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
     };
   }
 
+  if (connection.marketType === 'spot' && positionSide === 'SHORT') {
+    return { allowed: false, reason: 'حسابات Spot لا تدعم صفقات البيع على المكشوف (SHORT)' };
+  }
+
   const rawEntry = Number(evaluation.plan.entry || markPrice || evaluation.price);
   const rawStop = Number(evaluation.plan.stop || 0);
   if (!(rawEntry > 0) || !(rawStop > 0)) {
@@ -771,19 +787,40 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
   const takeProfit = tpRaw ? quantizeTick(tpRaw, rules.tickSize) : null;
 
   const requestedLev = Math.max(1, Math.min(liveSettings.maxLeverage, Number(input.customLeverage ?? liveSettings.maxLeverage)));
-  const leverage = connection.marketType === 'spot' ? 1 : Math.min(requestedLev, rules.maxLeverage || liveSettings.maxLeverage);
-
-  // Respect riskUsd, maxPositionSizeUsdt, maxAssetExposurePct, and available balance
   const maxByRiskQty = riskUsd / riskDist;
   const maxAssetUsd = equity * (liveSettings.maxAssetExposurePct / 100);
-  const maxNotionalAllowed = Math.min(
-    liveSettings.maxPositionSizeUsdt,
-    maxAssetUsd > 0 ? maxAssetUsd : liveSettings.maxPositionSizeUsdt,
-    avail * leverage * 0.92
-  );
-  const maxByCapQty = maxNotionalAllowed / entryPrice;
-  const targetQty = Math.min(maxByRiskQty, maxByCapQty);
-  const qty = quantizeStep(targetQty, rules.stepSize);
+
+  let leverage = resolveSymbolMaxLeverage({
+    userMaxLev: requestedLev,
+    symbolMaxLev: rules.maxLeverage,
+    marketType: connection.marketType,
+    brackets: rules.leverageBrackets,
+    notional: maxByRiskQty * entryPrice,
+  }).effectiveMaxLev;
+
+  // Converge leverage against notional brackets and margin caps (3 passes)
+  let qty = 0;
+  let notionalUsdt = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    const maxNotionalAllowed = Math.min(
+      liveSettings.maxPositionSizeUsdt,
+      maxAssetUsd > 0 ? maxAssetUsd : liveSettings.maxPositionSizeUsdt,
+      avail * leverage * 0.92
+    );
+    const maxByCapQty = maxNotionalAllowed / entryPrice;
+    const targetQty = Math.min(maxByRiskQty, maxByCapQty);
+    qty = quantizeStep(targetQty, rules.stepSize);
+    notionalUsdt = qty * entryPrice;
+    const nextLev = resolveSymbolMaxLeverage({
+      userMaxLev: requestedLev,
+      symbolMaxLev: rules.maxLeverage,
+      marketType: connection.marketType,
+      brackets: rules.leverageBrackets,
+      notional: notionalUsdt,
+    }).effectiveMaxLev;
+    if (nextLev === leverage) break;
+    leverage = nextLev;
+  }
 
   if (qty < rules.minQty || qty <= 0) {
     return {
@@ -792,11 +829,34 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
     };
   }
 
-  const notionalUsdt = qty * entryPrice;
   if (notionalUsdt < rules.minNotional) {
     return {
       allowed: false,
       reason: `قيمة الصفقة (${notionalUsdt.toFixed(2)}$) أقل من الحد الأدنى (${rules.minNotional}$)`,
+    };
+  }
+
+  const effTakerFee = rules.takerFee ?? (connection.marketType === 'spot' ? 0.001 : 0.0005);
+  const effMakerFee = rules.makerFee ?? (connection.marketType === 'spot' ? 0.001 : 0.0002);
+  const orderType = evaluation.plan?.type === 'LIMIT' ? 'LIMIT' : 'MARKET';
+  const dynSlipBps = estimateExecutionSlippageBps({
+    side: positionSide,
+    notionalUsd: notionalUsdt,
+    price: entryPrice,
+    book: input.book || null,
+    spreadBps: spreadBps ?? input.book?.spreadBps,
+    atrPct: input.atrPct ?? evaluation.atrp ?? 0,
+    orderType,
+  });
+  const entryFeeRate = orderType === 'LIMIT' ? effMakerFee : effTakerFee;
+  const roundTripCostRatio = entryFeeRate + effTakerFee + dynSlipBps / 1e4;
+  const riskRatio = riskDist / entryPrice;
+  const dynCostR = riskRatio > 0 ? roundTripCostRatio / riskRatio : 0;
+  const tp1R = Number(evaluation.plan?.tps?.[0]?.r || 0);
+  if (tp1R > 0 && tp1R - dynCostR < 0.7) {
+    return {
+      allowed: false,
+      reason: `العائد الصافي للهدف الأول (${(tp1R - dynCostR).toFixed(2)}R) بعد العمولة والانزلاق (${dynSlipBps} bps) غير مجدٍ`,
     };
   }
 
@@ -811,12 +871,13 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
   let liqPrice = 0;
   let safetyBufferPct = 100;
   if (connection.marketType === 'futures') {
+    const effMmr = calcMaintenanceMarginRate(notionalUsdt, 0.005, rules.leverageBrackets);
     liqPrice = calcLiquidationPrice({
       entry: entryPrice,
       lev: leverage,
-      mmr: 0.005,
+      mmr: effMmr,
       long: positionSide === 'LONG',
-      takerFee: 0.0005,
+      takerFee: effTakerFee,
     });
     const safety = validateStopBeforeLiquidation({
       entry: entryPrice,
@@ -849,6 +910,9 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
       riskUsd: qty * riskDist,
       liqPrice,
       safetyBufferPct,
+      slippageBps: dynSlipBps,
+      estFeeUsd: +(notionalUsdt * (entryFeeRate + effTakerFee)).toFixed(4),
+      takerFeeRate: effTakerFee,
     },
   };
 }
