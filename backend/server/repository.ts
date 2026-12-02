@@ -306,6 +306,11 @@ function getLocal(): LocalStoreSchema {
   return g.__cipherLocalStore;
 }
 
+export async function __resetLocalStoreForTests() {
+  await writeQueue.catch(() => undefined);
+  g.__cipherLocalStore = undefined;
+}
+
 const mapWalletRow = (r: any, localFallback?: PaperWallet): PaperWallet => ({
   userId: r.user_id,
   balanceUsdt: Number(r.balance_usdt),

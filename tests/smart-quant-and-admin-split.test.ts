@@ -6,9 +6,9 @@ delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 import { adminService } from '../backend/server/admin-service';
-import { platformRepo } from '../backend/server/platform-repo';
+import { __resetPlatformLocalStoreForTests, platformRepo } from '../backend/server/platform-repo';
 import { closePaperPosition, monitorPositionWithMarket, openPaperTrade } from '../backend/server/portfolio-guard';
-import { repo } from '../backend/server/repository';
+import { __resetLocalStoreForTests, repo } from '../backend/server/repository';
 import { MODES, prepare } from '../shared/cx-engine/analyzer';
 import {
   buildAdaptiveIntelligenceProfile,
@@ -79,15 +79,20 @@ const ETH_META: SymbolMeta = {
   qp: 3,
 };
 
-beforeAll(() => {
+beforeAll(async () => {
+  await __resetPlatformLocalStoreForTests();
+  await __resetLocalStoreForTests();
   fs.mkdirSync(DATA_DIR, { recursive: true });
   for (const f of TRACKED_FILES) {
     const p = path.join(DATA_DIR, f);
     backups[f] = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
+    if (fs.existsSync(p)) fs.unlinkSync(p);
   }
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await __resetPlatformLocalStoreForTests();
+  await __resetLocalStoreForTests();
   for (const f of TRACKED_FILES) {
     const p = path.join(DATA_DIR, f);
     if (backups[f] == null) {

@@ -53,12 +53,14 @@ import {
   openPaperTrade,
   settleFundingForPosition,
 } from '../backend/server/portfolio-guard';
-import { platformRepo } from '../backend/server/platform-repo';
-import { defaultBotSettings, repo } from '../backend/server/repository';
+import { __resetPlatformLocalStoreForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetLocalStoreForTests, defaultBotSettings, repo } from '../backend/server/repository';
 import { POST as autoTradePost } from '../app/api/auto-trade/route';
 
 const DATA_FILE = path.join(process.cwd(), '.data', 'cipher-state.json');
+const PLATFORM_FILE = path.join(process.cwd(), '.data', 'cipher-platform.json');
 let backupStoreRaw: string | null = null;
+let backupPlatformRaw: string | null = null;
 
 function makeCandle(
   t: number,
@@ -206,19 +208,31 @@ function makeGoodBook(mid: number): OrderBookAnalysis {
 }
 
 describe('CIPHER X PRO — 20-Scenario Verification Suite', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     if (fs.existsSync(DATA_FILE)) {
       backupStoreRaw = fs.readFileSync(DATA_FILE, 'utf8');
+      fs.unlinkSync(DATA_FILE);
+    }
+    if (fs.existsSync(PLATFORM_FILE)) {
+      backupPlatformRaw = fs.readFileSync(PLATFORM_FILE, 'utf8');
+      fs.unlinkSync(PLATFORM_FILE);
     }
   });
 
-  afterAll(() => {
-    const g = globalThis as unknown as { __cipherLocalStore?: any };
-    delete g.__cipherLocalStore;
+  afterAll(async () => {
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     if (backupStoreRaw !== null) {
       fs.writeFileSync(DATA_FILE, backupStoreRaw, 'utf8');
     } else if (fs.existsSync(DATA_FILE)) {
       fs.unlinkSync(DATA_FILE);
+    }
+    if (backupPlatformRaw !== null) {
+      fs.writeFileSync(PLATFORM_FILE, backupPlatformRaw, 'utf8');
+    } else if (fs.existsSync(PLATFORM_FILE)) {
+      fs.unlinkSync(PLATFORM_FILE);
     }
     if (ORIG_SB_URL) process.env.NEXT_PUBLIC_SUPABASE_URL = ORIG_SB_URL;
     if (ORIG_SB_SVC) process.env.SUPABASE_SERVICE_ROLE_KEY = ORIG_SB_SVC;

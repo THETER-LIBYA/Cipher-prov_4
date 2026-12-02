@@ -22,8 +22,8 @@ import type { HttpFetchLike } from '../backend/server/exchange-adapter';
 import { fetchExchangeMarketContext } from '../backend/server/exchange-market-data';
 import { liveEngine } from '../backend/server/live-engine';
 import { evaluateLiveOrderGuard, verifyLiveSwitchPreFlight } from '../backend/server/live-execution-guard';
-import { platformRepo } from '../backend/server/platform-repo';
-import { __setSupabaseAdminForTests, repo } from '../backend/server/repository';
+import { __resetPlatformLocalStoreForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetLocalStoreForTests, __setSupabaseAdminForTests, repo } from '../backend/server/repository';
 import { activateCodeForUser, generateActivationCodesBatch, getUserAccessState } from '../backend/server/subscription-service';
 import { POST as liveTradingPost } from '../app/api/live-trading/route';
 import type { SignalEvaluation } from '../shared/cx-engine/types';
@@ -133,7 +133,10 @@ async function setupLiveUser(uid: string, exchange: 'binance' | 'mexc' = 'binanc
 }
 
 describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed Hardening', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
+    __setSupabaseAdminForTests(undefined);
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     for (const f of TRACKED_FILES) {
       const p = path.join(DATA_DIR, f);
       backups[f] = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
@@ -141,8 +144,10 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
     }
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     __setSupabaseAdminForTests(undefined);
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     resetVaultCacheForTests();
     for (const f of TRACKED_FILES) {
       const p = path.join(DATA_DIR, f);

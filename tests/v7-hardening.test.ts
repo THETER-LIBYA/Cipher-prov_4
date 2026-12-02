@@ -14,8 +14,8 @@ import {
   signAdminToken,
   signSessionToken,
 } from '../backend/server/auth-guard';
-import { platformRepo } from '../backend/server/platform-repo';
-import { repo } from '../backend/server/repository';
+import { __resetPlatformLocalStoreForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetLocalStoreForTests, repo } from '../backend/server/repository';
 import { activateCodeForUser, generateActivationCodesBatch, getUserAccessState } from '../backend/server/subscription-service';
 import { BinanceExchangeAdapter } from '../backend/server/adapters/binance-adapter';
 import { MexcExchangeAdapter } from '../backend/server/adapters/mexc-adapter';
@@ -186,7 +186,9 @@ function makeSyntheticCandles(count15m: number): Record<string, Candle[]> {
 }
 
 describe('CIPHER X PRO V7 — Security, Trading Integrity & Production Hardening', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     for (const f of TRACKED_FILES) {
       const p = path.join(DATA_DIR, f);
       backups[f] = readIfExists(p);
@@ -194,7 +196,9 @@ describe('CIPHER X PRO V7 — Security, Trading Integrity & Production Hardening
     }
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     for (const f of TRACKED_FILES) {
       const p = path.join(DATA_DIR, f);
       restoreFile(p, backups[f] ?? null);

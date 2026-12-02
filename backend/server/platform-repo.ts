@@ -288,6 +288,13 @@ function getLocal(): PlatformLocalStore {
   return g.__cipherPlatformStore;
 }
 
+export async function __resetPlatformLocalStoreForTests() {
+  await writeQueue.catch(() => undefined);
+  g.__cipherPlatformStore = undefined;
+  v4SchemaCheckCache = null;
+  customPlatformSupabaseForTests = undefined;
+}
+
 export function stripConnectionSecrets(c: ExchangeConnectionStored): ExchangeConnectionPublic {
   const { apiKeyEnc: _k, apiSecretEnc: _s, ...pub } = c;
   return pub;
@@ -1062,7 +1069,7 @@ export const platformRepo = {
   }): Promise<ExchangeConnectionPublic> {
     const now = new Date().toISOString();
     const store = getLocal();
-    const existing = store.connections.find(
+    const localExisting = store.connections.find(
       (c) =>
         c.userId === params.userId &&
         c.exchange === params.exchange &&
@@ -1070,8 +1077,28 @@ export const platformRepo = {
         c.isTestnet === params.isTestnet
     );
 
+    const sb = await canUseSupabaseV4();
+    let sbExisting: { id: string; created_at?: string; last_connected_at?: string | null } | null = null;
+    if (sb) {
+      const { data: exData, error: selErr } = await sb
+        .from('cx_exchange_connections')
+        .select('id, created_at, last_connected_at')
+        .eq('user_id', params.userId)
+        .eq('exchange', params.exchange)
+        .eq('market_type', params.marketType)
+        .eq('is_testnet', params.isTestnet)
+        .maybeSingle();
+      assertPlatformDbOk('upsertConnection.lookup', selErr);
+      if (exData) sbExisting = exData as any;
+    }
+
+    const existingId = sbExisting?.id || localExisting?.id;
+    const existingCreatedAt = sbExisting?.created_at || localExisting?.createdAt;
+    const existingLastConnectedAt =
+      sbExisting?.last_connected_at ?? localExisting?.lastConnectedAt ?? null;
+
     const record: ExchangeConnectionStored = {
-      id: existing?.id || `conn-${params.exchange}-${params.marketType}-${Date.now().toString(36)}`,
+      id: existingId || `conn-${params.exchange}-${params.marketType}-${Date.now().toString(36)}`,
       userId: params.userId,
       exchange: params.exchange,
       marketType: params.marketType,
@@ -1084,17 +1111,15 @@ export const platformRepo = {
       apiKeyMasked: maskApiKey(params.apiKey.trim()),
       status: params.status,
       permissions: params.permissions,
-      lastConnectedAt: params.status === 'CONNECTED' ? now : existing?.lastConnectedAt ?? null,
+      lastConnectedAt: params.status === 'CONNECTED' ? now : existingLastConnectedAt,
       lastError: params.lastError ?? null,
       accountMeta: params.accountMeta || {},
-      createdAt: existing?.createdAt || now,
+      createdAt: existingCreatedAt || now,
       updatedAt: now,
     };
 
-    const sb = await canUseSupabaseV4();
     if (sb) {
-      const { error } = await sb.from('cx_exchange_connections').upsert({
-        id: record.id,
+      const rowPayload = {
         user_id: record.userId,
         exchange: record.exchange,
         market_type: record.marketType,
@@ -1108,13 +1133,61 @@ export const platformRepo = {
         last_connected_at: record.lastConnectedAt,
         last_error: record.lastError,
         account_meta_json: record.accountMeta || {},
-        created_at: record.createdAt,
         updated_at: record.updatedAt,
-      });
-      assertPlatformDbOk('upsertConnection', error);
+      };
+
+      if (sbExisting?.id) {
+        const { error } = await sb
+          .from('cx_exchange_connections')
+          .update(rowPayload)
+          .eq('id', sbExisting.id)
+          .eq('user_id', params.userId);
+        assertPlatformDbOk('upsertConnection', error);
+      } else {
+        const { error } = await sb.from('cx_exchange_connections').upsert({
+          id: record.id,
+          ...rowPayload,
+          created_at: record.createdAt,
+        });
+        if (
+          error &&
+          (error.code === '23505' || String(error.message || '').includes('cx_exchange_conn_uniq'))
+        ) {
+          const { data: raceRow, error: raceLookupErr } = await sb
+            .from('cx_exchange_connections')
+            .select('id, created_at')
+            .eq('user_id', params.userId)
+            .eq('exchange', params.exchange)
+            .eq('market_type', params.marketType)
+            .eq('is_testnet', params.isTestnet)
+            .maybeSingle();
+          assertPlatformDbOk('upsertConnection.raceLookup', raceLookupErr);
+          if (raceRow?.id) {
+            record.id = String(raceRow.id);
+            record.createdAt = raceRow.created_at || record.createdAt;
+            const { error: updErr } = await sb
+              .from('cx_exchange_connections')
+              .update(rowPayload)
+              .eq('id', record.id)
+              .eq('user_id', params.userId);
+            assertPlatformDbOk('upsertConnection', updErr);
+          } else {
+            assertPlatformDbOk('upsertConnection', error);
+          }
+        } else {
+          assertPlatformDbOk('upsertConnection', error);
+        }
+      }
     }
 
-    const idx = store.connections.findIndex((c) => c.id === record.id);
+    const idx = store.connections.findIndex(
+      (c) =>
+        c.id === record.id ||
+        (c.userId === params.userId &&
+          c.exchange === params.exchange &&
+          c.marketType === params.marketType &&
+          c.isTestnet === params.isTestnet)
+    );
     if (idx >= 0) store.connections[idx] = record;
     else store.connections.unshift(record);
     saveLocalPlatform(store);

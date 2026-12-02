@@ -24,8 +24,8 @@ import {
   signAdminToken,
   signSessionToken,
 } from '../backend/server/auth-guard';
-import { platformRepo } from '../backend/server/platform-repo';
-import { repo } from '../backend/server/repository';
+import { __resetPlatformLocalStoreForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetLocalStoreForTests, repo } from '../backend/server/repository';
 import {
   activateCodeForUser,
   generateActivationCodesBatch,
@@ -298,7 +298,9 @@ function createMockMexcFetch(): HttpFetchLike {
 }
 
 describe('CIPHER X PRO Platform v4 — Live Trading, Exchanges, Subscriptions & RBAC Admin', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     backupPlatform = readIfExists(PLATFORM_FILE);
     backupPaper = readIfExists(PAPER_FILE);
     backupAdmin = readIfExists(ADMIN_FILE);
@@ -307,7 +309,9 @@ describe('CIPHER X PRO Platform v4 — Live Trading, Exchanges, Subscriptions & 
     if (fs.existsSync(ADMIN_FILE)) fs.unlinkSync(ADMIN_FILE);
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     restoreFile(PLATFORM_FILE, backupPlatform);
     restoreFile(PAPER_FILE, backupPaper);
     restoreFile(ADMIN_FILE, backupAdmin);

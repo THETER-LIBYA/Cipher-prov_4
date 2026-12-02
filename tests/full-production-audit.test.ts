@@ -13,8 +13,12 @@ import {
   signAdminToken,
   signSessionToken,
 } from '../backend/server/auth-guard';
-import { __setSupabaseAdminForTests } from '../backend/server/repository';
-import { __resetPlatformSupabaseCacheForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetLocalStoreForTests, __setSupabaseAdminForTests } from '../backend/server/repository';
+import {
+  __resetPlatformLocalStoreForTests,
+  __resetPlatformSupabaseCacheForTests,
+  platformRepo,
+} from '../backend/server/platform-repo';
 import { GET as adminAuthGet, POST as adminAuthPost } from '../app/api/admin/auth/route';
 import { GET as adminOverviewGet } from '../app/api/admin/overview/route';
 import { GET as adminUsersGet, POST as adminUsersPost } from '../app/api/admin/users/route';
@@ -80,9 +84,10 @@ function makeUserReq(url: string, init?: { method?: string; body?: string; userT
   });
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   __setSupabaseAdminForTests(undefined);
-  __resetPlatformSupabaseCacheForTests();
+  await __resetPlatformLocalStoreForTests();
+  await __resetLocalStoreForTests();
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   for (const name of TRACKED_FILES) {
     const p = path.join(DATA_DIR, name);
@@ -91,9 +96,10 @@ beforeAll(() => {
   }
 });
 
-afterAll(() => {
+afterAll(async () => {
   __setSupabaseAdminForTests(undefined);
-  __resetPlatformSupabaseCacheForTests();
+  await __resetPlatformLocalStoreForTests();
+  await __resetLocalStoreForTests();
   for (const name of TRACKED_FILES) {
     const p = path.join(DATA_DIR, name);
     const val = backups[name];

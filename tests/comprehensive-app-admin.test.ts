@@ -14,9 +14,9 @@ import {
   signSessionToken,
 } from '../backend/server/auth-guard';
 import { liveEngine } from '../backend/server/live-engine';
-import { __resetPlatformSupabaseCacheForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetPlatformLocalStoreForTests, __resetPlatformSupabaseCacheForTests, platformRepo } from '../backend/server/platform-repo';
 import { openPaperTrade } from '../backend/server/portfolio-guard';
-import { __setSupabaseAdminForTests } from '../backend/server/repository';
+import { __resetLocalStoreForTests, __setSupabaseAdminForTests } from '../backend/server/repository';
 import { POST as adminAuthPost, GET as adminAuthGet } from '../app/api/admin/auth/route';
 import { POST as adminCodesPost } from '../app/api/admin/codes/route';
 import { POST as adminFinancePost, GET as adminFinanceGet } from '../app/api/admin/finance/route';
@@ -145,9 +145,10 @@ function makeBook(mid: number): OrderBookAnalysis {
 let claimedAdminToken = '';
 
 describe('Comprehensive App, Admin, Strategy & CSS Audit Tests', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     __setSupabaseAdminForTests(undefined);
-    __resetPlatformSupabaseCacheForTests();
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     for (const name of TRACKED_FILES) {
       const p = path.join(DATA_DIR, name);
@@ -156,9 +157,10 @@ describe('Comprehensive App, Admin, Strategy & CSS Audit Tests', () => {
     }
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     __setSupabaseAdminForTests(undefined);
-    __resetPlatformSupabaseCacheForTests();
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     for (const name of TRACKED_FILES) {
       const p = path.join(DATA_DIR, name);
       const val = backups[name];

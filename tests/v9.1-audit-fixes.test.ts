@@ -15,8 +15,8 @@ import type { HttpFetchLike } from '../backend/server/exchange-adapter';
 import { fetchExchangeMarketContext } from '../backend/server/exchange-market-data';
 import { liveEngine } from '../backend/server/live-engine';
 import { evaluateLiveOrderGuard, verifyLiveSwitchPreFlight } from '../backend/server/live-execution-guard';
-import { __resetPlatformSupabaseCacheForTests, platformRepo } from '../backend/server/platform-repo';
-import { __setSupabaseAdminForTests, repo } from '../backend/server/repository';
+import { __resetPlatformLocalStoreForTests, __resetPlatformSupabaseCacheForTests, platformRepo } from '../backend/server/platform-repo';
+import { __resetLocalStoreForTests, __setSupabaseAdminForTests, repo } from '../backend/server/repository';
 import { activateCodeForUser, generateActivationCodesBatch, getUserAccessState } from '../backend/server/subscription-service';
 import type { LivePositionRecord, SignalEvaluation } from '../shared/cx-engine/types';
 import { startPglitePostgrestServer } from './helpers/pglite-postgrest-server';
@@ -313,6 +313,9 @@ function makeCandleSeries(len: number, basePrice = 60000, stepMs = 900_000): any
 
 describe('CIPHER X PRO V9.1 — Preflight Fail-Closed, Real PG Distributed Worker Locks & MEXC Modes', () => {
   beforeAll(async () => {
+    __setSupabaseAdminForTests(undefined);
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     for (const f of TRACKED_FILES) {
       const full = path.join(DATA_DIR, f);
@@ -325,6 +328,8 @@ describe('CIPHER X PRO V9.1 — Preflight Fail-Closed, Real PG Distributed Worke
 
   afterAll(async () => {
     __setSupabaseAdminForTests(undefined);
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     if (sharedPgDb) {
       await sharedPgDb.close().catch(() => undefined);
       sharedPgDb = null;

@@ -13,13 +13,15 @@ import type { HttpFetchLike } from '../backend/server/exchange-adapter';
 import { liveEngine } from '../backend/server/live-engine';
 import { evaluateLiveOrderGuard } from '../backend/server/live-execution-guard';
 import {
+  __resetPlatformLocalStoreForTests,
   __resetPlatformSupabaseCacheForTests,
+  __setPlatformSupabaseForTests,
   buildPublicTelegramActivation,
   defaultLiveSettings,
   platformRepo,
 } from '../backend/server/platform-repo';
 import { closePaperPosition, openPaperTrade } from '../backend/server/portfolio-guard';
-import { __setSupabaseAdminForTests, defaultBotSettings, repo } from '../backend/server/repository';
+import { __resetLocalStoreForTests, __setSupabaseAdminForTests, defaultBotSettings, repo } from '../backend/server/repository';
 import { activateCodeForUser, generateActivationCodesBatch } from '../backend/server/subscription-service';
 import { GET as marketDataGet } from '../app/api/market-data/route';
 import { prepare, resolveModeConfig } from '../shared/cx-engine/analyzer';
@@ -224,10 +226,10 @@ function makeSimpleEvaluation(dir: 1 | -1, entry = 3000): SignalEvaluation {
 }
 
 describe('VIP Institutional Upgrade — Exchange Brackets, Dynamic Slippage/Fees, Synergy, 24/7 Autonomy & Telegram Fallback', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     __setSupabaseAdminForTests(undefined);
-    __resetPlatformSupabaseCacheForTests();
-    (globalThis as any).__cipherPlatformStore = undefined;
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     (globalThis as any).__cipherLocalDb = undefined;
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     for (const f of TRACKED_FILES) {
@@ -237,10 +239,10 @@ describe('VIP Institutional Upgrade — Exchange Brackets, Dynamic Slippage/Fees
     }
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     __setSupabaseAdminForTests(undefined);
-    __resetPlatformSupabaseCacheForTests();
-    (globalThis as any).__cipherPlatformStore = undefined;
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     (globalThis as any).__cipherLocalDb = undefined;
     for (const f of TRACKED_FILES) {
       const p = path.join(DATA_DIR, f);
@@ -1194,5 +1196,136 @@ describe('VIP Institutional Upgrade — Exchange Brackets, Dynamic Slippage/Fees
     expect(spotBal.availableBalanceUsdt).toBeCloseTo(400, 2);
     expect(spotBal.marginUsedUsdt).toBeCloseTo(130, 2); // 0.002 * 65000
     expect(spotBal.totalBalanceUsdt).toBeCloseTo(530, 2); // 400 + 130
+  });
+
+  test('8. upsertConnection updates existing Supabase row in-place without violating cx_exchange_conn_uniq', async () => {
+    const rows: Array<Record<string, any>> = [
+      {
+        id: 'conn-existing-1',
+        user_id: 'usr-sb-upsert',
+        exchange: 'binance',
+        market_type: 'futures',
+        is_testnet: false,
+        label: 'BINANCE FUTURES',
+        api_key_enc: 'enc-old-key',
+        api_secret_enc: 'enc-old-sec',
+        api_key_masked: 'OLD1****9999',
+        status: 'CONNECTED',
+        permissions_json: { canRead: true, canTrade: true, canWithdraw: true, canFutures: true, canSpot: false },
+        last_connected_at: '2026-12-01T00:00:00.000Z',
+        last_error: null,
+        account_meta_json: {},
+        created_at: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+
+    const fakeSupabase: any = {
+      from(table: string) {
+        if (table !== 'cx_exchange_connections') {
+          throw new Error(`Unexpected table: ${table}`);
+        }
+        const filters: Record<string, any> = {};
+        let mode: 'select' | 'update' | 'upsert' = 'select';
+        let pendingPayload: any = null;
+        const builder: any = {
+          select() {
+            mode = 'select';
+            return builder;
+          },
+          eq(col: string, val: any) {
+            filters[col] = val;
+            return builder;
+          },
+          maybeSingle: async () => {
+            const found = rows.find((r) =>
+              Object.entries(filters).every(([k, v]) => r[k] === v)
+            );
+            return { data: found || null, error: null };
+          },
+          update(payload: any) {
+            mode = 'update';
+            pendingPayload = payload;
+            return {
+              eq(col: string, val: any) {
+                filters[col] = val;
+                return {
+                  eq: async (col2: string, val2: any) => {
+                    filters[col2] = val2;
+                    const idx = rows.findIndex((r) =>
+                      Object.entries(filters).every(([k, v]) => r[k] === v)
+                    );
+                    if (idx < 0) return { error: { message: 'not found' } };
+                    rows[idx] = { ...rows[idx], ...pendingPayload };
+                    return { error: null };
+                  },
+                };
+              },
+            };
+          },
+          upsert: async (payload: any) => {
+            // Simulate PostgreSQL cx_exchange_conn_uniq constraint!
+            const conflict = rows.find(
+              (r) =>
+                r.id !== payload.id &&
+                r.user_id === payload.user_id &&
+                r.exchange === payload.exchange &&
+                r.market_type === payload.market_type &&
+                r.is_testnet === payload.is_testnet
+            );
+            if (conflict) {
+              return {
+                error: {
+                  code: '23505',
+                  message: 'duplicate key value violates unique constraint "cx_exchange_conn_uniq"',
+                },
+              };
+            }
+            const idx = rows.findIndex((r) => r.id === payload.id);
+            if (idx >= 0) rows[idx] = { ...rows[idx], ...payload };
+            else rows.push(payload);
+            return { error: null };
+          },
+        };
+        void mode;
+        return builder;
+      },
+    };
+
+    try {
+      // Clear local cache so upsertConnection only sees the existing connection in Supabase
+      await __resetPlatformLocalStoreForTests();
+      if (fs.existsSync(path.join(DATA_DIR, 'cipher-platform.json'))) {
+        fs.unlinkSync(path.join(DATA_DIR, 'cipher-platform.json'));
+      }
+      __setPlatformSupabaseForTests(fakeSupabase);
+
+      const saved = await platformRepo.upsertConnection({
+        userId: 'usr-sb-upsert',
+        exchange: 'binance',
+        marketType: 'futures',
+        isTestnet: false,
+        apiKey: 'NEW_BINANCE_KEY_ABCDEF123456',
+        apiSecret: 'NEW_BINANCE_SEC_ABCDEF123456',
+        status: 'CONNECTED',
+        permissions: {
+          canRead: true,
+          canTrade: true,
+          canWithdraw: false,
+          canFutures: true,
+          canSpot: false,
+          warning: null,
+        },
+        lastError: null,
+      });
+
+      expect(saved.id).toBe('conn-existing-1');
+      expect(saved.permissions.canWithdraw).toBe(false);
+      expect(saved.permissions.warning).toBeNull();
+      expect(saved.apiKeyMasked).toBe('NEW_****3456');
+      expect(rows.length).toBe(1);
+    } finally {
+      await __resetPlatformLocalStoreForTests();
+    }
   });
 });

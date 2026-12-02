@@ -13,12 +13,13 @@ import {
   signSessionToken,
 } from '../backend/server/auth-guard';
 import {
+  __resetPlatformLocalStoreForTests,
   __resetPlatformSupabaseCacheForTests,
   buildPublicTelegramActivation,
   platformRepo,
   sanitizeTelegramActivationConfig,
 } from '../backend/server/platform-repo';
-import { __setSupabaseAdminForTests } from '../backend/server/repository';
+import { __resetLocalStoreForTests, __setSupabaseAdminForTests } from '../backend/server/repository';
 import { POST as adminAuthPost } from '../app/api/admin/auth/route';
 import { GET as adminSettingsGet, POST as adminSettingsPost } from '../app/api/admin/settings/route';
 import { GET as activationGet } from '../app/api/activation/route';
@@ -71,7 +72,8 @@ let adminToken = '';
 describe('Telegram Activation Bot Config, Admin Settings API & English Primary Locale', () => {
   beforeAll(async () => {
     __setSupabaseAdminForTests(undefined);
-    __resetPlatformSupabaseCacheForTests();
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     for (const name of TRACKED_FILES) {
       const p = path.join(DATA_DIR, name);
@@ -92,9 +94,10 @@ describe('Telegram Activation Bot Config, Admin Settings API & English Primary L
     adminToken = json.adminToken;
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     __setSupabaseAdminForTests(undefined);
-    __resetPlatformSupabaseCacheForTests();
+    await __resetPlatformLocalStoreForTests();
+    await __resetLocalStoreForTests();
     for (const name of TRACKED_FILES) {
       const p = path.join(DATA_DIR, name);
       const val = backups[name];
