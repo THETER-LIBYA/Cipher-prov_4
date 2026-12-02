@@ -1,6 +1,6 @@
 import type { ExchangeId, ExchangeMarketType } from '../../../shared/cx-engine/types';
 import type { ExchangeAdapter, HttpFetchLike } from '../exchange-adapter';
-import { BinanceExchangeAdapter } from './binance-adapter';
+import { BinanceAlgoExchangeAdapter } from './binance-algo-adapter';
 import { MexcExchangeAdapter } from './mexc-adapter';
 
 export function resolveExchangeAdapter(
@@ -11,5 +11,5 @@ export function resolveExchangeAdapter(
   if (exchange === 'mexc') {
     return new MexcExchangeAdapter(marketType, fetchImpl);
   }
-  return new BinanceExchangeAdapter(marketType, fetchImpl);
+  return new BinanceAlgoExchangeAdapter(marketType, fetchImpl);
 }
