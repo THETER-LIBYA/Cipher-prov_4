@@ -684,7 +684,15 @@ export function analyzeAt(
     const rsi = T.rsi[i];
     if (dir > 0 && rsi >= 80) capTo(68, `RSI ${rsi.toFixed(0)} تشبع شرائي شديد`);
     if (dir < 0 && rsi <= 20) capTo(68, `RSI ${rsi.toFixed(0)} تشبع بيعي شديد`);
-    if (T.atrp[i] < 0.06) capTo(55, 'تقلب ميت (ATR% < 0.06)');
+    const deadAtrFloor = cfg.mode === 'scalp' ? 0.09 : 0.06;
+    if (T.atrp[i] < deadAtrFloor) {
+      capTo(
+        cfg.mode === 'scalp' ? 58 : 55,
+        cfg.mode === 'scalp'
+          ? 'تذبذب سكالبينج ضعيف جداً (ATR% < 0.09) لا يغطي تكلفة التنفيذ'
+          : 'تقلب ميت (ATR% < 0.06)'
+      );
+    }
     if (regime.squeeze && !regime.squeezeFired && !(evT && evT.dir === dir && evT.ago <= 3)) {
       capTo(72, regime.ttmSqueeze ? 'انضغاط TTM Squeeze — انتظر الانفجار' : 'انضغاط بولينجر — انتظر الاختراق');
     }

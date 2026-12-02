@@ -130,6 +130,7 @@ export class BackgroundTradingEngine {
   private lastShieldCheckTs: Record<string, number> = {};
   private lastStatePersistAt: Record<string, number> = {};
   private notifiedSignalIds = new Set<string>();
+  private notifiedSignalEvents = new Set<string>();
   private lastSignalReconcileTs: Record<string, number> = {};
   private lastLiveAccountSyncByUser: Record<string, number> = {};
   private lastErrorAlertAt = 0;
@@ -141,6 +142,10 @@ export class BackgroundTradingEngine {
   private readonly renewIntervalMs: number;
   private activeMonitorLease: WorkerLockLease | null = null;
   private activeScanLease: WorkerLockLease | null = null;
+  private monitorTimer: ReturnType<typeof setInterval> | null = null;
+  private scanTimer: ReturnType<typeof setInterval> | null = null;
+  private initMonitorTimer: ReturnType<typeof setTimeout> | null = null;
+  private initScanTimer: ReturnType<typeof setTimeout> | null = null;
 
   public status: EngineStatusSnapshot;
 
@@ -212,17 +217,34 @@ export class BackgroundTradingEngine {
       })
       .catch(() => undefined);
 
-    setInterval(() => {
+    const bunMain = String((globalThis as { Bun?: { main?: string } }).Bun?.main || '');
+    const isTestRunner =
+      process.env.NODE_ENV === 'test' ||
+      process.env.BUN_ENV === 'test' ||
+      process.env.VITEST === 'true' ||
+      process.env.JEST_WORKER_ID !== undefined ||
+      process.env.npm_lifecycle_event === 'test' ||
+      /\.test\.[cm]?[jt]sx?$/i.test(bunMain) ||
+      process.argv.some((a) => /(?:^|[\\/])test$|\.test\.[cm]?[jt]sx?$/i.test(String(a)));
+    if (isTestRunner) {
+      return;
+    }
+
+    this.monitorTimer = setInterval(() => {
       this.monitorLoop().catch((e) => console.error('[bg-engine] monitorLoop:', e));
     }, 5000);
 
-    setInterval(() => {
+    this.scanTimer = setInterval(() => {
       this.scanLoop(false).catch((e) => console.error('[bg-engine] scanLoop:', e));
     }, 20_000);
 
-    setTimeout(() => {
+    this.initMonitorTimer = setTimeout(() => {
       this.monitorLoop().catch(() => undefined);
     }, 1500);
+
+    this.initScanTimer = setTimeout(() => {
+      this.scanLoop(false).catch(() => undefined);
+    }, 4000);
   }
 
   private async ensureMeta() {
@@ -361,11 +383,12 @@ export class BackgroundTradingEngine {
       }, monitorRenewEvery);
 
       const userIds = await repo.getAllActiveAutoUsers();
-      const [liveUserList, subscribedUsers] = await Promise.all([
+      const [liveUserList, subscribedUsers, pushUserIds] = await Promise.all([
         platformRepo.listAllLiveAutoUsers().catch(() => [] as string[]),
         platformRepo.listActiveSubscribedUserIds().catch(() => [] as string[]),
+        repo.listPushSubscribedUserIds().catch(() => [] as string[]),
       ]);
-      for (const uid of [...liveUserList, ...subscribedUsers]) {
+      for (const uid of [...liveUserList, ...subscribedUsers, ...pushUserIds]) {
         if (uid && uid !== SYSTEM_WORKER_USER_ID && !userIds.includes(uid)) {
           userIds.push(uid);
         }
@@ -515,6 +538,30 @@ export class BackgroundTradingEngine {
         if (!leaseLost && userSignals.length > 0) {
           const sigCfg = userCfg || (await repo.getBotSettings(uid));
           const updatedSigs: any[] = [];
+          const activeLiveForUser = await platformRepo.listLivePositions(uid).catch(() => []);
+          const pushSigEvent = async (sig: any, evKey: string, title: string, body: string, eventType: 'TRADE_OPEN' | 'TP_HIT' | 'SL_HIT' | 'TRADE_CLOSE' | 'INFO', severity: 'success' | 'info' | 'warning' | 'danger') => {
+            const hasActivePaper = openByUser[uid].some((p) => p.symbol === sig.sym);
+            const hasActiveLive = activeLiveForUser.some(
+              (lp) => lp.symbol === sig.sym && isLivePositionActive(lp.status)
+            );
+            if (hasActivePaper || hasActiveLive) return;
+            const dedupeKey = `${sig.id}:${evKey}`;
+            if (this.notifiedSignalEvents.has(dedupeKey)) return;
+            this.notifiedSignalEvents.add(dedupeKey);
+            if (this.notifiedSignalEvents.size > 2000) {
+              const first = this.notifiedSignalEvents.values().next().value;
+              if (first) this.notifiedSignalEvents.delete(first);
+            }
+            await emitAlert({
+              userId: uid,
+              eventType,
+              severity,
+              symbol: sig.sym,
+              title,
+              body,
+            }).catch(() => undefined);
+          };
+
           for (const sig of userSignals) {
             if (!(await verifyMonitorLease('monitor_signal'))) return;
             const tInfo = tk[sig.sym];
@@ -527,6 +574,14 @@ export class BackgroundTradingEngine {
               sig.outcome = 'EXPIRED';
               sig.tEnd = now;
               updatedSigs.push(sig);
+              await pushSigEvent(
+                sig,
+                'EXPIRED',
+                `انتهاء إشارة معلقة — ${sig.sym}`,
+                `انتهت صلاحية أمر LIMIT للإشارة عند ${sig.entry} دون تنفيذ.`,
+                'INFO',
+                'warning'
+              );
               continue;
             }
 
@@ -535,6 +590,7 @@ export class BackgroundTradingEngine {
                 const tickBar = { t: now, o: px, h: px, l: px, c: px };
                 const prevStatus = sig.status;
                 const prevOutcome = sig.outcome;
+                const prevTpHits = Array.isArray(sig.tps) ? sig.tps.map((t: any) => Boolean(t?.hit)) : [];
                 btStep(sig as SimulatedTrade, tickBar, {
                   fundingRate: pInfo?.funding ?? 0,
                   trailingStopEnabled: sigCfg.trailingStopEnabled !== false,
@@ -544,6 +600,49 @@ export class BackgroundTradingEngine {
                   smartTakeProfitPartialPct: sigCfg.smartTakeProfitPartialPct,
                   smartTakeProfitSensitivity: sigCfg.smartTakeProfitSensitivity,
                 });
+                const nextTpHits = Array.isArray(sig.tps) ? sig.tps.map((t: any) => Boolean(t?.hit)) : [];
+                if (prevStatus === 'PENDING' && sig.status === 'OPEN') {
+                  await pushSigEvent(
+                    sig,
+                    'FILLED',
+                    `تفعيل إشارة ${sig.dir > 0 ? 'شراء' : 'بيع'} — ${sig.sym}`,
+                    `تم الدخول عند ${sig.entry} · الوقف ${sig.stop}`,
+                    'TRADE_OPEN',
+                    'success'
+                  );
+                }
+                for (let k = 0; k < nextTpHits.length; k++) {
+                  if (!prevTpHits[k] && nextTpHits[k]) {
+                    await pushSigEvent(
+                      sig,
+                      `TP${k + 1}`,
+                      `تحقق هدف الإشارة TP${k + 1} — ${sig.sym}`,
+                      `وصل السعر إلى TP${k + 1} (${sig.tps[k]?.p})`,
+                      'TP_HIT',
+                      'success'
+                    );
+                  }
+                }
+                if (sig.status === 'CLOSED' && prevStatus !== 'CLOSED') {
+                  const isSl = sig.outcome === 'SL';
+                  await pushSigEvent(
+                    sig,
+                    `CLOSED:${sig.outcome || 'DONE'}`,
+                    isSl ? `وقف خسارة الإشارة — ${sig.sym}` : `إغلاق الإشارة (${sig.outcome}) — ${sig.sym}`,
+                    `العائد الصافي: ${sig.R != null ? `${Number(sig.R) >= 0 ? '+' : ''}${Number(sig.R).toFixed(2)}R` : 'مكتمل'}`,
+                    isSl ? 'SL_HIT' : 'TRADE_CLOSE',
+                    isSl || (sig.R != null && Number(sig.R) < 0) ? 'danger' : 'success'
+                  );
+                } else if (sig.status === 'CANCELLED' && prevStatus !== 'CANCELLED') {
+                  await pushSigEvent(
+                    sig,
+                    `CANCELLED:${sig.outcome || 'EXP'}`,
+                    `إلغاء إشارة معلقة — ${sig.sym}`,
+                    `انتهت أو ابتعدت الإشارة (${sig.outcome || 'EXPIRED'}) دون تنفيذ.`,
+                    'INFO',
+                    'warning'
+                  );
+                }
                 if (sig.status !== prevStatus || sig.outcome !== prevOutcome) {
                   updatedSigs.push(sig);
                 }
@@ -560,6 +659,7 @@ export class BackgroundTradingEngine {
               const prevStatus = sig.status;
               const prevOutcome = sig.outcome;
               const prevRem = sig.remaining;
+              const prevTpHits = Array.isArray(sig.tps) ? sig.tps.map((t: any) => Boolean(t?.hit)) : [];
               for (const c of c1m) {
                 const ct = c.T ?? c.t + 60_000;
                 if (ct <= Number(sig.lastT || sig.t0 || 0)) continue;
@@ -574,6 +674,49 @@ export class BackgroundTradingEngine {
                   candlesWindow: c1m,
                 });
                 if (sig.status === 'CLOSED' || sig.status === 'CANCELLED') break;
+              }
+              const nextTpHits = Array.isArray(sig.tps) ? sig.tps.map((t: any) => Boolean(t?.hit)) : [];
+              if (prevStatus === 'PENDING' && sig.status === 'OPEN') {
+                await pushSigEvent(
+                  sig,
+                  'FILLED',
+                  `تفعيل إشارة ${sig.dir > 0 ? 'شراء' : 'بيع'} — ${sig.sym}`,
+                  `تم الدخول عند ${sig.entry} · الوقف ${sig.stop}`,
+                  'TRADE_OPEN',
+                  'success'
+                );
+              }
+              for (let k = 0; k < nextTpHits.length; k++) {
+                if (!prevTpHits[k] && nextTpHits[k]) {
+                  await pushSigEvent(
+                    sig,
+                    `TP${k + 1}`,
+                    `تحقق هدف الإشارة TP${k + 1} — ${sig.sym}`,
+                    `وصل السعر إلى TP${k + 1} (${sig.tps[k]?.p})`,
+                    'TP_HIT',
+                    'success'
+                  );
+                }
+              }
+              if (sig.status === 'CLOSED' && prevStatus !== 'CLOSED') {
+                const isSl = sig.outcome === 'SL';
+                await pushSigEvent(
+                  sig,
+                  `CLOSED:${sig.outcome || 'DONE'}`,
+                  isSl ? `وقف خسارة الإشارة — ${sig.sym}` : `إغلاق الإشارة (${sig.outcome}) — ${sig.sym}`,
+                  `العائد الصافي: ${sig.R != null ? `${Number(sig.R) >= 0 ? '+' : ''}${Number(sig.R).toFixed(2)}R` : 'مكتمل'}`,
+                  isSl ? 'SL_HIT' : 'TRADE_CLOSE',
+                  isSl || (sig.R != null && Number(sig.R) < 0) ? 'danger' : 'success'
+                );
+              } else if (sig.status === 'CANCELLED' && prevStatus !== 'CANCELLED') {
+                await pushSigEvent(
+                  sig,
+                  `CANCELLED:${sig.outcome || 'EXP'}`,
+                  `إلغاء إشارة معلقة — ${sig.sym}`,
+                  `انتهت أو ابتعدت الإشارة (${sig.outcome || 'EXPIRED'}) دون تنفيذ.`,
+                  'INFO',
+                  'warning'
+                );
               }
               if (sig.status !== prevStatus || sig.outcome !== prevOutcome || sig.remaining !== prevRem) {
                 updatedSigs.push(sig);
@@ -754,11 +897,12 @@ export class BackgroundTradingEngine {
         userIds.push(targetUserId);
       }
 
-      const [liveAutoUserIds, subscribedUserIds] = await Promise.all([
+      const [liveAutoUserIds, subscribedUserIds, pushUserIds] = await Promise.all([
         platformRepo.listAllLiveAutoUsers().catch(() => [] as string[]),
         platformRepo.listActiveSubscribedUserIds().catch(() => [] as string[]),
+        repo.listPushSubscribedUserIds().catch(() => [] as string[]),
       ]);
-      for (const uid of [...liveAutoUserIds, ...subscribedUserIds]) {
+      for (const uid of [...liveAutoUserIds, ...subscribedUserIds, ...pushUserIds]) {
         if (uid && uid !== SYSTEM_WORKER_USER_ID && !userIds.includes(uid)) {
           userIds.push(uid);
         }
@@ -1455,7 +1599,24 @@ export class BackgroundTradingEngine {
 
   async shutdown() {
     try {
+      this.started = false;
       this.status.started = false;
+      if (this.monitorTimer) {
+        clearInterval(this.monitorTimer);
+        this.monitorTimer = null;
+      }
+      if (this.scanTimer) {
+        clearInterval(this.scanTimer);
+        this.scanTimer = null;
+      }
+      if (this.initMonitorTimer) {
+        clearTimeout(this.initMonitorTimer);
+        this.initMonitorTimer = null;
+      }
+      if (this.initScanTimer) {
+        clearTimeout(this.initScanTimer);
+        this.initScanTimer = null;
+      }
       const userIds = await repo.getAllActiveAutoUsers().catch(() => [SYSTEM_WORKER_USER_ID]);
       if (!userIds.includes(SYSTEM_WORKER_USER_ID)) userIds.push(SYSTEM_WORKER_USER_ID);
       for (const uid of userIds) {

@@ -87,6 +87,30 @@ export function getVapidStatus() {
   };
 }
 
+function shouldSendWebPushForEvent(
+  eventType: AppNotification['eventType'],
+  notifyPrefs?: Record<string, any> | null
+): boolean {
+  if (!notifyPrefs) return true;
+  if (notifyPrefs.push === false) return false;
+  switch (eventType) {
+    case 'TRADE_OPEN':
+      return notifyPrefs.onOpen !== false;
+    case 'TRADE_CLOSE':
+    case 'TP_HIT':
+    case 'SL_HIT':
+      return notifyPrefs.onClose !== false;
+    case 'LIQ_WARNING':
+    case 'LIQUIDATED':
+    case 'EMERGENCY_STOP':
+      return notifyPrefs.onRisk !== false;
+    case 'ENGINE_ERROR':
+      return notifyPrefs.onError !== false;
+    default:
+      return true;
+  }
+}
+
 export async function emitAlert(params: {
   userId: string;
   eventType: AppNotification['eventType'];
@@ -96,12 +120,12 @@ export async function emitAlert(params: {
   body: string;
   meta?: Record<string, any>;
   sendPush?: boolean;
+  forcePush?: boolean;
 }) {
   const userId = String(params.userId || '').trim();
   if (!userId) {
     throw new Error('INVALID_USER_ID');
   }
-  void SYSTEM_WORKER_USER_ID;
   const notification: AppNotification = {
     id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     userId,
@@ -119,36 +143,56 @@ export async function emitAlert(params: {
 
   if (params.sendPush !== false) {
     try {
-      getVapidKeys();
-      const subs = await repo.getPushSubscriptions(userId);
-      if (subs.length > 0) {
-        const payload = JSON.stringify({
-          title: params.title,
-          body: params.body,
-          type: params.eventType,
-          symbol: params.symbol,
-          tag: `${params.eventType}-${params.symbol || 'sys'}`,
-          url: '/',
-        });
+      let allowPush = true;
+      if (!params.forcePush && userId !== SYSTEM_WORKER_USER_ID) {
+        const settings = await repo.getBotSettings(userId).catch(() => null);
+        allowPush = shouldSendWebPushForEvent(params.eventType, settings?.notifyPrefs);
+      }
 
-        await Promise.allSettled(
-          subs.map(async (sub) => {
-            try {
-              await webpush.sendNotification(
-                {
-                  endpoint: sub.endpoint,
-                  keys: { p256dh: sub.p256dh, auth: sub.auth },
-                },
-                payload
-              );
-            } catch (err: any) {
-              const code = err?.statusCode;
-              if (code === 404 || code === 410) {
-                await repo.removePushSubscription(sub.endpoint);
+      if (allowPush) {
+        getVapidKeys();
+        const subs = await repo.getPushSubscriptions(userId);
+        if (subs.length > 0) {
+          const payload = JSON.stringify({
+            id: notification.id,
+            title: params.title,
+            body: params.body,
+            type: params.eventType,
+            severity: params.severity,
+            symbol: params.symbol,
+            tag: `${params.eventType}-${params.symbol || 'sys'}-${notification.id}`,
+            url: '/',
+            ts: Date.now(),
+          });
+
+          await Promise.allSettled(
+            subs.map(async (sub) => {
+              try {
+                await webpush.sendNotification(
+                  {
+                    endpoint: sub.endpoint,
+                    keys: { p256dh: sub.p256dh, auth: sub.auth },
+                  },
+                  payload,
+                  {
+                    TTL: 3600,
+                    urgency: 'high',
+                  }
+                );
+              } catch (err: any) {
+                const code = err?.statusCode;
+                if (code === 404 || code === 410) {
+                  await repo.removePushSubscription(sub.endpoint);
+                } else {
+                  console.warn(
+                    `[push] sendNotification failed (${code ?? 'ERR'}):`,
+                    err?.body || err?.message || err
+                  );
+                }
               }
-            }
-          })
-        );
+            })
+          );
+        }
       }
     } catch (e) {
       console.error('[push] delivery error:', e);

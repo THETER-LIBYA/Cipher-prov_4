@@ -1477,6 +1477,29 @@ export const repo = {
     saveLocalStore(store);
   },
 
+  async listPushSubscribedUserIds(): Promise<string[]> {
+    const ids = new Set<string>();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('cx_push_subscriptions')
+        .select('user_id')
+        .limit(500);
+      if (assertSupabaseOk('listPushSubscribedUserIds', error) && data) {
+        for (const r of data) {
+          const uid = String(r.user_id || '').trim();
+          if (uid && uid !== SYSTEM_WORKER_USER_ID) ids.add(uid);
+        }
+        return [...ids];
+      }
+    }
+    for (const s of getLocal().pushSubscriptions) {
+      const uid = String(s.userId || '').trim();
+      if (uid && uid !== SYSTEM_WORKER_USER_ID) ids.add(uid);
+    }
+    return [...ids];
+  },
+
   async getSignals(userId: string, limit = 300): Promise<any[]> {
     userId = assertUserId(userId);
     const sb = getSupabaseAdmin();

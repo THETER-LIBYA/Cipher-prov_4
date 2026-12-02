@@ -1859,6 +1859,22 @@ export class CipherClientEngine {
   private async browserNotify(title: string, body: string) {
     if (!this.settingsData.notifyOn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        if (reg) {
+          const pushSub = await reg.pushManager?.getSubscription().catch(() => null);
+          // When server Web Push is active, skip duplicate foreground client notifications
+          if (pushSub) return;
+          await reg.showNotification(title, {
+            body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            tag: `${title}-${Date.now()}`,
+            dir: 'auto',
+          });
+          return;
+        }
+      }
       new Notification(title, { body, tag: title });
     } catch {
       // ignore

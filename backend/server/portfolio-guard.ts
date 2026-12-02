@@ -596,6 +596,14 @@ export async function closePaperPosition(params: {
       note: `إلغاء أمر معلق ${pos.symbol}: ${params.reasonLabel}`,
     });
     await repo.upsertTrade(pos);
+    await emitAlert({
+      userId,
+      eventType: 'INFO',
+      severity: 'warning',
+      symbol: pos.symbol,
+      title: `إلغاء أمر معلق — ${pos.symbol}`,
+      body: `${params.reasonLabel} (${params.outcome})`,
+    }).catch(() => undefined);
     return pos;
   }
 

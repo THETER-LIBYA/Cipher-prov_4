@@ -667,14 +667,20 @@ export function buildPlan(
           real: false,
         };
   };
-  const t1 = pick(1.0, 2.2, 1.5);
-  const t2 = pick(Math.max(2.0, R(t1.p) + 0.4), 4.5, Math.max(2.5, R(t1.p) + 1));
-  const t3 = pick(Math.max(3.5, R(t2.p) + 0.8), 8, Math.max(4, R(t2.p) + 1.5));
+  const isScalp = cfg.mode === 'scalp';
+  const t1 = isScalp ? pick(1.0, 1.85, 1.35) : pick(1.0, 2.2, 1.5);
+  const t2 = isScalp
+    ? pick(Math.max(1.7, R(t1.p) + 0.35), 3.1, Math.max(2.1, R(t1.p) + 0.75))
+    : pick(Math.max(2.0, R(t1.p) + 0.4), 4.5, Math.max(2.5, R(t1.p) + 1));
+  const t3 = isScalp
+    ? pick(Math.max(2.5, R(t2.p) + 0.6), 4.6, Math.max(3.1, R(t2.p) + 1.1))
+    : pick(Math.max(3.5, R(t2.p) + 0.8), 8, Math.max(4, R(t2.p) + 1.5));
   const tpPcts = cfg.tpPcts || [40, 35, 25];
   const tps = [t1, t2, t3].map((t, k) => ({ ...t, r: R(t.p), pct: tpPcts[k] ?? [40, 35, 25][k] }));
   for (let k = 1; k < 3; k++) {
     if (long ? tps[k].p <= tps[k - 1].p : tps[k].p >= tps[k - 1].p) {
-      tps[k].p = rt(long ? tps[k - 1].p + risk : tps[k - 1].p - risk, 'near');
+      const fallbackStep = isScalp ? 0.65 * risk : risk;
+      tps[k].p = rt(long ? tps[k - 1].p + fallbackStep : tps[k - 1].p - fallbackStep, 'near');
       tps[k].r = R(tps[k].p);
       tps[k].real = false;
       tps[k].label = tps[k].r.toFixed(1) + 'R';
@@ -723,6 +729,14 @@ export function buildPlan(
   const slipOut = dynSlip;
   const feeR = (entry * (feeIn + slipIn + feeOut + slipOut)) / risk;
   const estSlippageCostR = (entry * (slipIn + slipOut)) / risk;
+  if (isScalp && A.book && isN(A.book.spreadBps) && risk > 0) {
+    const spreadR = (entry * (A.book.spreadBps / 10_000)) / risk;
+    if (spreadR > 0.22) {
+      return fail(
+        `السبريد الحالي (${A.book.spreadBps.toFixed(1)}bps) يستهلك ${(spreadR * 100).toFixed(0)}% من مسافة الوقف في السكالبينج`
+      );
+    }
+  }
   if (feeR > (cfg.maxFeeR || 0.3)) {
     return fail(`الرسوم+الانزلاق (${slippageBps.toFixed(1)}bps) تأكل ${feeR.toFixed(2)}R (الحد ${(cfg.maxFeeR || 0.3).toFixed(2)}R) — وقف ضيق جداً لهذا الإطار`);
   }
@@ -730,7 +744,8 @@ export function buildPlan(
     return fail(`العائد الصافي إلى TP1 (${(tps[0].r - feeR).toFixed(2)}R) أقل من الحد بعد الرسوم والانزلاق`);
   }
 
-  const limitExpireBars = cfg.limitExpireBars ?? 8;
+  const rawLimitExpireBars = cfg.limitExpireBars ?? 8;
+  const limitExpireBars = isScalp ? Math.min(rawLimitExpireBars, 6) : rawLimitExpireBars;
   const zoneTxt = `[${f2(best.lo)} – ${f2(best.hi)}]`;
   const checks: { ok: boolean | null; label: string; detail: string }[] = [];
   const nowRisk = Math.abs(price - stop);

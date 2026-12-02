@@ -706,6 +706,33 @@ async function reconcileExternalClose(params: {
     updatedPos = syncProt.position;
   }
 
+  const pnlNum = Number(updatedPos.realizedPnlUsdt || 0);
+  const pnlTxt = `${pnlNum >= 0 ? '+' : ''}${pnlNum.toFixed(2)} USDT`;
+  const closeEventType: 'TP_HIT' | 'SL_HIT' | 'TRADE_CLOSE' =
+    nextStatus === 'PARTIALLY_CLOSED'
+      ? addedPnl >= 0
+        ? 'TP_HIT'
+        : 'TRADE_CLOSE'
+      : addedPnl > 0
+        ? 'TP_HIT'
+        : addedPnl < 0
+          ? 'SL_HIT'
+          : 'TRADE_CLOSE';
+
+  await emitAlert({
+    userId,
+    eventType: closeEventType,
+    severity: addedPnl >= 0 ? 'success' : 'danger',
+    symbol: position.symbol,
+    title:
+      nextStatus === 'CLOSED'
+        ? `${addedPnl >= 0 ? 'إغلاق رابح' : 'إغلاق / وقف خسارة'} LIVE — ${position.symbol}`
+        : `جني/إغلاق جزئي LIVE — ${position.symbol}`,
+    body: `${position.exchange.toUpperCase()} (${position.side}) · سعر ${exitPx} · ${
+      nextStatus === 'CLOSED' ? `الصافي ${pnlTxt}` : `المتبقي ${nextRemaining} · الصافي ${pnlTxt}`
+    }`,
+  }).catch(() => undefined);
+
   await platformRepo.appendAuditLog({
     actorUserId: userId,
     actorRole: 'user',
@@ -1126,6 +1153,28 @@ async function executeVerifiedClose(
           feeUnknown: closedPos.feeUnknown,
         },
       });
+
+      const reasonTxt = String(reason || closedPos.meta?.closeReason || '');
+      const isSl = /وقف|SL/i.test(reasonTxt);
+      const isTp = /هدف|ربح|TP/i.test(reasonTxt);
+      const closedEventType: 'SL_HIT' | 'TP_HIT' | 'TRADE_CLOSE' = isSl
+        ? 'SL_HIT'
+        : isTp
+          ? 'TP_HIT'
+          : 'TRADE_CLOSE';
+      const pnlVal = Number(closedPos.realizedPnlUsdt || 0);
+      await emitAlert({
+        userId,
+        eventType: closedEventType,
+        severity: pnlVal >= 0 ? 'success' : 'danger',
+        symbol: pos.symbol,
+        title: isSl
+          ? `وقف خسارة LIVE — ${pos.symbol}`
+          : isTp
+            ? `تحقق هدف LIVE — ${pos.symbol}`
+            : `إغلاق صفقة LIVE — ${pos.symbol}`,
+        body: `${pos.exchange.toUpperCase()} (${pos.side}) · خروج ${closedPos.markPrice} · الصافي ${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(2)} USDT`,
+      }).catch(() => undefined);
 
       return { ok: true, position: closedPos, order: lastOrderRec };
     }
@@ -1621,6 +1670,15 @@ export const liveEngine = {
         });
         positions[0] = protRes.position;
       }
+
+      await emitAlert({
+        userId,
+        eventType: 'TRADE_OPEN',
+        severity: 'success',
+        symbol: ord.symbol,
+        title: `تنفيذ أمر LIMIT حقيقى LIVE — ${posSide} ${ord.symbol}`,
+        body: `${dec.connection.exchange.toUpperCase()} · دخول @ ${fillPx} · الكمية ${roundQty(newExecQty)}${createdPos.stopLoss ? ` · وقف ${createdPos.stopLoss}` : ''}`,
+      }).catch(() => undefined);
     };
 
     for (const ord of activeOrders) {
@@ -1703,6 +1761,14 @@ export const liveEngine = {
               outcome: 'SUCCESS',
               reason: `انتهت صلاحية أمر LIMIT المعلق لـ ${ord.symbol} وتم إلغاؤه وتأكيده على المنصة`,
             });
+            await emitAlert({
+              userId,
+              eventType: 'INFO',
+              severity: 'warning',
+              symbol: ord.symbol,
+              title: `انتهاء أمر معلق LIVE — ${ord.symbol}`,
+              body: `انتهت صلاحية أمر LIMIT (${ord.side}) على ${dec.connection.exchange.toUpperCase()} دون تنفيذ وتم إلغاؤه.`,
+            }).catch(() => undefined);
           }
         }
 
@@ -2609,8 +2675,13 @@ export const liveEngine = {
       eventType: 'TRADE_OPEN',
       severity: 'success',
       symbol,
-      title: `أمر حقيقي LIVE: ${comp.positionSide} ${symbol}`,
-      body: `${connection.exchange.toUpperCase()} · الكمية ${comp.qty} · رافعة ×${comp.leverage} · الحالة ${updatedOrder.status}`,
+      title:
+        orderType === 'LIMIT'
+          ? `أمر معلق LIVE LIMIT: ${comp.positionSide} ${symbol}`
+          : `صفقة حقيقية LIVE: ${comp.positionSide} ${symbol}`,
+      body: `${connection.exchange.toUpperCase()} · ${
+        position ? `دخول ${position.entryPrice}` : `سعر الأمر ${comp.entryPrice}`
+      } · الكمية ${comp.qty} · رافعة ×${comp.leverage} · وقف ${comp.stopLoss}`,
     }).catch(() => undefined);
 
     return { ok: true, position, order: updatedOrder };
@@ -2693,6 +2764,14 @@ export const liveEngine = {
       await refreshLiveBalanceSnapshotOnly(userId, ord.connectionId, fetchImpl).catch(
         () => undefined
       );
+      await emitAlert({
+        userId,
+        eventType: 'INFO',
+        severity: 'warning',
+        symbol: ord.symbol,
+        title: `إلغاء أمر LIVE — ${ord.symbol}`,
+        body: `تم إلغاء أمر ${ord.orderType} (${ord.side}) على ${dec.connection.exchange.toUpperCase()}.`,
+      }).catch(() => undefined);
     } else {
       await platformRepo.saveLiveOrder({
         ...ord,

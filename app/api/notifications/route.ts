@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
       title: body.title || 'CIPHER X PRO Alert Test',
       body: body.body || 'Real-time notifications and Web Push are active.',
       sendPush: body.sendPush !== false,
+      forcePush: body.forcePush !== false,
     });
     return NextResponse.json({ ok: true, notification: n });
   } catch (err: any) {

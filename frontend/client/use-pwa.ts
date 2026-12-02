@@ -102,6 +102,24 @@ export function usePWAInstall() {
   };
 }
 
+function applicationServerKeyMatches(
+  sub: PushSubscription,
+  expectedKeyBytes: Uint8Array
+): boolean {
+  try {
+    const existing = sub.options?.applicationServerKey;
+    if (!existing) return true;
+    const view = new Uint8Array(existing);
+    if (view.length !== expectedKeyBytes.length) return false;
+    for (let i = 0; i < view.length; i++) {
+      if (view[i] !== expectedKeyBytes[i]) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; error?: string }> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
     return { ok: false, error: 'Browser does not support Web Push' };
@@ -114,17 +132,22 @@ export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; 
   const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
   await navigator.serviceWorker.ready;
 
-  const keyRes = await fetch('/api/push');
+  const keyRes = await fetch('/api/push', { cache: 'no-store' });
   const keyJson = await keyRes.json();
   if (!keyJson.ok || !keyJson.publicKey) {
     return { ok: false, error: 'Unable to retrieve public VAPID key' };
   }
+  const expectedKeyBytes = urlBase64ToUint8Array(keyJson.publicKey);
 
   let sub = await reg.pushManager.getSubscription();
+  if (sub && !applicationServerKeyMatches(sub, expectedKeyBytes)) {
+    await sub.unsubscribe().catch(() => undefined);
+    sub = null;
+  }
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(keyJson.publicKey),
+      applicationServerKey: expectedKeyBytes,
     });
   }
 
@@ -138,6 +161,47 @@ export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; 
     return { ok: false, error: saveJson.error || 'Failed to save push subscription on server' };
   }
   return { ok: true };
+}
+
+export async function syncExistingWebPushSubscription(userId?: string): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    typeof Notification === 'undefined' ||
+    Notification.permission !== 'granted'
+  ) {
+    return false;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) return false;
+
+    const keyRes = await fetch('/api/push', { cache: 'no-store' });
+    const keyJson = await keyRes.json().catch(() => null);
+    if (keyJson?.ok && keyJson?.publicKey) {
+      const expectedKeyBytes = urlBase64ToUint8Array(keyJson.publicKey);
+      if (!applicationServerKeyMatches(sub, expectedKeyBytes)) {
+        await sub.unsubscribe().catch(() => undefined);
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedKeyBytes,
+        });
+      }
+    }
+
+    const saveRes = await fetch('/api/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, subscription: sub.toJSON() }),
+    });
+    const saveJson = await saveRes.json().catch(() => null);
+    return Boolean(saveJson?.ok);
+  } catch {
+    return checkWebPushSubscribed();
+  }
 }
 
 export async function checkWebPushSubscribed(): Promise<boolean> {

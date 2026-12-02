@@ -57,14 +57,19 @@ self.addEventListener('push', (event) => {
     payload = { title: 'CIPHER X PRO', body: event.data.text() };
   }
   const title = payload.title || 'CIPHER X PRO';
+  const criticalTypes = ['SL_HIT', 'LIQ_WARNING', 'LIQUIDATED', 'EMERGENCY_STOP'];
+  const isCritical =
+    payload.severity === 'danger' || criticalTypes.includes(String(payload.type || ''));
   const options = {
     body: payload.body || '',
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    tag: payload.tag || 'cipher-x-pro-alert',
+    tag: payload.tag || `cipher-x-${Date.now()}`,
     renotify: true,
-    dir: 'rtl',
-    lang: 'ar',
+    vibrate: isCritical ? [240, 90, 240, 90, 240] : [160, 70, 160],
+    requireInteraction: isCritical,
+    timestamp: payload.ts || Date.now(),
+    dir: 'auto',
     data: { url: payload.url || '/', type: payload.type || 'INFO' },
   };
   event.waitUntil(self.registration.showNotification(title, options));

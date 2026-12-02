@@ -47,7 +47,11 @@ import {
   saveOfflineSnapshot,
   type OfflineMarketSummary,
 } from '@/frontend/client/offline-store';
-import { checkWebPushSubscribed, useOnlineStatus } from '@/frontend/client/use-pwa';
+import {
+  checkWebPushSubscribed,
+  syncExistingWebPushSubscription,
+  useOnlineStatus,
+} from '@/frontend/client/use-pwa';
 import ActivationGate from './ActivationGate';
 import ChartTab from './ChartTab';
 import MarketTab from './MarketTab';
@@ -256,6 +260,7 @@ export default function CipherXApp() {
             setAccessLoaded(true);
           }
         }
+        syncExistingWebPushSubscription().then(setPushSubscribed).catch(() => undefined);
       }
       const liveUrl =
         tradingModeRef.current === 'LIVE'
