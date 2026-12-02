@@ -220,22 +220,43 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
         );
       }
       if (u.pathname.endsWith('/openOrders')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (u.pathname.endsWith('/openAlgoOrders')) {
         return new Response(
           JSON.stringify(
             openSlOrders.map((o) => ({
-              orderId: o.orderId,
-              clientOrderId: o.clientOrderId,
+              algoId: o.orderId.replace(/^algo:/, ''),
+              clientAlgoId: o.clientOrderId,
               symbol: 'BTCUSDT',
               side: 'SELL',
-              type: o.type,
-              status: 'NEW',
-              origQty: o.qty,
-              executedQty: '0',
-              stopPrice: o.stopPrice,
+              orderType: o.type,
+              algoStatus: 'NEW',
+              quantity: o.qty,
+              triggerPrice: o.stopPrice,
+              reduceOnly: true,
             }))
           ),
           { status: 200 }
         );
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'POST') {
+        const type = u.searchParams.get('type') || 'STOP_MARKET';
+        const cid = u.searchParams.get('clientAlgoId') || '';
+        const qty = u.searchParams.get('quantity') || '0.010';
+        const aid = String(++ordSeq);
+        openSlOrders.push({ orderId: `algo:${aid}`, clientOrderId: cid, qty, stopPrice: u.searchParams.get('triggerPrice') || '58800', type });
+        return new Response(
+          JSON.stringify({ algoId: aid, clientAlgoId: cid, symbol: 'BTCUSDT', side: 'SELL', orderType: type, algoStatus: 'NEW', quantity: qty }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'DELETE') {
+        const rawId = u.searchParams.get('algoId') || '';
+        const prefixed = `algo:${rawId}`;
+        canceledOrderIds.push(prefixed);
+        openSlOrders = openSlOrders.filter((o) => o.orderId !== prefixed && o.orderId !== rawId);
+        return new Response(JSON.stringify({ algoId: rawId, algoStatus: 'CANCELED' }), { status: 200 });
       }
       if (u.pathname.endsWith('/order') && init?.method === 'POST') {
         const type = u.searchParams.get('type') || 'MARKET';
@@ -394,7 +415,7 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
       if (u.pathname.endsWith('/positionRisk')) {
         return new Response(JSON.stringify(exchangeQty > 0 ? [{ symbol: 'ETHUSDT', positionAmt: String(exchangeQty), entryPrice: '3000', markPrice: '2990', leverage: '5' }] : []), { status: 200 });
       }
-      if (u.pathname.endsWith('/openOrders')) return new Response(JSON.stringify([]), { status: 200 });
+      if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders')) return new Response(JSON.stringify([]), { status: 200 });
       if (u.pathname.endsWith('/order') && init?.method === 'POST') {
         calls++;
         // Fail every emergency close attempt -> position stays exposed on exchange!
@@ -462,8 +483,32 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
       if (u.pathname.endsWith('/fapi/v2/account')) {
         return new Response(JSON.stringify({ canTrade: true, canWithdraw: false, totalWalletBalance: '3000', availableBalance: '2800', assets: [{ asset: 'USDT', walletBalance: '3000', availableBalance: '2800' }] }), { status: 200 });
       }
-      if (u.pathname.endsWith('/positionRisk') || u.pathname.endsWith('/openOrders')) return new Response(JSON.stringify([]), { status: 200 });
+      if (u.pathname.endsWith('/positionRisk') || u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders')) return new Response(JSON.stringify([]), { status: 200 });
       if (u.pathname.endsWith('/userTrades')) return new Response(JSON.stringify([]), { status: 200 });
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'POST') {
+        const type = u.searchParams.get('type') || 'STOP_MARKET';
+        const qty = u.searchParams.get('quantity') || '0.010';
+        const aid = `${++seqId}`;
+        if (type === 'STOP_MARKET') {
+          if (failSecondSl && Number(qty) > 0.005) {
+            callSequence.push(`PLACE_SL_FAIL:${qty}`);
+            return new Response(JSON.stringify({ code: -2021, msg: 'SL upgrade rejected' }), { status: 400 });
+          }
+          callSequence.push(`PLACE_SL_OK:algo:${aid}:${qty}`);
+          return new Response(JSON.stringify({ algoId: aid, algoStatus: 'NEW', quantity: qty }), { status: 200 });
+        }
+        if (type === 'TAKE_PROFIT_MARKET') {
+          callSequence.push(`PLACE_TP_OK:algo:${aid}:${qty}`);
+          return new Response(JSON.stringify({ algoId: aid, algoStatus: 'NEW', quantity: qty }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ algoId: aid, algoStatus: 'NEW', quantity: qty }), { status: 200 });
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'DELETE') {
+        const aid = u.searchParams.get('algoId') || u.searchParams.get('clientAlgoId') || '';
+        const prefixed = `algo:${aid}`;
+        callSequence.push(`CANCEL:${prefixed}`);
+        return new Response(JSON.stringify({ algoId: aid, algoStatus: 'CANCELED' }), { status: 200 });
+      }
       if (u.pathname.endsWith('/order') && init?.method === 'GET') {
         const execQ = limStatus === 'PARTIALLY_FILLED' ? '0.004' : '0.010';
         const avgP = limStatus === 'PARTIALLY_FILLED' ? '60000' : '59700';
@@ -725,7 +770,7 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
       const u = new URL(url);
       if (u.pathname.endsWith('/time')) return new Response(JSON.stringify({ serverTime: Date.now() }), { status: 200 });
       if (u.pathname.endsWith('/fapi/v2/account')) return new Response(JSON.stringify({ canTrade: true, canWithdraw: false, totalWalletBalance: '2000', availableBalance: '1800', assets: [{ asset: 'USDT', walletBalance: '2000', availableBalance: '1800' }] }), { status: 200 });
-      if (u.pathname.endsWith('/positionRisk') || u.pathname.endsWith('/openOrders')) return new Response(JSON.stringify([]), { status: 200 });
+      if (u.pathname.endsWith('/positionRisk') || u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders')) return new Response(JSON.stringify([]), { status: 200 });
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
 
@@ -882,9 +927,16 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
         return new Response(JSON.stringify({ canTrade: true, canWithdraw: false, totalWalletBalance: '2000', availableBalance: '1900', assets: [{ asset: 'USDT', walletBalance: '2000', availableBalance: '1900' }] }), { status: 200 });
       }
       if (u.pathname.endsWith('/positionRisk')) return new Response(JSON.stringify(exOpenPos), { status: 200 });
-      if (u.pathname.endsWith('/openOrders')) return new Response(JSON.stringify([]), { status: 200 });
+      if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders')) return new Response(JSON.stringify([]), { status: 200 });
       if (u.pathname.endsWith('/userTrades')) return new Response(JSON.stringify(exTrades), { status: 200 });
       if (u.pathname.endsWith('/income')) return new Response(JSON.stringify(exIncome), { status: 200 });
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ algoId: 'sl-resized-9', algoStatus: 'NEW', quantity: u.searchParams.get('quantity') }), { status: 200 });
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'DELETE') {
+        canceledOrds.push(`algo:${u.searchParams.get('algoId') || ''}`);
+        return new Response(JSON.stringify({ algoStatus: 'CANCELED' }), { status: 200 });
+      }
       if (u.pathname.endsWith('/order') && init?.method === 'POST') {
         return new Response(JSON.stringify({ orderId: 'sl-resized-9', status: 'NEW', origQty: u.searchParams.get('quantity'), executedQty: '0' }), { status: 200 });
       }
@@ -963,7 +1015,7 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
     expect(afterPart.realizedPnlUsdt).toBeCloseTo(40 - 0.32 - 0.25, 4); // entry PnL/fee NOT double-counted!
     expect(afterPart.feesUsdt).toBeCloseTo(0.92, 4);
     expect(afterPart.fundingFeesUsdt).toBeCloseTo(0.25, 4);
-    expect(afterPart.slOrderId).toBe('sl-resized-9');
+    expect(afterPart.slOrderId).toBe('algo:sl-resized-9');
 
     // External Full Close of remaining 6 via two fills (162 & 164), PLUS duplicate t-exit-p1 in exchange response (must dedupe!)
     exOpenPos = [];
@@ -979,7 +1031,7 @@ describe('CIPHER X PRO V9 — Execution Integrity, Reconciliation & Distributed 
     expect(afterFull.reconciliationStatus).toBe('SYNCED');
     expect(afterFull.feesUsdt).toBeCloseTo(1.4, 4); // 0.60 + 0.32 + 0.24 + 0.24
     expect(afterFull.fundingFeesUsdt).toBeCloseTo(0.25, 4); // funding NOT double-counted!
-    expect(canceledOrds.includes('sl-resized-9')).toBe(true);
+    expect(canceledOrds.includes('algo:sl-resized-9')).toBe(true);
 
     // Crypto Vault production guard & key rotation verification
     const prevNodeEnv = process.env.NODE_ENV;

@@ -1015,7 +1015,7 @@ describe('VIP Institutional Upgrade — Exchange Brackets, Dynamic Slippage/Fees
           { status: 200 }
         );
       }
-      if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/income')) {
+      if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders') || u.pathname.endsWith('/income')) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
       if (u.pathname.endsWith('/userTrades')) {
@@ -1023,6 +1023,23 @@ describe('VIP Institutional Upgrade — Exchange Brackets, Dynamic Slippage/Fees
       }
       if (u.pathname.endsWith('/leverage')) {
         return new Response(JSON.stringify({ leverage: 5 }), { status: 200 });
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'POST') {
+        const aid = String(++ordSeq);
+        return new Response(
+          JSON.stringify({
+            algoId: aid,
+            clientAlgoId: u.searchParams.get('clientAlgoId') || '',
+            symbol: 'BTCUSDT',
+            orderType: u.searchParams.get('type') || 'STOP_MARKET',
+            algoStatus: 'NEW',
+            quantity: u.searchParams.get('quantity') || '0.01',
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ algoStatus: 'CANCELED' }), { status: 200 });
       }
       if (u.pathname.endsWith('/order') && init?.method === 'POST') {
         const type = u.searchParams.get('type') || 'MARKET';

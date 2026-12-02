@@ -606,7 +606,7 @@ describe('CIPHER X PRO V7 — Security, Trading Integrity & Production Hardening
       if (u.pathname.endsWith('/positionRisk')) {
         return new Response(JSON.stringify(openExchangePositions), { status: 200 });
       }
-      if (u.pathname.endsWith('/openOrders')) {
+      if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders')) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
       if (u.pathname.endsWith('/leverage')) {
@@ -614,6 +614,30 @@ describe('CIPHER X PRO V7 — Security, Trading Integrity & Production Hardening
       }
       if (u.pathname.endsWith('/userTrades')) {
         return new Response(JSON.stringify(recentTradesToReturn), { status: 200 });
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'POST') {
+        const type = u.searchParams.get('type') || 'STOP_MARKET';
+        if (type === 'STOP_MARKET' && slShouldFail) {
+          return new Response(JSON.stringify({ code: -2021, msg: 'Order would immediately trigger' }), { status: 400 });
+        }
+        const algoId = 900000 + placedOrders.length;
+        const rec = {
+          algoId,
+          orderId: algoId,
+          clientAlgoId: u.searchParams.get('clientAlgoId') || `cid-${placedOrders.length}`,
+          symbol: u.searchParams.get('symbol') || 'BTCUSDT',
+          side: u.searchParams.get('side') || 'SELL',
+          orderType: type,
+          algoStatus: 'NEW',
+          quantity: u.searchParams.get('quantity') || '0.010',
+          triggerPrice: u.searchParams.get('triggerPrice') || '59000',
+          reduceOnly: true,
+        };
+        placedOrders.push(rec);
+        return new Response(JSON.stringify(rec), { status: 200 });
+      }
+      if (u.pathname.endsWith('/algoOrder') && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ algoStatus: 'CANCELED' }), { status: 200 });
       }
       if (u.pathname.endsWith('/order') && init?.method === 'POST') {
         const type = u.searchParams.get('type') || 'MARKET';

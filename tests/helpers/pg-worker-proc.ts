@@ -111,6 +111,32 @@ function makeChildBinanceFetch(origFetch: typeof globalThis.fetch): HttpFetchLik
         { status: 200 }
       );
     }
+    if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/openAlgoOrders')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (u.pathname.endsWith('/algoOrder') && init?.method === 'POST') {
+      const cid = u.searchParams.get('clientAlgoId') || '';
+      const orderType = u.searchParams.get('type') || '';
+      const side = u.searchParams.get('side') || '';
+      const qty = u.searchParams.get('quantity') || '0';
+      exchangePlacedOrders.push({ clientOrderId: cid, orderType, side, qty });
+      return new Response(
+        JSON.stringify({
+          algoId: `${process.pid}${exchangePlacedOrders.length}`,
+          clientAlgoId: cid,
+          symbol: u.searchParams.get('symbol') || 'BTCUSDT',
+          side,
+          orderType,
+          algoStatus: 'NEW',
+          quantity: qty,
+          triggerPrice: u.searchParams.get('triggerPrice') || '0',
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.pathname.endsWith('/algoOrder') && init?.method === 'DELETE') {
+      return new Response(JSON.stringify({ algoStatus: 'CANCELED' }), { status: 200 });
+    }
     if (u.pathname.endsWith('/order') && init?.method === 'POST') {
       const cid = u.searchParams.get('newClientOrderId') || '';
       const orderType = u.searchParams.get('type') || '';
