@@ -527,11 +527,61 @@ export default function CipherXApp() {
 
   const handleToggleAutoMode = async () => {
     if (autoToggleBusy) return;
-    const currentlyAuto =
-      botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
+    const inLiveMode = liveSettings?.tradingMode === 'LIVE';
+    const currentlyAuto = inLiveMode
+      ? Boolean(liveSettings?.autoTradeEnabled) && !liveSettings?.liveEmergencyStopped
+      : botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
     const nextMode = currentlyAuto ? 'MANUAL' : 'AUTO';
+    if (inLiveMode && nextMode === 'AUTO' && liveSettings?.liveEmergencyStopped) {
+      addToast('Clear LIVE EMERGENCY STOP in Wallet before enabling LIVE Auto', 'bad');
+      return;
+    }
     setAutoToggleBusy(true);
     try {
+      if (inLiveMode) {
+        const [liveRes, paperRes] = await Promise.all([
+          fetch('/api/live-trading', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_live_settings',
+              settings: { autoTradeEnabled: nextMode === 'AUTO' },
+            }),
+          }),
+          fetch('/api/auto-trade', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_settings',
+              settings: {
+                executionMode: nextMode,
+                autoTradeEnabled: nextMode === 'AUTO',
+              },
+            }),
+          }),
+        ]);
+        const liveJson = await liveRes.json().catch(() => null);
+        const paperJson = await paperRes.json().catch(() => null);
+        if (!liveRes.ok || !liveJson?.ok) {
+          addToast(liveJson?.error || 'Unable to toggle LIVE auto-execution mode', 'bad');
+          return;
+        }
+        if (liveJson.liveSettings) setLiveSettings(liveJson.liveSettings);
+        if (paperJson?.settings) setBotSettings(paperJson.settings);
+        engine.applyServerBotSettings({
+          executionMode: nextMode,
+          autoTradeEnabled: nextMode === 'AUTO',
+        });
+        addToast(
+          nextMode === 'AUTO'
+            ? 'LIVE Auto Execution (AUTO) enabled ✔'
+            : 'LIVE Auto Execution paused (MANUAL)',
+          nextMode === 'AUTO' ? 'long' : 'info'
+        );
+        await refreshServerState();
+        return;
+      }
+
       const res = await fetch('/api/auto-trade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -675,7 +725,9 @@ export default function CipherXApp() {
   const activeTradingMode = liveSettings?.tradingMode || 'PAPER';
   const activeConn = connections.find((c) => c.id === liveSettings?.activeConnectionId) || null;
   const isAutoExecution =
-    botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
+    activeTradingMode === 'LIVE'
+      ? Boolean(liveSettings?.autoTradeEnabled) && !liveSettings?.liveEmergencyStopped
+      : botSettings?.executionMode === 'AUTO' && !botSettings?.emergencyStopped;
 
   const navItems: { k: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
     { k: 'market', label: 'Markets', icon: <BarChart3 size={20} /> },
@@ -1129,6 +1181,7 @@ export default function CipherXApp() {
                 botSettings={botSettings}
                 access={access}
                 tradingMode={activeTradingMode}
+                liveSettings={liveSettings}
                 liveSnapshot={liveSnapshot}
                 activeConnection={activeConn}
                 onOpenWallet={() => navigateTab('wallet')}

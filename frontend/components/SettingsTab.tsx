@@ -30,6 +30,7 @@ import type {
   ExchangeConnectionPublic,
   ExecutionMode,
   LiveAccountSnapshot,
+  LiveTradingSettings,
   PaperWallet,
   SmartTpSensitivity,
   TradingMode,
@@ -50,6 +51,7 @@ interface SettingsTabProps {
   botSettings?: BotSettings | null;
   access?: ResolvedAccessState | null;
   tradingMode?: TradingMode;
+  liveSettings?: LiveTradingSettings | null;
   liveSnapshot?: LiveAccountSnapshot | null;
   activeConnection?: ExchangeConnectionPublic | null;
   onOpenWallet?: () => void;
@@ -121,6 +123,7 @@ export default function SettingsTab({
   botSettings,
   access = null,
   tradingMode = 'PAPER',
+  liveSettings = null,
   liveSnapshot = null,
   activeConnection = null,
   onOpenWallet,
@@ -223,23 +226,86 @@ export default function SettingsTab({
     return payload;
   };
 
+  const buildLiveSyncPatch = useCallback(
+    (patch: Partial<ClientSettings>): Record<string, any> => {
+      const lp: Record<string, any> = {};
+      if (patch.executionMode !== undefined) lp.autoTradeEnabled = patch.executionMode === 'AUTO';
+      if (patch.riskPct !== undefined) lp.riskPct = Math.max(0.1, Math.min(5, patch.riskPct));
+      if (patch.maxLev !== undefined) lp.maxLeverage = Math.max(1, Math.min(25, Math.round(patch.maxLev)));
+      if (patch.maxOpenPositions !== undefined)
+        lp.maxOpenPositions = Math.max(1, Math.min(10, Math.round(patch.maxOpenPositions)));
+      if (patch.maxPortfolioHeatPct !== undefined)
+        lp.maxPortfolioHeatPct = Math.max(0.5, Math.min(15, patch.maxPortfolioHeatPct));
+      if (patch.maxSameSidePositions !== undefined)
+        lp.maxSameSidePositions = Math.max(1, Math.min(6, Math.round(patch.maxSameSidePositions)));
+      if (patch.minLiqSafetyPct !== undefined)
+        lp.minLiqSafetyPct = Math.max(15, Math.min(70, patch.minLiqSafetyPct));
+      if (patch.minVolM !== undefined) lp.minVolumeUsdt = Math.max(0, patch.minVolM * 1_000_000);
+      if (patch.maxSpreadBps !== undefined) lp.maxSpreadBps = Math.max(1, Math.min(30, patch.maxSpreadBps));
+      return lp;
+    },
+    []
+  );
+
+  const syncAllToLiveGuard = useCallback(
+    async (src: ClientSettings) => {
+      const settingsPayload = {
+        riskPct: Math.max(0.1, Math.min(5, src.riskPct)),
+        maxLeverage: Math.max(1, Math.min(25, Math.round(src.maxLev))),
+        maxOpenPositions: Math.max(1, Math.min(10, Math.round(src.maxOpenPositions))),
+        maxPortfolioHeatPct: Math.max(0.5, Math.min(15, src.maxPortfolioHeatPct)),
+        maxSameSidePositions: Math.max(1, Math.min(6, Math.round(src.maxSameSidePositions))),
+        minLiqSafetyPct: Math.max(15, Math.min(70, src.minLiqSafetyPct)),
+        minVolumeUsdt: Math.max(0, src.minVolM * 1_000_000),
+        maxSpreadBps: Math.max(1, Math.min(30, src.maxSpreadBps)),
+      };
+      const res = await fetch('/api/live-trading', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update_live_settings', settings: settingsPayload }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.ok) {
+        onToast('Synced Capital & Filter limits to LIVE Guard ✔', 'info');
+        onSettingsSynced?.();
+      } else {
+        onToast(json?.error || 'Failed to sync LIVE Guard limits', 'bad');
+      }
+    },
+    [onSettingsSynced, onToast]
+  );
+
   const pushToServerNow = useCallback(
-    (updated: ClientSettings, includeExecutionMode = false) => {
+    (updated: ClientSettings, includeExecutionMode = false, livePatch?: Record<string, any>) => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       setSyncBadge('syncing');
       syncTimerRef.current = setTimeout(() => {
-        fetch('/api/auto-trade', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'update_settings',
-            settings: buildServerPatch(updated, includeExecutionMode),
-            clearEmergency: includeExecutionMode && updated.executionMode === 'AUTO',
-          }),
-        })
-          .then((r) => r.json())
-          .then((j) => {
-            if (j?.ok) {
+        const reqs: Promise<any>[] = [
+          fetch('/api/auto-trade', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_settings',
+              settings: buildServerPatch(updated, includeExecutionMode),
+              clearEmergency: includeExecutionMode && updated.executionMode === 'AUTO',
+            }),
+          }).then((r) => r.json()),
+        ];
+        if (tradingMode === 'LIVE' && livePatch && Object.keys(livePatch).length > 0) {
+          reqs.push(
+            fetch('/api/live-trading', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'update_live_settings',
+                settings: livePatch,
+              }),
+            }).then((r) => r.json())
+          );
+        }
+        Promise.all(reqs)
+          .then(([j, lj]) => {
+            if (j?.ok && (!lj || lj.ok)) {
               setSyncBadge('saved');
               onSettingsSynced?.();
             } else {
@@ -249,7 +315,7 @@ export default function SettingsTab({
           .catch(() => setSyncBadge('offline'));
       }, 450);
     },
-    [onSettingsSynced]
+    [onSettingsSynced, tradingMode]
   );
 
   const commitUpdate = (patch: Partial<ClientSettings>, bypassRiskGuard = false) => {
@@ -275,10 +341,11 @@ export default function SettingsTab({
     }
 
     const includeExecutionMode = patch.executionMode !== undefined;
+    const livePatch = tradingMode === 'LIVE' ? buildLiveSyncPatch(patch) : undefined;
     engine.setSettings(patch);
     const updated = { ...engine.getSettings() };
     setS(updated);
-    pushToServerNow(updated, includeExecutionMode);
+    pushToServerNow(updated, includeExecutionMode, livePatch);
   };
 
   const commitScores = () => {
@@ -771,14 +838,31 @@ export default function SettingsTab({
           {tradingMode === 'LIVE' && (
             <div className="card cx-card-red" style={{ marginBottom: 10, padding: '10px 12px' }}>
               <div className="row sb wrap" style={{ gap: 8 }}>
-                <span className="hint" style={{ color: '#ffc0cb', margin: 0 }}>
-                  <b>LIVE Mode Active ({activeConnection ? `${activeConnection.exchange.toUpperCase()} ${activeConnection.marketType}` : 'Exchange'}):</b> Live trades enforce your Exchange Balance & Live Risk Limits first.
-                </span>
-                {onOpenWallet && (
-                  <button type="button" className="btn sm red" onClick={onOpenWallet}>
-                    Edit LIVE Limits
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <div className="hint" style={{ color: '#ffc0cb', margin: 0 }}>
+                    <b>LIVE Mode Active ({activeConnection ? `${activeConnection.exchange.toUpperCase()} ${activeConnection.marketType}` : 'Exchange'}):</b> Live trades enforce your Exchange Balance & LIVE Guard Limits first.
+                  </div>
+                  {liveSettings && (
+                    <div className="hint num" style={{ color: '#ffd8df', fontSize: 11, marginTop: 4 }}>
+                      Active LIVE Guard: Risk <b>{liveSettings.riskPct}%</b> · MaxLev <b>{liveSettings.maxLeverage}x</b> · MaxPos <b>{liveSettings.maxOpenPositions}</b> · AssetCap <b>{liveSettings.maxAssetExposurePct}%</b> · MinVol <b>${(liveSettings.minVolumeUsdt / 1e6).toFixed(0)}M</b> · MaxSpread <b>{liveSettings.maxSpreadBps}bps</b> · Symbols:{' '}
+                      <b>{liveSettings.allowedSymbols.length ? liveSettings.allowedSymbols.join(',') : 'All Universe'}</b>
+                    </div>
+                  )}
+                </div>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn sm pri"
+                    onClick={() => syncAllToLiveGuard(s)}
+                  >
+                    Sync B &amp; D to LIVE
                   </button>
-                )}
+                  {onOpenWallet && (
+                    <button type="button" className="btn sm red" onClick={onOpenWallet}>
+                      Edit LIVE Limits
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -791,7 +875,7 @@ export default function SettingsTab({
               <div className="row" style={{ gap: 6 }}>
                 <NumInput
                   value={s.equity}
-                  min={10}
+                  min={1}
                   max={10000000}
                   onCommit={(v) => commitUpdate({ equity: v })}
                 />
@@ -805,7 +889,7 @@ export default function SettingsTab({
                       onToast('Synced with LIVE exchange balance ✔', 'info');
                     }}
                   >
-                    Sync LIVE ({liveSnapshot.totalBalanceUsdt.toFixed(0)}$)
+                    Sync LIVE ({liveSnapshot.totalBalanceUsdt.toFixed(2)}$)
                   </button>
                 ) : wallet ? (
                   <button
@@ -1227,25 +1311,43 @@ export default function SettingsTab({
               </button>
             </div>
 
-            <label className="f">Default Execution Mode</label>
+            <label className="f">
+              {tradingMode === 'LIVE' ? 'LIVE Execution Mode (Real Account)' : 'Default Execution Mode'}
+            </label>
             <div className="seg">
               {(
                 [
                   ['MANUAL', 'Manual — Signals Only (MANUAL)'],
                   ['AUTO', 'Auto — Automated Execution (AUTO)'],
                 ] as [ExecutionMode, string][]
-              ).map(([modeKey, lbl]) => (
-                <button
-                  key={modeKey}
-                  type="button"
-                  className={
-                    (botSettings?.executionMode || s.executionMode) === modeKey ? 'on' : ''
-                  }
-                  onClick={() => commitUpdate({ executionMode: modeKey })}
-                >
-                  {lbl}
-                </button>
-              ))}
+              ).map(([modeKey, lbl]) => {
+                const activeExecMode =
+                  tradingMode === 'LIVE'
+                    ? liveSettings?.autoTradeEnabled && !liveSettings?.liveEmergencyStopped
+                      ? 'AUTO'
+                      : 'MANUAL'
+                    : botSettings?.executionMode || s.executionMode;
+                return (
+                  <button
+                    key={modeKey}
+                    type="button"
+                    className={activeExecMode === modeKey ? 'on' : ''}
+                    onClick={() => {
+                      if (
+                        tradingMode === 'LIVE' &&
+                        modeKey === 'AUTO' &&
+                        liveSettings?.liveEmergencyStopped
+                      ) {
+                        onToast('Clear LIVE EMERGENCY STOP in Wallet before enabling LIVE Auto', 'bad');
+                        return;
+                      }
+                      commitUpdate({ executionMode: modeKey });
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
             </div>
             <div className="hint" style={{ marginTop: 8 }}>
               Supports an independent background worker (<span className="mono">bun run worker</span>) running

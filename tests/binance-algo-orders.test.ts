@@ -11,7 +11,8 @@ import { MexcExchangeAdapter } from '../backend/server/adapters/mexc-adapter';
 import type { ExchangeCredentials as Creds, ExchangeSymbolRules as Rules, HttpFetchLike as FetchLike } from '../backend/server/exchange-adapter';
 import type { SignalEvaluation as SigEval } from '../shared/cx-engine/types';
 import { liveEngine } from '../backend/server/live-engine';
-import { __resetPlatformLocalStoreForTests, platformRepo } from '../backend/server/platform-repo';
+import { evaluateLiveOrderGuard } from '../backend/server/live-execution-guard';
+import { __resetPlatformLocalStoreForTests, defaultLiveSettings, platformRepo } from '../backend/server/platform-repo';
 import { __resetLocalStoreForTests } from '../backend/server/repository';
 import { activateCodeForUser, generateActivationCodesBatch } from '../backend/server/subscription-service';
 
@@ -578,4 +579,185 @@ describe('BinanceAlgoExchangeAdapter (conditional orders via /fapi/v1/algoOrder)
     expect(canceledAlgos).toContain('algo:7002');
     expect(activeAlgos).toHaveLength(0);
   });
+
+  test('Small live Futures account ($8.05 USDT) scales maxAssetExposurePct by leverage while keeping strict Risk % precedence', () => {
+    const nowIso = new Date().toISOString();
+    const ev = makeEval(2.0);
+    // 1.2% SL distance -> at 1% risk on $8.05 ($0.0805), target notional = $6.71 >= $5 minNotional
+    ev.plan!.entry = 2.0;
+    ev.plan!.stop = 1.976;
+    ev.plan!.tps = [
+      { p: 2.048, label: 'TP1', real: true, r: 2.0, pct: 40 },
+      { p: 2.072, label: 'TP2', real: true, r: 3.0, pct: 35 },
+      { p: 2.1, label: 'TP3', real: true, r: 4.1, pct: 25 },
+    ];
+
+    const access = {
+      userId: 'u-small-live',
+      hasAccess: true,
+      gateReason: 'ACTIVE' as const,
+      daysRemaining: 27,
+      expiringSoon: false,
+      openLivePositionsCount: 0,
+      profile: {
+        userId: 'u-small-live',
+        email: null,
+        displayName: 'Small Live Trader',
+        role: 'user' as const,
+        status: 'active' as const,
+        activePlanId: 'plan-elite',
+        subscriptionStatus: 'ACTIVE' as const,
+        devices: [],
+        lastLoginAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      plan: null,
+      subscription: null,
+      capabilities: {
+        allowPaper: true,
+        allowLive: true,
+        allowAutoTrade: true,
+        allowEarlyEntry: true,
+        allowAnalytics: true,
+        allowNotifications: true,
+        maxDevices: 5,
+        maxStrategies: 4,
+        allowedExchanges: ['binance', 'mexc'] as Array<'binance' | 'mexc'>,
+      },
+      trialExpired: false,
+      reason: '',
+    };
+
+    const liveSettings = {
+      ...defaultLiveSettings('u-small-live'),
+      tradingMode: 'LIVE' as const,
+      liveConfirmedAt: nowIso,
+      activeConnectionId: 'conn-small-1',
+      autoTradeEnabled: true,
+      riskPct: 1,
+      maxLeverage: 15,
+      maxOpenPositions: 4,
+      maxAssetExposurePct: 25,
+    };
+    expect(liveSettings.allowedSymbols).toEqual([]);
+
+    const futuresConn = {
+      id: 'conn-small-1',
+      userId: 'u-small-live',
+      exchange: 'binance' as const,
+      marketType: 'futures' as const,
+      isTestnet: false,
+      label: 'Binance Futures',
+      apiKeyMasked: 'FIsp****707v',
+      status: 'CONNECTED' as const,
+      permissions: { canRead: true, canTrade: true, canWithdraw: false, canFutures: true, canSpot: true },
+      lastTestedAt: nowIso,
+      lastSyncAt: nowIso,
+      lastError: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const snap = {
+      id: 'snap-small-1',
+      userId: 'u-small-live',
+      connectionId: 'conn-small-1',
+      exchange: 'binance' as const,
+      marketType: 'futures' as const,
+      isTestnet: false,
+      totalBalanceUsdt: 8.05,
+      availableBalanceUsdt: 8.05,
+      marginUsedUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      realizedPnlUsdt: 0,
+      assets: [],
+      accountStatus: 'ACTIVE' as const,
+      lastSyncAt: nowIso,
+    };
+
+    const xrpRules: Rules = {
+      symbol: 'XRPUSDT',
+      exchangeSymbol: 'XRPUSDT',
+      symbolExists: true,
+      tickSize: 0.0001,
+      stepSize: 0.1,
+      minQty: 0.1,
+      minNotional: 5,
+      contractSize: 1,
+      maxLeverage: 50,
+    };
+
+    const futuresPass = evaluateLiveOrderGuard({
+      access,
+      liveSettings,
+      connection: futuresConn,
+      snapshot: snap,
+      existingPositions: [],
+      existingOrders: [],
+      symbol: 'XRPUSDT',
+      evaluation: ev,
+      rules: xrpRules,
+      markPrice: 2.0,
+      feedTs: Date.now(),
+      priceSource: 'binance:futures',
+      vol24h: 150_000_000,
+      spreadBps: 2,
+      clientOrderId: 'small-fut-ok-1',
+    });
+    expect(futuresPass.allowed).toBe(true);
+    expect(futuresPass.computed!.notionalUsdt).toBeGreaterThanOrEqual(5);
+    expect(futuresPass.computed!.marginUsdt).toBeLessThanOrEqual(8.05 * 0.25 + 0.01);
+
+    // Wide stop (2.5%) keeps risk capped at 1% ($0.0805) -> notional $3.22 < $5 minNotional, must still reject
+    const wideEv = makeEval(2.0);
+    wideEv.plan!.entry = 2.0;
+    wideEv.plan!.stop = 1.95;
+    wideEv.plan!.tps = [
+      { p: 2.1, label: 'TP1', real: true, r: 2.0, pct: 40 },
+      { p: 2.15, label: 'TP2', real: true, r: 3.0, pct: 35 },
+      { p: 2.2, label: 'TP3', real: true, r: 4.0, pct: 25 },
+    ];
+    const wideReject = evaluateLiveOrderGuard({
+      access,
+      liveSettings,
+      connection: futuresConn,
+      snapshot: snap,
+      existingPositions: [],
+      existingOrders: [],
+      symbol: 'XRPUSDT',
+      evaluation: wideEv,
+      rules: xrpRules,
+      markPrice: 2.0,
+      feedTs: Date.now(),
+      priceSource: 'binance:futures',
+      vol24h: 150_000_000,
+      spreadBps: 2,
+      clientOrderId: 'small-fut-wide-reject-1',
+    });
+    expect(wideReject.allowed).toBe(false);
+    expect(wideReject.reason).toContain('الحد الأدنى');
+
+    // On Spot (1x), 25% of $8.05 remains $2.01 notional (< $5 minNotional)
+    const spotBlock = evaluateLiveOrderGuard({
+      access,
+      liveSettings,
+      connection: { ...futuresConn, marketType: 'spot' },
+      snapshot: { ...snap, marketType: 'spot' },
+      existingPositions: [],
+      existingOrders: [],
+      symbol: 'XRPUSDT',
+      evaluation: ev,
+      rules: { ...xrpRules, maxLeverage: 1 },
+      markPrice: 2.0,
+      feedTs: Date.now(),
+      priceSource: 'binance:spot',
+      vol24h: 150_000_000,
+      spreadBps: 2,
+      clientOrderId: 'small-spot-block-1',
+    });
+    expect(spotBlock.allowed).toBe(false);
+    expect(spotBlock.reason).toContain('الحد الأدنى');
+  });
 });
+

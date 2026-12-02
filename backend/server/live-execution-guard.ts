@@ -788,7 +788,7 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
 
   const requestedLev = Math.max(1, Math.min(liveSettings.maxLeverage, Number(input.customLeverage ?? liveSettings.maxLeverage)));
   const maxByRiskQty = riskUsd / riskDist;
-  const maxAssetUsd = equity * (liveSettings.maxAssetExposurePct / 100);
+  const maxAssetMarginUsd = equity * (liveSettings.maxAssetExposurePct / 100);
 
   let leverage = resolveSymbolMaxLeverage({
     userMaxLev: requestedLev,
@@ -802,9 +802,12 @@ export function evaluateLiveOrderGuard(input: LiveOrderGuardInput): LiveOrderGua
   let qty = 0;
   let notionalUsdt = 0;
   for (let pass = 0; pass < 3; pass++) {
+    const exposureLev = connection.marketType === 'spot' ? 1 : leverage;
+    const maxAssetNotionalUsd =
+      maxAssetMarginUsd > 0 ? maxAssetMarginUsd * exposureLev : liveSettings.maxPositionSizeUsdt;
     const maxNotionalAllowed = Math.min(
       liveSettings.maxPositionSizeUsdt,
-      maxAssetUsd > 0 ? maxAssetUsd : liveSettings.maxPositionSizeUsdt,
+      maxAssetNotionalUsd,
       avail * leverage * 0.92
     );
     const maxByCapQty = maxNotionalAllowed / entryPrice;

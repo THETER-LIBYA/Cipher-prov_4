@@ -85,7 +85,7 @@ export function defaultLiveSettings(userId: string): LiveTradingSettings {
     minVolumeUsdt: 50_000_000,
     minLiqSafetyPct: 30,
     cooldownSec: 120,
-    allowedSymbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+    allowedSymbols: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -415,7 +415,7 @@ const mapLiveSettingsRow = (r: any): LiveTradingSettings => ({
   minVolumeUsdt: Number(r.min_volume_usdt ?? 50_000_000),
   minLiqSafetyPct: Number(r.min_liq_safety_pct ?? 30),
   cooldownSec: Number(r.cooldown_sec ?? 120),
-  allowedSymbols: Array.isArray(r.allowed_symbols_json) ? r.allowed_symbols_json : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+  allowedSymbols: Array.isArray(r.allowed_symbols_json) ? r.allowed_symbols_json : [],
   updatedAt: String(r.updated_at),
 });
 

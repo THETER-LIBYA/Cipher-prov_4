@@ -736,7 +736,97 @@ export default function LiveTradingPanel({
                 onChange={(e) => setDraft({ ...(draft || {}), cooldownSec: Number(e.target.value) })}
               />
             </div>
+            <div>
+              <label className="f">Max Asset Exposure (% Margin)</label>
+              <input
+                type="number"
+                min={5}
+                max={100}
+                value={eff.maxAssetExposurePct}
+                onChange={(e) =>
+                  setDraft({ ...(draft || {}), maxAssetExposurePct: Number(e.target.value) })
+                }
+              />
+            </div>
+            <div>
+              <label className="f">Min 24h Volume ($M)</label>
+              <input
+                type="number"
+                min={0}
+                value={Math.round((eff.minVolumeUsdt || 0) / 1e6)}
+                onChange={(e) =>
+                  setDraft({
+                    ...(draft || {}),
+                    minVolumeUsdt: Math.max(0, Number(e.target.value)) * 1_000_000,
+                  })
+                }
+              />
+            </div>
           </div>
+
+          <div style={{ marginTop: 10 }}>
+            <label className="f">
+              Allowed LIVE Symbols (comma-separated — leave empty to allow all scanned universe pairs)
+            </label>
+            <input
+              style={{ direction: 'ltr' }}
+              placeholder="Empty = all universe pairs (e.g. BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT)"
+              value={(eff.allowedSymbols || []).join(',')}
+              onChange={(e) =>
+                setDraft({
+                  ...(draft || {}),
+                  allowedSymbols: e.target.value
+                    .toUpperCase()
+                    .split(/[\s,]+/)
+                    .map((x) => x.trim())
+                    .filter(Boolean)
+                    .map((x) => (x.endsWith('USDT') ? x : `${x}USDT`)),
+                })
+              }
+            />
+            <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => setDraft({ ...(draft || {}), allowedSymbols: [] })}
+              >
+                Allow All Scanned Universe (Empty)
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() =>
+                  setDraft({
+                    ...(draft || {}),
+                    allowedSymbols: [
+                      'SOLUSDT',
+                      'BNBUSDT',
+                      'XRPUSDT',
+                      'DOGEUSDT',
+                      'ADAUSDT',
+                      'SUIUSDT',
+                      'LINKUSDT',
+                      'AVAXUSDT',
+                    ],
+                  })
+                }
+              >
+                Low-MinNotional ($5) Top Pairs
+              </button>
+            </div>
+          </div>
+
+          {snapshot && snapshot.totalBalanceUsdt > 0 && snapshot.totalBalanceUsdt < 25 && (
+            <div
+              className="card cx-card-gold"
+              style={{ marginTop: 10, marginBottom: 4, padding: '8px 10px', fontSize: 11.5 }}
+            >
+              <b>Small Account Guidance (${snapshot.totalBalanceUsdt.toFixed(2)} USDT):</b> Binance
+              Futures enforces ~$95 min notional on BTCUSDT and $20 on ETHUSDT, vs <b>$5</b> on liquid
+              altcoins (SOL/BNB/XRP/DOGE/ADA/SUI/LINK). Keep Allowed Symbols empty (or select $5 pairs)
+              and ensure Risk % × Equity / SL% exceeds $5 (e.g., 1.5%–2% risk on tight 5m scalp stops).
+            </div>
+          )}
 
           <div className="tog" style={{ marginTop: 8 }}>
             <div>

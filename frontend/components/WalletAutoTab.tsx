@@ -126,8 +126,11 @@ export default function WalletAutoTab({
 
   const [draft, setDraft] = useState<Partial<BotSettings> | null>(null);
   const effectiveSettings = { ...(botSettings || {}), ...(draft || {}) } as BotSettings;
-  const activeExecMode: ExecutionMode =
-    effectiveSettings.executionMode || (effectiveSettings.autoTradeEnabled ? 'AUTO' : 'MANUAL');
+  const activeExecMode: ExecutionMode = isLiveMode
+    ? liveSettings?.autoTradeEnabled && !liveSettings?.liveEmergencyStopped
+      ? 'AUTO'
+      : 'MANUAL'
+    : effectiveSettings.executionMode || (effectiveSettings.autoTradeEnabled ? 'AUTO' : 'MANUAL');
 
   const openPositions = trades.filter((t) => t.status === 'OPEN' || t.status === 'PENDING');
   const closedPositions = trades.filter(
@@ -157,21 +160,49 @@ export default function WalletAutoTab({
   const availableUsdt = Math.max(0, (wallet?.balanceUsdt ?? 10000) - (wallet?.lockedMarginUsdt ?? 0));
 
   const saveAutoSettings = async (patch: Partial<BotSettings>, clearEmergency = false) => {
+    const togglesAuto = patch.executionMode !== undefined || patch.autoTradeEnabled !== undefined;
+    const nextAuto = patch.executionMode ? patch.executionMode === 'AUTO' : Boolean(patch.autoTradeEnabled);
+    if (isLiveMode && togglesAuto && nextAuto && liveSettings?.liveEmergencyStopped) {
+      onToast('Clear LIVE EMERGENCY STOP before enabling LIVE Auto trading', 'bad');
+      return;
+    }
     setSaving(true);
     try {
-      const res = await fetch('/api/auto-trade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update_settings', settings: patch, clearEmergency }),
-      });
-      const json = await res.json();
-      if (!json.ok) {
-        onToast(json.error || 'Failed to save settings', 'bad');
+      const reqs: Promise<any>[] = [
+        fetch('/api/auto-trade', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update_settings', settings: patch, clearEmergency }),
+        }).then((r) => r.json()),
+      ];
+      if (isLiveMode && togglesAuto) {
+        reqs.push(
+          fetch('/api/live-trading', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_live_settings',
+              settings: { autoTradeEnabled: nextAuto },
+            }),
+          }).then((r) => r.json())
+        );
+      }
+      const [json, liveJson] = await Promise.all(reqs);
+      if (!json?.ok || (liveJson && !liveJson.ok)) {
+        onToast(liveJson?.error || json?.error || 'Failed to save settings', 'bad');
       } else {
         setDraft(null);
         engine.applyServerBotSettings(json.settings);
-        onToast('Auto-trade & protection settings saved ✔', 'info');
+        onToast(
+          isLiveMode && togglesAuto
+            ? nextAuto
+              ? 'LIVE Auto Execution enabled ✔'
+              : 'LIVE Auto Execution paused (MANUAL) ✔'
+            : 'Auto-trade & protection settings saved ✔',
+          'info'
+        );
         await onRefresh();
+        if (isLiveMode && togglesAuto) await onRefreshLive?.();
       }
     } catch {
       onToast('Unable to reach server (you may be offline)', 'bad');
@@ -567,7 +598,7 @@ export default function WalletAutoTab({
               <span>Run Scan Cycle</span>
             </button>
 
-            {botSettings?.autoTradeEnabled && (
+            {(isLiveMode ? liveSettings?.autoTradeEnabled : botSettings?.autoTradeEnabled) && (
               <button
                 type="button"
                 className="btn sm"

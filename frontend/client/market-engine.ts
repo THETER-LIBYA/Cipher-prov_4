@@ -1008,6 +1008,7 @@ export class CipherClientEngine {
       const data = await r.json();
       this.apiState.ok++;
       this.apiState.geo = false;
+      if (this.apiState.lastErr) this.apiState.lastErr = '';
       j.res(data);
     } catch (e: any) {
       this.apiState.fail++;

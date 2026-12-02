@@ -1053,12 +1053,10 @@ export class BackgroundTradingEngine {
         const btcFilterEnabled = cfg.btcFilterEnabled !== false;
         const btcShockBlock = cfg.filterFlags?.btcShockBlock ?? true;
 
-        const scanSymbols = isLiveMode && liveCfg.allowedSymbols.length ? liveLiveSymbolFilter(cfg.allowedSymbols, liveCfg.allowedSymbols) : cfg.allowedSymbols;
-        function liveLiveSymbolFilter(a: string[], b: string[]) {
-          const set = new Set(b);
-          const inter = a.filter((s) => set.has(s));
-          return inter.length ? inter : b;
-        }
+        const scanSymbols =
+          isLiveMode && liveCfg.allowedSymbols.length > 0
+            ? liveCfg.allowedSymbols
+            : cfg.allowedSymbols;
 
         for (const sym of scanSymbols) {
           if (leaseLost || !(await verifyScanLease('symbol_scan'))) {
@@ -1484,7 +1482,12 @@ export class BackgroundTradingEngine {
         });
 
         if (isLiveAuto && ranked.length > 0) {
-          for (const cand of ranked.slice(0, liveCfg.maxOpenPositions)) {
+          const existingOpenLive = (await platformRepo.listLivePositions(cfg.userId))
+            .filter((p) => p.status === 'OPEN' || p.status === 'CLOSING' || p.status === 'PARTIALLY_CLOSED' || p.status === 'CLOSE_FAILED' || p.status === 'EMERGENCY')
+            .length;
+          let liveSlotsLeft = Math.max(0, liveCfg.maxOpenPositions - existingOpenLive);
+          for (const cand of ranked) {
+            if (liveSlotsLeft <= 0) break;
             if (liveCfg.allowedSymbols.length && !liveCfg.allowedSymbols.includes(cand.symbol)) continue;
             if (!(await verifyScanLease('pre_live_trade', true))) {
               return { skipped: true, reason: 'lease_lost', abortedTrades: true };
@@ -1514,6 +1517,7 @@ export class BackgroundTradingEngine {
               },
             });
             if (liveRes.ok) {
+              liveSlotsLeft--;
               this.status.lastTradeExecAt = new Date().toISOString();
             } else if (liveRes.reason) {
               await repo.appendEngineLog({
@@ -1523,6 +1527,13 @@ export class BackgroundTradingEngine {
                 symbol: cand.symbol,
                 message: `[LIVE GUARD] رفض فتح ${cand.symbol}: ${liveRes.reason}`,
               });
+              if (
+                liveRes.reason.includes('الحد الأقصى للصفقات') ||
+                liveRes.reason.includes('حد الخسارة اليومي') ||
+                liveRes.reason.includes('إيقاف التداول الحقيقي')
+              ) {
+                break;
+              }
             }
           }
         } else if (isPaperAuto && ranked.length > 0 && allocPlan.availableSleevesCount > 0) {
