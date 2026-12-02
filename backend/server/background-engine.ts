@@ -131,6 +131,7 @@ export class BackgroundTradingEngine {
   private lastStatePersistAt: Record<string, number> = {};
   private notifiedSignalIds = new Set<string>();
   private lastSignalReconcileTs: Record<string, number> = {};
+  private lastLiveAccountSyncByUser: Record<string, number> = {};
   private lastErrorAlertAt = 0;
   private nextAllowedRunAt = 0;
   private readonly monitorLockKey = 'worker-monitor';
@@ -647,6 +648,10 @@ export class BackgroundTradingEngine {
 
           if (!(await verifyMonitorLease('pre_monitor_live_positions', true))) return;
           await liveEngine.monitorLivePositions(lUid, priceMap).catch(() => undefined);
+          if (Date.now() - (this.lastLiveAccountSyncByUser[lUid] || 0) >= 12_000 && !leaseLost) {
+            this.lastLiveAccountSyncByUser[lUid] = Date.now();
+            await liveEngine.syncLiveAccount(lUid).catch(() => undefined);
+          }
         }
       }
     } catch (err: any) {

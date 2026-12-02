@@ -147,6 +147,7 @@ export default function CipherXApp() {
   const [offlineMarket, setOfflineMarket] = useState<OfflineMarketSummary[]>([]);
   const [lastOfflineAt, setLastOfflineAt] = useState<string | null>(null);
   const initialServerSyncRef = useRef(false);
+  const tradingModeRef = useRef<'PAPER' | 'LIVE'>('PAPER');
 
   const addToast = useCallback(
     (title: string, kind: ToastItem['kind'] = 'info', sig?: any) => {
@@ -256,10 +257,14 @@ export default function CipherXApp() {
           }
         }
       }
+      const liveUrl =
+        tradingModeRef.current === 'LIVE'
+          ? '/api/live-trading?sync=1'
+          : '/api/live-trading';
       const [pRes, nRes, lRes, sRes, aRes] = await Promise.all([
         fetch('/api/portfolio', { cache: 'no-store' }),
         fetch('/api/notifications', { cache: 'no-store' }),
-        fetch('/api/live-trading', { cache: 'no-store' }),
+        fetch(liveUrl, { cache: 'no-store' }),
         !initialServerSyncRef.current
           ? fetch('/api/signals', { cache: 'no-store' })
           : Promise.resolve(null),
@@ -277,6 +282,7 @@ export default function CipherXApp() {
         }
         if (lJson.liveSettings) {
           setLiveSettings(lJson.liveSettings);
+          tradingModeRef.current = lJson.liveSettings.tradingMode === 'LIVE' ? 'LIVE' : 'PAPER';
         }
         if (Array.isArray(lJson.connections)) setConnections(lJson.connections);
         setLiveSnapshot(lJson.snapshot ?? null);
@@ -597,6 +603,12 @@ export default function CipherXApp() {
       if (!json.ok) {
         addToast(json.reason || json.error || 'Live execution guard rejected order', 'bad');
       } else {
+        if (json.snapshot) {
+          setLiveSnapshot(json.snapshot);
+          engine.setLiveContext({ equityUsdt: json.snapshot.totalBalanceUsdt });
+        }
+        if (Array.isArray(json.positions)) setLivePositions(json.positions);
+        if (Array.isArray(json.orders)) setLiveOrders(json.orders);
         addToast(`Submitted LIVE order on ${sym} ✔`, 'long');
         await refreshServerState();
       }
@@ -982,7 +994,22 @@ export default function CipherXApp() {
                 <span className="b b-short">LIVE EMERGENCY STOP</span>
               )}
             </div>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row wrap" style={{ gap: 10 }}>
+              {liveSnapshot && (
+                <span className="num" style={{ fontSize: 11.5, color: '#ffe3e8' }}>
+                  Avail: <b>${liveSnapshot.availableBalanceUsdt.toFixed(2)}</b> · Total:{' '}
+                  <b>${liveSnapshot.totalBalanceUsdt.toFixed(2)}</b>{' '}
+                  <span
+                    style={{
+                      color:
+                        liveSnapshot.unrealizedPnlUsdt >= 0 ? 'var(--green)' : '#ff7b93',
+                    }}
+                  >
+                    ({liveSnapshot.unrealizedPnlUsdt >= 0 ? '+' : ''}
+                    ${liveSnapshot.unrealizedPnlUsdt.toFixed(2)} uPnL)
+                  </span>
+                </span>
+              )}
               <span className="mut">Open Live Positions: {openLiveCount}</span>
               <button
                 type="button"

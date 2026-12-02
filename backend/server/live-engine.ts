@@ -1205,6 +1205,94 @@ async function executeVerifiedClose(
   }
 }
 
+async function healBinanceWithdrawPermissionIfCleared(
+  userId: string,
+  dec: NonNullable<Awaited<ReturnType<typeof platformRepo.getConnectionWithDecryptedSecrets>>>,
+  adapter: ReturnType<typeof resolveExchangeAdapter>,
+  creds: ExchangeCredentials
+): Promise<void> {
+  if (
+    dec.connection.exchange !== 'binance' ||
+    dec.connection.isTestnet ||
+    !dec.connection.permissions?.canWithdraw
+  ) {
+    return;
+  }
+  const checkFn = (adapter as any).fetchApiKeyRestrictions;
+  if (typeof checkFn !== 'function') return;
+  try {
+    const restrictions = await checkFn.call(adapter, creds);
+    if (restrictions && typeof restrictions.enableWithdrawals === 'boolean') {
+      const nextCanWithdraw = Boolean(restrictions.enableWithdrawals);
+      if (!nextCanWithdraw) {
+        await platformRepo.updateConnectionStatus(userId, dec.connection.id, {
+          status: 'CONNECTED',
+          lastConnectedAt: new Date().toISOString(),
+          lastError: null,
+          permissions: {
+            ...dec.connection.permissions,
+            canWithdraw: false,
+            warning: null,
+          },
+        });
+      }
+    }
+  } catch {
+    // Non-fatal permission refresh failure
+  }
+}
+
+async function refreshLiveBalanceSnapshotOnly(
+  userId: string,
+  connectionId: string,
+  fetchImpl?: HttpFetchLike
+): Promise<LiveAccountSnapshot | null> {
+  const dec = await platformRepo.getConnectionWithDecryptedSecrets(userId, connectionId);
+  if (!dec) return null;
+  const adapter = resolveExchangeAdapter(dec.connection.exchange, dec.connection.marketType, fetchImpl);
+  const creds: ExchangeCredentials = {
+    apiKey: dec.apiKey,
+    apiSecret: dec.apiSecret,
+    isTestnet: dec.connection.isTestnet,
+  };
+  const acct = await adapter.fetchAccountBalances(creds);
+  if (!acct.ok) return null;
+
+  await healBinanceWithdrawPermissionIfCleared(userId, dec, adapter, creds);
+
+  let unrealizedPnlUsdt = acct.unrealizedPnlUsdt;
+  if (dec.connection.marketType === 'spot' && unrealizedPnlUsdt === 0) {
+    const posList = await platformRepo.listLivePositions(userId);
+    const activeSpot = posList.filter(
+      (p) => p.connectionId === connectionId && isLivePositionActive(p.status)
+    );
+    if (activeSpot.length > 0) {
+      unrealizedPnlUsdt = roundMoney(
+        activeSpot.reduce((s, p) => s + Number(p.unrealizedPnlUsdt || 0), 0)
+      );
+    }
+  }
+
+  const snapshot: LiveAccountSnapshot = {
+    id: `snap-${connectionId}`,
+    userId,
+    connectionId,
+    exchange: dec.connection.exchange,
+    marketType: dec.connection.marketType,
+    isTestnet: dec.connection.isTestnet,
+    totalBalanceUsdt: acct.totalBalanceUsdt,
+    availableBalanceUsdt: acct.availableBalanceUsdt,
+    marginUsedUsdt: acct.marginUsedUsdt,
+    unrealizedPnlUsdt,
+    realizedPnlUsdt: acct.realizedPnlUsdt,
+    assets: acct.assets,
+    accountStatus: acct.accountStatus,
+    lastSyncAt: new Date().toISOString(),
+  };
+  await platformRepo.saveLiveSnapshot(snapshot);
+  return snapshot;
+}
+
 export const liveEngine = {
   async connectAndSaveExchange(
     params: {
@@ -1684,11 +1772,26 @@ export const liveEngine = {
       return { ok: false, error: acct.error, snapshot: null };
     }
 
+    await healBinanceWithdrawPermissionIfCleared(userId, dec, adapter, creds);
+
     await platformRepo.updateConnectionStatus(userId, targetConnId, {
       status: 'CONNECTED',
       lastConnectedAt: new Date().toISOString(),
       lastError: null,
     });
+
+    let unrealizedPnlUsdt = acct.unrealizedPnlUsdt;
+    if (dec.connection.marketType === 'spot' && unrealizedPnlUsdt === 0) {
+      const posList = await platformRepo.listLivePositions(userId);
+      const activeSpot = posList.filter(
+        (p) => p.connectionId === targetConnId && isLivePositionActive(p.status)
+      );
+      if (activeSpot.length > 0) {
+        unrealizedPnlUsdt = roundMoney(
+          activeSpot.reduce((s, p) => s + Number(p.unrealizedPnlUsdt || 0), 0)
+        );
+      }
+    }
 
     const snapshot: LiveAccountSnapshot = {
       id: `snap-${targetConnId}`,
@@ -1700,7 +1803,7 @@ export const liveEngine = {
       totalBalanceUsdt: acct.totalBalanceUsdt,
       availableBalanceUsdt: acct.availableBalanceUsdt,
       marginUsedUsdt: acct.marginUsedUsdt,
-      unrealizedPnlUsdt: acct.unrealizedPnlUsdt,
+      unrealizedPnlUsdt,
       realizedPnlUsdt: acct.realizedPnlUsdt,
       assets: acct.assets,
       accountStatus: acct.accountStatus,
@@ -2474,6 +2577,9 @@ export const liveEngine = {
       });
       position = slOutcome.position;
       if (!slOutcome.protected) {
+        await refreshLiveBalanceSnapshotOnly(params.userId, connection.id, fetchImpl).catch(
+          () => undefined
+        );
         return {
           ok: false,
           reason: slOutcome.reason || 'تعذر تأمين وقف الخسارة الحقيقي للمركز',
@@ -2482,6 +2588,10 @@ export const liveEngine = {
         };
       }
     }
+
+    await refreshLiveBalanceSnapshotOnly(params.userId, connection.id, fetchImpl).catch(
+      () => undefined
+    );
 
     await platformRepo.appendAuditLog({
       actorUserId: params.userId,
@@ -2580,6 +2690,9 @@ export const liveEngine = {
         rawStatus: res.status,
         updatedAt: new Date().toISOString(),
       });
+      await refreshLiveBalanceSnapshotOnly(userId, ord.connectionId, fetchImpl).catch(
+        () => undefined
+      );
     } else {
       await platformRepo.saveLiveOrder({
         ...ord,
@@ -2657,6 +2770,12 @@ export const liveEngine = {
 
     const allResolved = failedEmergencyPositions.length === 0;
 
+    if (liveCfg.activeConnectionId) {
+      await this.syncLiveAccount(params.userId, liveCfg.activeConnectionId, fetchImpl).catch(
+        () => undefined
+      );
+    }
+
     await platformRepo.appendAuditLog({
       actorUserId: params.userId,
       actorRole: 'user',
@@ -2715,6 +2834,7 @@ export const liveEngine = {
     const openPos = positions.filter((p) => p.status === 'OPEN' || p.status === 'PARTIALLY_CLOSED');
     if (!openPos.length) return;
 
+    const updatedByConn = new Map<string, LivePositionRecord[]>();
     for (const pos of openPos) {
       const shouldManage = liveCfg.tradingMode === 'LIVE' || (pos.managedAfterLiveOff && liveCfg.manageOpenOnLiveOff);
 
@@ -2731,21 +2851,23 @@ export const liveEngine = {
           : undefined);
 
       const px = tick?.mark ?? tick?.price;
-      if (!px || !(px > 0)) continue;
-      if (tick?.ts && Date.now() - tick.ts > 20_000) {
-        continue;
+      let latestPos = pos;
+      if (px && px > 0 && !(tick?.ts && Date.now() - tick.ts > 20_000)) {
+        const dir = pos.side === 'LONG' ? 1 : -1;
+        const unreal = roundMoney(dir * (px - pos.entryPrice) * pos.remainingQty);
+        latestPos = {
+          ...pos,
+          markPrice: px,
+          unrealizedPnlUsdt: unreal,
+          priceSource: tick?.source || pos.priceSource || `${pos.exchange}:${pos.marketType}`,
+        };
+        await platformRepo.saveLivePosition(latestPos);
       }
+      const list = updatedByConn.get(pos.connectionId) || [];
+      list.push(latestPos);
+      updatedByConn.set(pos.connectionId, list);
 
-      const dir = pos.side === 'LONG' ? 1 : -1;
-      const unreal = roundMoney(dir * (px - pos.entryPrice) * pos.remainingQty);
-      const updated = {
-        ...pos,
-        markPrice: px,
-        unrealizedPnlUsdt: unreal,
-        priceSource: tick?.source || pos.priceSource || `${pos.exchange}:${pos.marketType}`,
-      };
-      await platformRepo.saveLivePosition(updated);
-
+      if (!px || !(px > 0) || (tick?.ts && Date.now() - tick.ts > 20_000)) continue;
       if (!shouldManage) continue;
       const slHit = pos.stopLoss != null && (pos.side === 'LONG' ? px <= pos.stopLoss : px >= pos.stopLoss);
       const tpHit = pos.takeProfit != null && (pos.side === 'LONG' ? px >= pos.takeProfit : px <= pos.takeProfit);
@@ -2758,6 +2880,30 @@ export const liveEngine = {
           },
           fetchImpl
         ).catch(() => undefined);
+      }
+    }
+
+    // Keep cached LiveAccountSnapshot unrealizedPnlUsdt & Futures equity synchronized between REST account polls
+    for (const [connId, connPositions] of updatedByConn.entries()) {
+      const snap = await platformRepo.getLiveSnapshot(userId, connId);
+      if (!snap) continue;
+      const nextUnreal = roundMoney(
+        connPositions.reduce((s, p) => s + Number(p.unrealizedPnlUsdt || 0), 0)
+      );
+      const prevUnreal = Number(snap.unrealizedPnlUsdt || 0);
+      const deltaUnreal = nextUnreal - prevUnreal;
+      if (Math.abs(deltaUnreal) > 0.0001) {
+        const nextTotal =
+          snap.marketType === 'futures'
+            ? Math.max(0, roundMoney(snap.totalBalanceUsdt + deltaUnreal))
+            : snap.totalBalanceUsdt;
+        await platformRepo
+          .saveLiveSnapshot({
+            ...snap,
+            unrealizedPnlUsdt: nextUnreal,
+            totalBalanceUsdt: nextTotal,
+          })
+          .catch(() => undefined);
       }
     }
   },

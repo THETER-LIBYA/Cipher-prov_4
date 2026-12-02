@@ -6,8 +6,11 @@ import { NextRequest } from 'next/server';
 delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+import { BinanceExchangeAdapter } from '../backend/server/adapters/binance-adapter';
 import { SESSION_COOKIE_NAME, signSessionToken } from '../backend/server/auth-guard';
 import { BackgroundTradingEngine } from '../backend/server/background-engine';
+import type { HttpFetchLike } from '../backend/server/exchange-adapter';
+import { liveEngine } from '../backend/server/live-engine';
 import { evaluateLiveOrderGuard } from '../backend/server/live-execution-guard';
 import {
   __resetPlatformSupabaseCacheForTests,
@@ -17,6 +20,7 @@ import {
 } from '../backend/server/platform-repo';
 import { closePaperPosition, openPaperTrade } from '../backend/server/portfolio-guard';
 import { __setSupabaseAdminForTests, defaultBotSettings, repo } from '../backend/server/repository';
+import { activateCodeForUser, generateActivationCodesBatch } from '../backend/server/subscription-service';
 import { GET as marketDataGet } from '../app/api/market-data/route';
 import { prepare, resolveModeConfig } from '../shared/cx-engine/analyzer';
 import { runBacktest } from '../shared/cx-engine/backtest';
@@ -801,5 +805,394 @@ describe('VIP Institutional Upgrade — Exchange Brackets, Dynamic Slippage/Fees
       if (origSupport === undefined) delete process.env.TELEGRAM_ACTIVATION_SUPPORT_HANDLE;
       else process.env.TELEGRAM_ACTIVATION_SUPPORT_HANDLE = origSupport;
     }
+  });
+
+  test('6. Binance apiRestrictions overrides false account-level canWithdraw=true and heals stale connection warnings on sync', async () => {
+    let keyWithdrawEnabled = false;
+    const mockFetch: HttpFetchLike = async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/time')) {
+        return new Response(JSON.stringify({ serverTime: Date.now() }), { status: 200 });
+      }
+      if (u.pathname.endsWith('/sapi/v1/account/apiRestrictions')) {
+        return new Response(
+          JSON.stringify({
+            enableReading: true,
+            enableFutures: true,
+            enableSpotAndMarginTrading: true,
+            enableWithdrawals: keyWithdrawEnabled,
+            ipRestrict: true,
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/fapi/v2/account')) {
+        // Real Binance Futures always returns wallet-level canWithdraw: true even when API key disabled withdrawals
+        return new Response(
+          JSON.stringify({
+            canTrade: true,
+            canWithdraw: true,
+            totalWalletBalance: '1000',
+            totalMarginBalance: '1000',
+            availableBalance: '1000',
+            totalUnrealizedProfit: '0',
+            assets: [{ asset: 'USDT', walletBalance: '1000', availableBalance: '1000', unrealizedProfit: '0' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/api/v3/account')) {
+        return new Response(
+          JSON.stringify({
+            canTrade: true,
+            canWithdraw: true,
+            balances: [{ asset: 'USDT', free: '1000', locked: '0' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/positionRisk') || u.pathname.endsWith('/openOrders')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const futAdapter = new BinanceExchangeAdapter('futures', mockFetch);
+    const spotAdapter = new BinanceExchangeAdapter('spot', mockFetch);
+
+    // 6a. Key has Withdrawals DISABLED -> must resolve canWithdraw=false & warning=null even though /fapi/v2/account & /api/v3/account report canWithdraw: true
+    keyWithdrawEnabled = false;
+    const futSafe = await futAdapter.testConnection({
+      apiKey: 'BIN_FUT_SAFE_KEY_123456',
+      apiSecret: 'BIN_FUT_SAFE_SEC_123456',
+      isTestnet: false,
+    });
+    expect(futSafe.ok).toBe(true);
+    expect(futSafe.permissions.canWithdraw).toBe(false);
+    expect(futSafe.permissions.warning).toBeNull();
+
+    const spotSafe = await spotAdapter.testConnection({
+      apiKey: 'BIN_SPOT_SAFE_KEY_123456',
+      apiSecret: 'BIN_SPOT_SAFE_SEC_123456',
+      isTestnet: false,
+    });
+    expect(spotSafe.ok).toBe(true);
+    expect(spotSafe.permissions.canWithdraw).toBe(false);
+    expect(spotSafe.permissions.warning).toBeNull();
+
+    // 6b. Key actually has Withdrawals ENABLED -> must warn
+    keyWithdrawEnabled = true;
+    const futWarn = await futAdapter.testConnection({
+      apiKey: 'BIN_FUT_WARN_KEY_123456',
+      apiSecret: 'BIN_FUT_WARN_SEC_123456',
+      isTestnet: false,
+    });
+    expect(futWarn.ok).toBe(true);
+    expect(futWarn.permissions.canWithdraw).toBe(true);
+    expect(futWarn.permissions.warning).toBeTruthy();
+
+    // 6c. Existing saved connection with stale canWithdraw=true auto-heals when syncLiveAccount checks apiRestrictions
+    const uid = 'usr-heal-withdraw-test';
+    const plans = await platformRepo.listPlans(true);
+    const proPlan = plans.find((p) => p.code === 'PRO_30D')!;
+    const batch = await generateActivationCodesBatch({
+      actorUserId: 'admin-heal',
+      planId: proPlan.id,
+      tierType: 'paid',
+      durationDays: 30,
+      count: 1,
+    });
+    await activateCodeForUser({ userId: uid, rawCode: batch.created[0].rawCode, deviceId: 'dev-heal' });
+
+    const savedWithWarn = await liveEngine.connectAndSaveExchange(
+      {
+        userId: uid,
+        exchange: 'binance',
+        marketType: 'futures',
+        isTestnet: false,
+        apiKey: 'BIN_HEAL_KEY_1234567',
+        apiSecret: 'BIN_HEAL_SEC_1234567',
+        saveOnSuccess: true,
+      },
+      mockFetch
+    );
+    expect(savedWithWarn.connection?.permissions.canWithdraw).toBe(true);
+
+    // User disables withdrawal on Binance and runs Sync Account -> stale warning clears cleanly
+    keyWithdrawEnabled = false;
+    await liveEngine.syncLiveAccount(uid, savedWithWarn.connection!.id, mockFetch);
+    const healed = await platformRepo.getPublicConnection(uid, savedWithWarn.connection!.id);
+    expect(healed?.permissions.canWithdraw).toBe(false);
+    expect(healed?.permissions.warning).toBeNull();
+  });
+
+  test('7. LIVE balance updates immediately on order open, live mark monitoring, Spot valuation, and close', async () => {
+    let walletBalance = 2000;
+    let availableBalance = 2000;
+    let initialMargin = 0;
+    let unrealizedProfit = 0;
+    let openPositionQty = 0;
+    let currentMark = 60000;
+    let ordSeq = 700000;
+
+    const mockFetch: HttpFetchLike = async (url, init) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/time')) {
+        return new Response(JSON.stringify({ serverTime: Date.now() }), { status: 200 });
+      }
+      if (u.pathname.endsWith('/exchangeInfo')) {
+        return new Response(
+          JSON.stringify({
+            symbols: [
+              {
+                symbol: 'BTCUSDT',
+                filters: [
+                  { filterType: 'PRICE_FILTER', tickSize: '0.10' },
+                  { filterType: 'LOT_SIZE', stepSize: '0.001', minQty: '0.001', maxQty: '100' },
+                  { filterType: 'MIN_NOTIONAL', notional: '5' },
+                ],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/sapi/v1/account/apiRestrictions')) {
+        return new Response(
+          JSON.stringify({ enableReading: true, enableFutures: true, enableWithdrawals: false }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/fapi/v2/account')) {
+        const totalMargin = Number((walletBalance + unrealizedProfit).toFixed(4));
+        return new Response(
+          JSON.stringify({
+            canTrade: true,
+            canWithdraw: true,
+            totalWalletBalance: String(walletBalance),
+            totalMarginBalance: String(totalMargin),
+            availableBalance: String(availableBalance),
+            totalInitialMargin: String(initialMargin),
+            totalUnrealizedProfit: String(unrealizedProfit),
+            assets: [
+              {
+                asset: 'USDT',
+                walletBalance: String(walletBalance),
+                availableBalance: String(availableBalance),
+                initialMargin: String(initialMargin),
+                unrealizedProfit: String(unrealizedProfit),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/premiumIndex')) {
+        return new Response(
+          JSON.stringify({ symbol: 'BTCUSDT', markPrice: String(currentMark), time: Date.now() }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/positionRisk')) {
+        return new Response(
+          JSON.stringify(
+            openPositionQty > 0
+              ? [
+                  {
+                    symbol: 'BTCUSDT',
+                    positionAmt: String(openPositionQty),
+                    entryPrice: '60000',
+                    markPrice: String(currentMark),
+                    leverage: '5',
+                    isolatedMargin: String(initialMargin),
+                    unRealizedProfit: String(unrealizedProfit),
+                  },
+                ]
+              : []
+          ),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/openOrders') || u.pathname.endsWith('/income')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (u.pathname.endsWith('/userTrades')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (u.pathname.endsWith('/leverage')) {
+        return new Response(JSON.stringify({ leverage: 5 }), { status: 200 });
+      }
+      if (u.pathname.endsWith('/order') && init?.method === 'POST') {
+        const type = u.searchParams.get('type') || 'MARKET';
+        const cid = u.searchParams.get('newClientOrderId') || '';
+        const qtyStr = u.searchParams.get('quantity') || '0.01';
+        const qtyNum = Number(qtyStr);
+        const reduceOnly = u.searchParams.get('reduceOnly') === 'true';
+        const oid = String(++ordSeq);
+
+        if (type === 'STOP_MARKET' || type === 'TAKE_PROFIT_MARKET') {
+          return new Response(
+            JSON.stringify({ orderId: oid, clientOrderId: cid, symbol: 'BTCUSDT', status: 'NEW', origQty: qtyStr, executedQty: '0' }),
+            { status: 200 }
+          );
+        }
+        if (type === 'MARKET' && reduceOnly) {
+          // Realize +50 USDT profit on close
+          walletBalance = 2048.5;
+          availableBalance = 2048.5;
+          initialMargin = 0;
+          unrealizedProfit = 0;
+          openPositionQty = 0;
+          return new Response(
+            JSON.stringify({
+              orderId: oid,
+              clientOrderId: cid,
+              symbol: 'BTCUSDT',
+              side: 'SELL',
+              type: 'MARKET',
+              status: 'FILLED',
+              origQty: qtyStr,
+              executedQty: qtyStr,
+              avgPrice: '62000',
+            }),
+            { status: 200 }
+          );
+        }
+        // Entry fill deducts margin (say 240 USDT) + entry fee (1.2 USDT)
+        openPositionQty = qtyNum;
+        walletBalance = 1998.8;
+        initialMargin = 240;
+        availableBalance = 1758.8;
+        unrealizedProfit = 0;
+        return new Response(
+          JSON.stringify({
+            orderId: oid,
+            clientOrderId: cid,
+            symbol: 'BTCUSDT',
+            side: 'BUY',
+            type: 'MARKET',
+            status: 'FILLED',
+            origQty: qtyStr,
+            executedQty: qtyStr,
+            avgPrice: '60000',
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/order') && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ status: 'CANCELED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const uid = 'usr-live-balance-sync';
+    const plans = await platformRepo.listPlans(true);
+    const proPlan = plans.find((p) => p.code === 'PRO_30D')!;
+    const batch = await generateActivationCodesBatch({
+      actorUserId: 'admin-bal',
+      planId: proPlan.id,
+      tierType: 'paid',
+      durationDays: 30,
+      count: 1,
+    });
+    await activateCodeForUser({ userId: uid, rawCode: batch.created[0].rawCode, deviceId: 'dev-bal' });
+
+    const connRes = await liveEngine.connectAndSaveExchange(
+      {
+        userId: uid,
+        exchange: 'binance',
+        marketType: 'futures',
+        isTestnet: false,
+        apiKey: 'BIN_BAL_KEY_1234567',
+        apiSecret: 'BIN_BAL_SEC_1234567',
+        saveOnSuccess: true,
+      },
+      mockFetch
+    );
+    const conn = connRes.connection!;
+    await liveEngine.switchTradingMode({ userId: uid, targetMode: 'LIVE', connectionId: conn.id, confirmLive: true }, mockFetch);
+
+    const beforeSnap = await platformRepo.getLiveSnapshot(uid, conn.id);
+    expect(beforeSnap?.availableBalanceUsdt).toBeCloseTo(2000, 2);
+
+    const evalObj = makeSimpleEvaluation(1, 60000);
+    const openRes = await liveEngine.executeLiveSignal(
+      {
+        userId: uid,
+        symbol: 'BTCUSDT',
+        evaluation: evalObj,
+        markPrice: 60000,
+        feedTs: Date.now(),
+        priceSource: 'binance:futures',
+        clientOrderId: 'bal-open-1',
+      },
+      mockFetch
+    );
+    expect(openRes.ok).toBe(true);
+
+    // Immediately after executeLiveSignal, snapshot MUST reflect dropped available balance & used margin!
+    const afterOpenSnap = await platformRepo.getLiveSnapshot(uid, conn.id);
+    expect(afterOpenSnap?.availableBalanceUsdt).toBeCloseTo(1758.8, 2);
+    expect(afterOpenSnap?.marginUsedUsdt).toBeCloseTo(240, 2);
+    expect(afterOpenSnap?.totalBalanceUsdt).toBeCloseTo(1998.8, 2);
+
+    // During live price movement, monitorLivePositions updates unrealized PnL & Futures total equity
+    await liveEngine.monitorLivePositions(
+      uid,
+      {
+        'binance:futures:BTCUSDT': {
+          mark: 61500,
+          price: 61500,
+          ts: Date.now(),
+          source: 'binance:futures',
+        },
+      },
+      mockFetch
+    );
+    const duringMoveSnap = await platformRepo.getLiveSnapshot(uid, conn.id);
+    expect(duringMoveSnap?.unrealizedPnlUsdt).toBeGreaterThan(0);
+    expect(duringMoveSnap?.totalBalanceUsdt).toBeGreaterThan(1998.8);
+
+    // Closing updates realized balance immediately back to available
+    const closeRes = await liveEngine.closeLivePosition(
+      { userId: uid, positionId: openRes.position!.id },
+      mockFetch
+    );
+    expect(closeRes.ok).toBe(true);
+    const afterCloseSnap = await platformRepo.getLiveSnapshot(uid, conn.id);
+    expect(afterCloseSnap?.availableBalanceUsdt).toBeCloseTo(2048.5, 2);
+    expect(afterCloseSnap?.totalBalanceUsdt).toBeCloseTo(2048.5, 2);
+    expect(afterCloseSnap?.marginUsedUsdt).toBeCloseTo(0, 2);
+
+    // Also verify Binance Spot fetchAccountBalances includes held BTC asset value in totalBalanceUsdt & marginUsedUsdt
+    const spotAdapter = new BinanceExchangeAdapter('spot', async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/time')) return new Response(JSON.stringify({ serverTime: Date.now() }), { status: 200 });
+      if (u.pathname.endsWith('/api/v3/account')) {
+        return new Response(
+          JSON.stringify({
+            canTrade: true,
+            balances: [
+              { asset: 'USDT', free: '400', locked: '0' },
+              { asset: 'BTC', free: '0.002', locked: '0' },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.pathname.endsWith('/api/v3/ticker/price')) {
+        return new Response(JSON.stringify([{ symbol: 'BTCUSDT', price: '65000' }]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    const spotBal = await spotAdapter.fetchAccountBalances({
+      apiKey: 'SPOT_KEY_123456',
+      apiSecret: 'SPOT_SEC_123456',
+      isTestnet: false,
+    });
+    expect(spotBal.ok).toBe(true);
+    expect(spotBal.availableBalanceUsdt).toBeCloseTo(400, 2);
+    expect(spotBal.marginUsedUsdt).toBeCloseTo(130, 2); // 0.002 * 65000
+    expect(spotBal.totalBalanceUsdt).toBeCloseTo(530, 2); // 400 + 130
   });
 });

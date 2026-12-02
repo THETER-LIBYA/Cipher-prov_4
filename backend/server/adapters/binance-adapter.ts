@@ -198,20 +198,78 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
     };
   }
 
+  async fetchApiKeyRestrictions(creds: ExchangeCredentials): Promise<{
+    enableWithdrawals?: boolean;
+    enableFutures?: boolean;
+    enableSpotAndMarginTrading?: boolean;
+    enableReading?: boolean;
+  } | null> {
+    if (creds.isTestnet) return null;
+    try {
+      const timestamp = Date.now() + this.timeOffsetMs;
+      const signedQs = this.signQuery({ recvWindow: 5000, timestamp }, creds.apiSecret);
+      const url = `${BINANCE_HOSTS.spotLive}/sapi/v1/account/apiRestrictions?${signedQs}`;
+      const res = await this.fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          'X-MBX-APIKEY': creds.apiKey,
+          'Content-Type': 'application/json',
+        },
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const raw = await res.text();
+      const json = JSON.parse(raw);
+      if (!json || typeof json.enableWithdrawals !== 'boolean') return null;
+      return {
+        enableWithdrawals: Boolean(json.enableWithdrawals),
+        enableFutures: typeof json.enableFutures === 'boolean' ? Boolean(json.enableFutures) : undefined,
+        enableSpotAndMarginTrading:
+          typeof json.enableSpotAndMarginTrading === 'boolean'
+            ? Boolean(json.enableSpotAndMarginTrading)
+            : undefined,
+        enableReading: typeof json.enableReading === 'boolean' ? Boolean(json.enableReading) : undefined,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async testConnection(creds: ExchangeCredentials): Promise<ExchangeTestResult> {
     try {
       await this.syncServerTime(creds.isTestnet);
-      const acct = await this.requestSigned(creds, 'GET', this.accountPath());
+      const [acct, restrictions] = await Promise.all([
+        this.requestSigned(creds, 'GET', this.accountPath()),
+        this.fetchApiKeyRestrictions(creds),
+      ]);
       const canTrade = Boolean(acct?.canTrade);
-      const canWithdraw = Boolean(acct?.canWithdraw);
-      const canFutures = this.marketType === 'futures' && canTrade;
-      const canSpot = this.marketType === 'spot' && canTrade;
+      // On Binance Mainnet, /fapi/v2/account and /api/v3/account report wallet/account-level
+      // canWithdraw=true even when the API key has Withdrawals disabled. Use /sapi/v1/account/apiRestrictions
+      // whenever available on Mainnet, and treat Testnet as non-withdrawable.
+      const canWithdraw = creds.isTestnet
+        ? false
+        : restrictions && typeof restrictions.enableWithdrawals === 'boolean'
+          ? Boolean(restrictions.enableWithdrawals)
+          : Boolean(acct?.canWithdraw);
+      const canFutures =
+        this.marketType === 'futures' &&
+        canTrade &&
+        (restrictions && typeof restrictions.enableFutures === 'boolean'
+          ? Boolean(restrictions.enableFutures)
+          : true);
+      const canSpot =
+        this.marketType === 'spot' &&
+        canTrade &&
+        (restrictions && typeof restrictions.enableSpotAndMarginTrading === 'boolean'
+          ? Boolean(restrictions.enableSpotAndMarginTrading)
+          : true);
 
       let warning: string | null = null;
       if (canWithdraw) {
-        warning = 'تحذير أمني: مفتاح API يمتلك صلاحية السحب (Withdraw). يُنصح بتعطيل السحب فوراً والاقتصار على القراءة والتداول فقط.';
+        warning =
+          'Security warning: API key has Withdraw permission enabled. Disable Withdrawals on Binance immediately and keep Read + Trade only.';
       } else if (!canTrade) {
-        warning = 'المفتاح للقراءة فقط ولا يمتلك صلاحية التداول (Enable Trading).';
+        warning = 'API key is Read-Only and does not have Trading permission (Enable Trading).';
       }
 
       if (!canTrade) {
@@ -228,7 +286,7 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
           },
           accountStatus: 'READ_ONLY',
           canPlaceOrders: false,
-          error: warning || 'صلاحية التداول غير مفعلة لهذا المفتاح',
+          error: warning || 'Trading permission is not enabled on this API key',
           accountMeta: {
             canDeposit: Boolean(acct?.canDeposit),
             updateTime: acct?.updateTime,
@@ -285,10 +343,17 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
           }))
           .filter((a: LiveAssetBalance) => a.walletBalance > 0 || a.free > 0 || Math.abs(a.unrealizedPnl || 0) > 0);
 
-        const totalBalanceUsdt = Number(acct?.totalMarginBalance || acct?.totalWalletBalance || 0);
-        const availableBalanceUsdt = Number(acct?.availableBalance || 0);
-        const marginUsedUsdt = Number(acct?.totalInitialMargin || 0);
-        const unrealizedPnlUsdt = Number(acct?.totalUnrealizedProfit || 0);
+        const usdtFut = assets.find((a) => a.asset === 'USDT');
+        const totalBalanceUsdt = Number(
+          acct?.totalMarginBalance || acct?.totalWalletBalance || usdtFut?.walletBalance || 0
+        );
+        const availableBalanceUsdt = Number(acct?.availableBalance ?? usdtFut?.free ?? 0);
+        const rawInitialMargin = Number(acct?.totalInitialMargin || 0);
+        const marginUsedUsdt =
+          rawInitialMargin > 0 ? rawInitialMargin : usdtFut ? usdtFut.locked : 0;
+        const unrealizedPnlUsdt = Number(
+          acct?.totalUnrealizedProfit ?? usdtFut?.unrealizedPnl ?? 0
+        );
 
         return {
           ok: true,
@@ -317,14 +382,54 @@ export class BinanceExchangeAdapter implements ExchangeAdapter {
         .filter((a: LiveAssetBalance) => a.walletBalance > 0);
 
       const usdtAsset = assets.find((a) => a.asset === 'USDT');
-      const totalBalanceUsdt = usdtAsset ? usdtAsset.walletBalance : 0;
       const availableBalanceUsdt = usdtAsset ? usdtAsset.free : 0;
+      const nonUsdtAssets = assets.filter((a) => a.asset !== 'USDT' && a.walletBalance > 0);
+      let heldAssetsValueUsdt = 0;
+
+      if (nonUsdtAssets.length > 0) {
+        const needsPrice = nonUsdtAssets.some((a) => !STABLE_QUOTE_ASSETS.has(a.asset.toUpperCase()));
+        const priceMap = new Map<string, number>();
+        if (needsPrice) {
+          try {
+            const tickers = await this.requestPublic(creds.isTestnet, '/api/v3/ticker/price');
+            if (Array.isArray(tickers)) {
+              for (const t of tickers) {
+                const sym = String(t?.symbol || '').toUpperCase();
+                const px = Number(t?.price || 0);
+                if (sym.endsWith('USDT') && Number.isFinite(px) && px > 0) {
+                  priceMap.set(sym, px);
+                }
+              }
+            }
+          } catch {
+            // Ignore public price lookup error; keep USDT balance baseline
+          }
+        }
+        for (const asset of nonUsdtAssets) {
+          const code = asset.asset.toUpperCase();
+          if (STABLE_QUOTE_ASSETS.has(code)) {
+            heldAssetsValueUsdt += asset.walletBalance;
+          } else {
+            const px = priceMap.get(`${code}USDT`);
+            if (px && px > 0) {
+              heldAssetsValueUsdt += asset.walletBalance * px;
+            }
+          }
+        }
+      }
+
+      const totalBalanceUsdt = Number(
+        ((usdtAsset ? usdtAsset.walletBalance : 0) + heldAssetsValueUsdt).toFixed(4)
+      );
+      const marginUsedUsdt = Number(
+        ((usdtAsset ? usdtAsset.locked : 0) + heldAssetsValueUsdt).toFixed(4)
+      );
 
       return {
         ok: true,
         totalBalanceUsdt,
         availableBalanceUsdt,
-        marginUsedUsdt: usdtAsset ? usdtAsset.locked : 0,
+        marginUsedUsdt,
         unrealizedPnlUsdt: 0,
         realizedPnlUsdt: 0,
         assets,

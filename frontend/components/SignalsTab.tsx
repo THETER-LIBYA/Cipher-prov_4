@@ -739,8 +739,21 @@ export default function SignalsTab({
             <div className="row wrap" style={{ gap: 8 }}>
               <span className="b b-short">LIVE FOCUS</span>
               <b className="num" style={{ color: '#fff' }}>
-                Equity ${Number(liveSnapshot?.totalBalanceUsdt ?? 0).toFixed(2)}
+                Avail ${Number(liveSnapshot?.availableBalanceUsdt ?? 0).toFixed(2)}
               </b>
+              <span className="num hint" style={{ fontSize: 11.5 }}>
+                Equity ${Number(liveSnapshot?.totalBalanceUsdt ?? 0).toFixed(2)}
+              </span>
+              <span className="num hint" style={{ fontSize: 11.5 }}>
+                Margin ${Number(liveSnapshot?.marginUsedUsdt ?? 0).toFixed(2)}
+              </span>
+              <span
+                className={`num ${clsPnL(liveSnapshot?.unrealizedPnlUsdt ?? 0)}`}
+                style={{ fontSize: 11.5, fontWeight: 700 }}
+              >
+                {(liveSnapshot?.unrealizedPnlUsdt ?? 0) >= 0 ? '+' : ''}
+                ${Number(liveSnapshot?.unrealizedPnlUsdt ?? 0).toFixed(2)} uPnL
+              </span>
               {activeConnection && (
                 <span className="b b-open">
                   {activeConnection.exchange.toUpperCase()} · {activeConnection.marketType.toUpperCase()}

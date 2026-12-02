@@ -27,9 +27,43 @@ export async function GET(req: NextRequest) {
       liveEngine.getLivePreFlight(userId),
     ]);
 
-    const snapshot = liveSettings.activeConnectionId
+    const shouldSync =
+      req.nextUrl.searchParams.get('sync') === '1' &&
+      liveSettings.tradingMode === 'LIVE' &&
+      Boolean(liveSettings.activeConnectionId);
+
+    let snapshot = liveSettings.activeConnectionId
       ? await platformRepo.getLiveSnapshot(userId, liveSettings.activeConnectionId)
       : null;
+
+    if (shouldSync && liveSettings.activeConnectionId) {
+      const lastSyncMs = snapshot?.lastSyncAt ? new Date(snapshot.lastSyncAt).getTime() : 0;
+      if (!Number.isFinite(lastSyncMs) || Date.now() - lastSyncMs >= 8_000) {
+        const syncRes = await liveEngine
+          .syncLiveAccount(userId, liveSettings.activeConnectionId)
+          .catch(() => null);
+        if (syncRes?.ok && syncRes.snapshot) {
+          snapshot = syncRes.snapshot;
+        } else {
+          snapshot = await platformRepo.getLiveSnapshot(userId, liveSettings.activeConnectionId);
+        }
+        const [freshConns, freshPos, freshOrders] = await Promise.all([
+          platformRepo.listPublicConnections(userId),
+          platformRepo.listLivePositions(userId),
+          platformRepo.listLiveOrders(userId, 120),
+        ]);
+        return NextResponse.json({
+          ok: true,
+          access,
+          liveSettings,
+          connections: freshConns,
+          snapshot,
+          positions: freshPos,
+          orders: freshOrders,
+          preFlight,
+        });
+      }
+    }
 
     return NextResponse.json({
       ok: true,
@@ -155,11 +189,12 @@ export async function POST(req: NextRequest) {
         reason: body.reason ? String(body.reason) : undefined,
         closeOpenPositions: Boolean(body.closeOpenPositions),
       });
-      const [positions, orders] = await Promise.all([
+      const [positions, orders, snapshot] = await Promise.all([
         platformRepo.listLivePositions(userId),
         platformRepo.listLiveOrders(userId, 120),
+        platformRepo.getLiveSnapshot(userId),
       ]);
-      return NextResponse.json({ ...res, positions, orders }, { status: res.ok ? 200 : 400 });
+      return NextResponse.json({ ...res, positions, orders, snapshot }, { status: res.ok ? 200 : 400 });
     }
 
     if (action === 'clear_emergency') {
@@ -196,8 +231,11 @@ export async function POST(req: NextRequest) {
 
     if (action === 'cancel_live_order') {
       const res = await liveEngine.cancelLiveOrder(userId, String(body.orderId || ''));
-      const orders = await platformRepo.listLiveOrders(userId, 120);
-      return NextResponse.json({ ...res, orders }, { status: res.ok ? 200 : 400 });
+      const [orders, snapshot] = await Promise.all([
+        platformRepo.listLiveOrders(userId, 120),
+        platformRepo.getLiveSnapshot(userId),
+      ]);
+      return NextResponse.json({ ...res, orders, snapshot }, { status: res.ok ? 200 : 400 });
     }
 
     if (action === 'execute_live') {

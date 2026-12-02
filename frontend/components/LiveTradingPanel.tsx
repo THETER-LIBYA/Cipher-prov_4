@@ -458,7 +458,7 @@ export default function LiveTradingPanel({
             <>
               <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
                 <div className="tile">
-                  <div className="l">Total Balance</div>
+                  <div className="l">Total Equity (incl. uPnL)</div>
                   <div className="v cy">${snapshot.totalBalanceUsdt.toFixed(2)}</div>
                 </div>
                 <div className="tile">
@@ -466,7 +466,7 @@ export default function LiveTradingPanel({
                   <div className="v pos">${snapshot.availableBalanceUsdt.toFixed(2)}</div>
                 </div>
                 <div className="tile">
-                  <div className="l">Margin Used</div>
+                  <div className="l">Margin / Deployed</div>
                   <div className="v">${snapshot.marginUsedUsdt.toFixed(2)}</div>
                 </div>
                 <div className="tile">
