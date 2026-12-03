@@ -573,14 +573,31 @@ export const repo = {
     }
 
     let extraColsReady = true;
-    if (tables.cx_bot_settings?.exists) {
-      const { error: colErr } = await sb
-        .from('cx_bot_settings')
-        .select('user_id, execution_mode, equal_allocation_enabled, cash_reserve_pct, early_trigger_tf')
-        .limit(1);
-      if (colErr) {
-        extraColsReady = false;
-        v3Ok = false;
+    const columnProbes: Array<{ table: string; cols: string; criticalV3: boolean }> = [
+      {
+        table: 'cx_wallets',
+        cols: 'user_id, balance_usdt, locked_margin_usdt, initial_balance_usdt, simulation_run_id, reset_at',
+        criticalV3: true,
+      },
+      {
+        table: 'cx_paper_trades',
+        cols: 'id, entry_kind, simulation_run_id, archived_at, expires_at',
+        criticalV3: true,
+      },
+      {
+        table: 'cx_bot_settings',
+        cols: 'user_id, execution_mode, equal_allocation_enabled, cash_reserve_pct, early_trigger_tf, tp_pcts_json, smart_profit_shield, smart_tp_enabled, max_portfolio_heat_pct',
+        criticalV3: true,
+      },
+    ];
+    for (const probe of columnProbes) {
+      if (tables[probe.table]?.exists) {
+        const { error: colErr } = await sb.from(probe.table).select(probe.cols).limit(1);
+        if (colErr) {
+          extraColsReady = false;
+          if (probe.criticalV3) v3Ok = false;
+          tables[`${probe.table}_columns`] = { exists: false, error: colErr.message };
+        }
       }
     }
 
@@ -605,6 +622,51 @@ export const repo = {
       tables[tbl] = error ? { exists: false, error: error.message } : { exists: true };
       if (error) v4Ok = false;
     }
+
+    const v4ColumnProbes = [
+      {
+        table: 'cx_live_positions',
+        cols: 'id, protected_qty, tp_order_ids_json, funding_fees_usdt, reconciliation_status, reconciliation_note, fee_unknown, protection_status',
+      },
+      {
+        table: 'cx_live_orders',
+        cols: 'id, filled_avg_price, fee_unknown, expires_at',
+      },
+    ];
+    for (const probe of v4ColumnProbes) {
+      if (tables[probe.table]?.exists) {
+        const { error: colErr } = await sb.from(probe.table).select(probe.cols).limit(1);
+        if (colErr) {
+          v4Ok = false;
+          tables[`${probe.table}_columns`] = { exists: false, error: colErr.message };
+        }
+      }
+    }
+
+    // Probe cx_apply_wallet_op without mutating any row (invalid op triggers early validation if RPC exists)
+    const { error: walletRpcErr } = await sb.rpc('cx_apply_wallet_op', {
+      p_user_id: '__schema_probe__',
+      p_idempotency_key: '__schema_probe__',
+      p_op_type: '__SCHEMA_PROBE__',
+      p_symbol: null,
+      p_position_id: null,
+      p_balance_delta: 0,
+      p_margin_delta: 0,
+      p_realized_delta: 0,
+      p_fee_delta: 0,
+      p_funding_delta: 0,
+      p_note: 'probe',
+    });
+    const walletRpcMissing = Boolean(
+      walletRpcErr &&
+        (String((walletRpcErr as { code?: string }).code || '') === '42883' ||
+          String((walletRpcErr as { code?: string }).code || '') === 'PGRST202' ||
+          /Could not find the function|does not exist|schema cache/i.test(String(walletRpcErr.message || '')))
+    );
+    tables.cx_apply_wallet_op = walletRpcMissing
+      ? { exists: false, error: walletRpcErr?.message }
+      : { exists: true };
+    if (walletRpcMissing) coreOk = false;
 
     const { error: rpcProbeErr } = await sb.rpc('cx_verify_worker_lock', {
       p_lock_key: '__schema_probe__',
@@ -635,11 +697,11 @@ export const repo = {
             : 'supabase-schema-pending',
       tables,
       message: allV4Ok
-        ? 'متصل بـ Supabase عبر Service Role وجميع جداول المنصة v4 (23 جدولاً) جاهزة وتعمل.'
+        ? 'متصل بـ Supabase عبر Service Role وجميع جداول المنصة (24 جدولاً) والأعمدة والدوال جاهزة وتعمل.'
         : allOk
-          ? 'جداول v1–v3 متصلة وتعمل، وتوجد جداول المنصة v4 الجديدة في supabase/schema.sql يُنصح بتنفيذها في SQL Editor.'
+          ? 'جداول v1–v3 متصلة وتعمل، وتوجد جداول أو أعمدة المنصة v4 في supabase/schema.sql يُنصح بتنفيذها في SQL Editor.'
           : coreOk
-            ? 'الجداول الأساسية متصلة وتعمل، وتوجد جداول v3/v4 في supabase/schema.sql يُنصح بتنفيذها في SQL Editor.'
+            ? 'الجداول الأساسية متصلة وتعمل، وتوجد جداول أو أعمدة v3/v4 في supabase/schema.sql يُنصح بتنفيذها في SQL Editor.'
             : 'تم الاتصال بـ Supabase لكن بعض الجداول أو الأعمدة غير محدثة — نفّذ ملف supabase/schema.sql في SQL Editor.',
     };
   },
@@ -1317,7 +1379,7 @@ export const repo = {
   async listAllWallets(): Promise<PaperWallet[]> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb.from('cx_paper_wallets').select('*').limit(1000);
+      const { data, error } = await sb.from('cx_wallets').select('*').limit(1000);
       if (assertSupabaseOk('listAllWallets', error) && data) {
         const localWallets = getLocal().wallets;
         return data.map((r: any) => mapWalletRow(r, localWallets[String(r.user_id)]));

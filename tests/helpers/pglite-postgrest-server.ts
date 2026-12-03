@@ -32,6 +32,11 @@ const TABLE_PK: Record<string, string> = {
   cx_wallet_ledger: 'id',
   cx_paper_trades: 'id',
   cx_bot_settings: 'user_id',
+  cx_notifications: 'id',
+  cx_push_subscriptions: 'id',
+  cx_signals: 'id',
+  cx_signal_analytics: 'id',
+  cx_strategy_weights: 'id',
 };
 
 function safeIdent(name: string): string {
@@ -128,6 +133,27 @@ export async function startPglitePostgrestServer(): Promise<PglitePostgrestHandl
           res.end(JSON.stringify(Boolean(r.rows[0]?.res)));
           return;
         }
+        if (fnName === 'cx_apply_wallet_op') {
+          const r = await db.query<{ res: any }>(
+            'SELECT public.cx_apply_wallet_op($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) AS res',
+            [
+              args.p_user_id,
+              args.p_idempotency_key,
+              args.p_op_type,
+              args.p_symbol ?? null,
+              args.p_position_id ?? null,
+              args.p_balance_delta,
+              args.p_margin_delta,
+              args.p_realized_delta,
+              args.p_fee_delta,
+              args.p_funding_delta,
+              args.p_note ?? null,
+            ]
+          );
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(r.rows[0]?.res ?? null));
+          return;
+        }
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ code: 'PGRST202', message: `Unknown RPC ${fnName}` }));
         return;
@@ -188,9 +214,32 @@ export async function startPglitePostgrestServer(): Promise<PglitePostgrestHandl
             whereParts.push(`${safeIdent(k)} <= $${params.length}`);
           } else if (v === 'is.null') {
             whereParts.push(`${safeIdent(k)} IS NULL`);
+          } else if (v.startsWith('in.(') && v.endsWith(')')) {
+            const rawList = v.slice(4, -1);
+            const items = rawList
+              .split(',')
+              .map((s) => s.trim().replace(/^"(.*)"$/, '$1'))
+              .filter(Boolean);
+            if (items.length > 0) {
+              const placeholders = items.map((item) => {
+                params.push(item);
+                return `$${params.length}`;
+              });
+              whereParts.push(`${safeIdent(k)} IN (${placeholders.join(', ')})`);
+            }
           }
         }
         const whereSql = whereParts.length > 0 ? ` WHERE ${whereParts.join(' AND ')}` : '';
+        const rawSelect = (parsed.searchParams.get('select') || '*').trim();
+        const selectSql =
+          rawSelect === '*' || rawSelect === ''
+            ? '*'
+            : rawSelect
+                .split(',')
+                .map((c) => c.trim())
+                .filter(Boolean)
+                .map((c) => (c === '*' ? '*' : safeIdent(c)))
+                .join(', ');
 
         if (method === 'HEAD') {
           const r = await db.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM ${tableIdent}${whereSql}`, params);
@@ -204,7 +253,7 @@ export async function startPglitePostgrestServer(): Promise<PglitePostgrestHandl
         }
 
         if (method === 'GET') {
-          const r = await db.query(`SELECT * FROM ${tableIdent}${whereSql}${orderSql}${limitSql}`, params);
+          const r = await db.query(`SELECT ${selectSql} FROM ${tableIdent}${whereSql}${orderSql}${limitSql}`, params);
           if (wantObject) {
             if (r.rows.length === 0) {
               res.writeHead(406, { 'content-type': 'application/json' });

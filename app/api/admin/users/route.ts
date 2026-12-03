@@ -5,17 +5,21 @@ import { resolveAdminAccess } from '@/backend/server/auth-guard';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const admin = await resolveAdminAccess(req);
-  if (!admin.ok) {
-    return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+  try {
+    const admin = await resolveAdminAccess(req);
+    if (!admin.ok) {
+      return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+    }
+    const detailUserId = req.nextUrl.searchParams.get('userId');
+    if (detailUserId) {
+      const details = await adminService.getUserDeepDetails(detailUserId);
+      return NextResponse.json({ ok: true, details });
+    }
+    const users = await adminService.listUsersDetailed();
+    return NextResponse.json({ ok: true, users });
+  } catch (err: any) {
+    return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
-  const detailUserId = req.nextUrl.searchParams.get('userId');
-  if (detailUserId) {
-    const details = await adminService.getUserDeepDetails(detailUserId);
-    return NextResponse.json({ ok: true, details });
-  }
-  const users = await adminService.listUsersDetailed();
-  return NextResponse.json({ ok: true, users });
 }
 
 export async function POST(req: NextRequest) {

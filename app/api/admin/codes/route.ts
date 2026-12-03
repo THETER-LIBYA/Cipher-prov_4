@@ -7,12 +7,16 @@ import { generateActivationCodesBatch } from '@/backend/server/subscription-serv
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const admin = await resolveAdminAccess(req);
-  if (!admin.ok) {
-    return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+  try {
+    const admin = await resolveAdminAccess(req);
+    if (!admin.ok) {
+      return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+    }
+    const codes = await platformRepo.listCodes(500);
+    return NextResponse.json({ ok: true, codes });
+  } catch (err: any) {
+    return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
-  const codes = await platformRepo.listCodes(500);
-  return NextResponse.json({ ok: true, codes });
 }
 
 export async function POST(req: NextRequest) {

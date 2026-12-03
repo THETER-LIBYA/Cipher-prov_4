@@ -6,12 +6,16 @@ import { platformRepo } from '@/backend/server/platform-repo';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const admin = await resolveAdminAccess(req);
-  if (!admin.ok) {
-    return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+  try {
+    const admin = await resolveAdminAccess(req);
+    if (!admin.ok) {
+      return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+    }
+    const plans = await platformRepo.listPlans(false);
+    return NextResponse.json({ ok: true, plans });
+  } catch (err: any) {
+    return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
-  const plans = await platformRepo.listPlans(false);
-  return NextResponse.json({ ok: true, plans });
 }
 
 export async function POST(req: NextRequest) {

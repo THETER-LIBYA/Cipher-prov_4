@@ -531,6 +531,60 @@ CREATE TABLE IF NOT EXISTS public.cx_audit_logs (
 );
 
 -- ============================================================================
+-- SECTION 2B: Non-Destructive Column & Constraint Evolution (Preserves Data)
+-- Ensures older installations receive all V9.1 columns without DROP/RECREATE.
+-- ============================================================================
+
+ALTER TABLE IF EXISTS public.cx_wallets
+  ADD COLUMN IF NOT EXISTS simulation_run_id TEXT DEFAULT 'run-1',
+  ADD COLUMN IF NOT EXISTS reset_at TIMESTAMPTZ;
+
+ALTER TABLE IF EXISTS public.cx_paper_trades
+  ADD COLUMN IF NOT EXISTS entry_kind TEXT DEFAULT 'CONFIRMED_ENTRY',
+  ADD COLUMN IF NOT EXISTS simulation_run_id TEXT DEFAULT 'run-1',
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+
+ALTER TABLE IF EXISTS public.cx_bot_settings
+  ADD COLUMN IF NOT EXISTS execution_mode TEXT NOT NULL DEFAULT 'MANUAL',
+  ADD COLUMN IF NOT EXISTS equal_allocation_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS cash_reserve_pct NUMERIC(6, 2) NOT NULL DEFAULT 10.00,
+  ADD COLUMN IF NOT EXISTS max_portfolio_heat_pct NUMERIC(6, 3) NOT NULL DEFAULT 6.000,
+  ADD COLUMN IF NOT EXISTS max_same_side_positions INTEGER NOT NULL DEFAULT 3,
+  ADD COLUMN IF NOT EXISTS early_trigger_tf TEXT NOT NULL DEFAULT '15m',
+  ADD COLUMN IF NOT EXISTS tp_pcts_json JSONB NOT NULL DEFAULT '[40, 35, 25]'::jsonb,
+  ADD COLUMN IF NOT EXISTS limit_expire_bars INTEGER NOT NULL DEFAULT 8,
+  ADD COLUMN IF NOT EXISTS cancel_chased_atr NUMERIC(6, 2) NOT NULL DEFAULT 2.40,
+  ADD COLUMN IF NOT EXISTS allow_reentry BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS reentry_cooldown_bars INTEGER NOT NULL DEFAULT 6,
+  ADD COLUMN IF NOT EXISTS trailing_stop_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS smart_profit_shield BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS smart_tp_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS smart_tp_min_r NUMERIC(6, 3) NOT NULL DEFAULT 0.600,
+  ADD COLUMN IF NOT EXISTS smart_tp_partial_pct INTEGER NOT NULL DEFAULT 50,
+  ADD COLUMN IF NOT EXISTS smart_tp_sensitivity TEXT NOT NULL DEFAULT 'balanced',
+  ADD COLUMN IF NOT EXISTS filter_flags_json JSONB NOT NULL DEFAULT '{"useFvg":true,"useOb":true,"useChochBos":true,"useMomentum":true,"useOrderFlow":true,"btcShockBlock":true}'::jsonb,
+  ADD COLUMN IF NOT EXISTS notify_prefs_json JSONB NOT NULL DEFAULT '{"browser":true,"push":true,"sound":true,"onOpen":true,"onClose":true,"onRisk":true,"onError":true}'::jsonb,
+  ADD COLUMN IF NOT EXISTS early_weights_json JSONB;
+
+ALTER TABLE IF EXISTS public.cx_live_positions
+  ADD COLUMN IF NOT EXISTS protected_qty NUMERIC(20, 8) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS funding_fees_usdt NUMERIC(18, 6) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS fee_unknown BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS protection_status TEXT NOT NULL DEFAULT 'ACTIVE_PROTECTED',
+  ADD COLUMN IF NOT EXISTS sl_order_id TEXT,
+  ADD COLUMN IF NOT EXISTS tp_order_id TEXT,
+  ADD COLUMN IF NOT EXISTS tp_order_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS price_source TEXT,
+  ADD COLUMN IF NOT EXISTS reconciliation_status TEXT,
+  ADD COLUMN IF NOT EXISTS reconciliation_note TEXT;
+
+ALTER TABLE IF EXISTS public.cx_live_orders
+  ADD COLUMN IF NOT EXISTS filled_avg_price NUMERIC(20, 8),
+  ADD COLUMN IF NOT EXISTS fee_unknown BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+
+-- ============================================================================
 -- SECTION 3: Performance Indexes
 -- ============================================================================
 
@@ -932,3 +986,6 @@ GRANT EXECUTE ON FUNCTION public.cx_release_worker_lock(TEXT, TEXT, BIGINT) TO s
 
 REVOKE ALL ON FUNCTION public.cx_verify_worker_lock(TEXT, TEXT, BIGINT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.cx_verify_worker_lock(TEXT, TEXT, BIGINT) TO service_role;
+
+-- Refresh PostgREST schema cache automatically on execution
+NOTIFY pgrst, 'reload schema';

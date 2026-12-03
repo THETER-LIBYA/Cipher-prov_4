@@ -13,12 +13,18 @@ import {
   signAdminToken,
   signSessionToken,
 } from '../backend/server/auth-guard';
-import { __resetLocalStoreForTests, __setSupabaseAdminForTests } from '../backend/server/repository';
+import {
+  __resetLocalStoreForTests,
+  __setSupabaseAdminForTests,
+  repo,
+} from '../backend/server/repository';
+import { adminService } from '../backend/server/admin-service';
 import {
   __resetPlatformLocalStoreForTests,
   __resetPlatformSupabaseCacheForTests,
   platformRepo,
 } from '../backend/server/platform-repo';
+import { startPglitePostgrestServer } from './helpers/pglite-postgrest-server';
 import { GET as adminAuthGet, POST as adminAuthPost } from '../app/api/admin/auth/route';
 import { GET as adminOverviewGet } from '../app/api/admin/overview/route';
 import { GET as adminUsersGet, POST as adminUsersPost } from '../app/api/admin/users/route';
@@ -636,5 +642,157 @@ describe('Full Production Audit — SQL Schema, Admin Console, User APIs & PWA',
     const sw = fs.readFileSync(path.join(process.cwd(), 'public', 'sw.js'), 'utf8');
     expect(sw).toContain("if (url.pathname.startsWith('/api/')) return;");
     expect(sw).not.toContain('.catch(() => caches.match(req))');
+  });
+
+  test('5. Admin dashboard & listAllWallets() use cx_wallets cleanly over real PostgreSQL without cx_paper_wallets errors', async () => {
+    const pgServer = await startPglitePostgrestServer();
+    const origUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const origKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    process.env.NEXT_PUBLIC_SUPABASE_URL = pgServer.url;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-secret-key';
+    __setSupabaseAdminForTests(undefined);
+    __resetPlatformSupabaseCacheForTests();
+
+    try {
+      // Confirm cx_paper_wallets does NOT exist while cx_wallets DOES exist
+      const regCheck = await pgServer.db.query<{ pw: string | null; w: string | null }>(
+        `SELECT to_regclass('public.cx_paper_wallets')::text AS pw, to_regclass('public.cx_wallets')::text AS w`
+      );
+      expect(regCheck.rows[0].pw).toBeNull();
+      expect(regCheck.rows[0].w).toBe('cx_wallets');
+
+      // Inspect readiness across all 24 tables, columns, and RPCs
+      const supa = await repo.inspectSupabase();
+      expect(supa.configured).toBe(true);
+      expect(supa.connected).toBe(true);
+      expect(supa.schemaReady).toBe(true);
+      expect(supa.pendingV3Schema).toBe(false);
+      expect(supa.pendingV4Schema).toBe(false);
+      expect((supa.tables as any).cx_wallets?.exists).toBe(true);
+      expect((supa.tables as any).cx_apply_wallet_op?.exists).toBe(true);
+      expect((supa.tables as any).cx_worker_lock_rpcs?.exists).toBe(true);
+
+      // Seed admin + trader user with wallet & subscription in real PostgreSQL
+      const adminId = 'admin-pg-audit';
+      const adminProf = await platformRepo.getOrCreateProfile(adminId);
+      adminProf.role = 'admin';
+      adminProf.status = 'active';
+      await platformRepo.saveProfile(adminProf);
+      const adminToken = signAdminToken(adminId);
+
+      const traderId = 'usr-pg-wallet-test';
+      await platformRepo.getOrCreateProfile(traderId, { email: 'trader@cipher.local', displayName: 'PG Trader' });
+      await repo.setInitialCapital(traderId, 4250);
+
+      const wallets = await repo.listAllWallets();
+      const found = wallets.find((w) => w.userId === traderId);
+      expect(found).toBeDefined();
+      expect(found?.balanceUsdt).toBeCloseTo(4250, 2);
+
+      // Verify all Admin HTTP routes succeed against PostgreSQL with zero cx_paper_wallets errors
+      const ovRes = await adminOverviewGet(makeAdminReq('http://localhost:3000/api/admin/overview', { adminToken }));
+      expect(ovRes.status).toBe(200);
+      const ovJson = await ovRes.json();
+      expect(ovJson.ok).toBe(true);
+      expect(ovJson.kpis.paper.totalBalanceUsdt).toBeGreaterThanOrEqual(4250);
+      expect(ovJson.monitoring.supabase.schemaReady).toBe(true);
+
+      const usersRes = await adminUsersGet(makeAdminReq('http://localhost:3000/api/admin/users', { adminToken }));
+      expect(usersRes.status).toBe(200);
+      const usersJson = await usersRes.json();
+      expect(usersJson.ok).toBe(true);
+      const pgTrader = usersJson.users.find((u: any) => u.profile.userId === traderId);
+      expect(pgTrader).toBeDefined();
+      expect(pgTrader.paper.balanceUsdt).toBeCloseTo(4250, 2);
+
+      const finRes = await adminFinanceGet(makeAdminReq('http://localhost:3000/api/admin/finance', { adminToken }));
+      expect(finRes.status).toBe(200);
+      const finJson = await finRes.json();
+      expect(finJson.ok).toBe(true);
+
+      const details = await adminService.getUserDeepDetails(traderId);
+      expect(details.paperWallet.balanceUsdt).toBeCloseTo(4250, 2);
+    } finally {
+      if (origUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      else process.env.NEXT_PUBLIC_SUPABASE_URL = origUrl;
+      if (origKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = origKey;
+      __setSupabaseAdminForTests(undefined);
+      __resetPlatformSupabaseCacheForTests();
+      await pgServer.close();
+    }
+  });
+
+  test('6. Safe SQL migration preserves existing user, wallet, subscription & trade data while adding missing columns idempotently', async () => {
+    const db = new PGlite();
+    const schemaSql = fs.readFileSync(path.join(process.cwd(), 'supabase', 'schema.sql'), 'utf8');
+    const migrationSql = fs.readFileSync(
+      path.join(process.cwd(), 'supabase', 'migrations', '20261203_sync_schema_safe.sql'),
+      'utf8'
+    );
+
+    await db.exec(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon; END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated; END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role; END IF;
+      END $$;
+      CREATE SCHEMA IF NOT EXISTS auth;
+      CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
+    `);
+    await db.exec(schemaSql);
+
+    // Seed existing production-like rows
+    await db.exec(`
+      INSERT INTO public.cx_profiles (user_id, email, role, status, subscription_status)
+      VALUES ('u-preserve-1', 'keep@cipher.io', 'user', 'active', 'ACTIVE');
+      INSERT INTO public.cx_wallets (user_id, balance_usdt, initial_balance_usdt)
+      VALUES ('u-preserve-1', 1234.56, 1000.00);
+      INSERT INTO public.cx_subscriptions (id, user_id, plan_id, status, tier_type, expires_at)
+      VALUES ('sub-keep-1', 'u-preserve-1', 'plan-pro', 'ACTIVE', 'paid', NOW() + interval '30 days');
+      INSERT INTO public.cx_paper_trades (
+        id, user_id, idempotency_key, symbol, side, order_type, status,
+        entry_price, stop_loss, stop_current, liq_price, leverage, qty, remaining_qty, notional_usdt, margin_usdt
+      ) VALUES (
+        'tr-keep-1', 'u-preserve-1', 'idem-keep-1', 'BTCUSDT', 'LONG', 'MARKET', 'OPEN',
+        65000, 64000, 64000, 58000, 10, 0.01, 0.01, 650, 65
+      );
+    `);
+
+    // Simulate an older DB missing V9.1 columns on cx_wallets & cx_paper_trades
+    await db.exec(`
+      ALTER TABLE public.cx_wallets DROP COLUMN IF EXISTS simulation_run_id, DROP COLUMN IF EXISTS reset_at;
+      ALTER TABLE public.cx_paper_trades DROP COLUMN IF EXISTS entry_kind, DROP COLUMN IF EXISTS simulation_run_id, DROP COLUMN IF EXISTS expires_at, DROP COLUMN IF EXISTS archived_at;
+    `);
+
+    // Run non-destructive migration twice
+    await db.exec(migrationSql);
+    const report = await db.query<{ table_name: string; exists_in_public: boolean }>(
+      migrationSql.slice(migrationSql.lastIndexOf('SELECT'))
+    );
+    expect(report.rows.length).toBe(24);
+    expect(report.rows.every((r) => r.exists_in_public)).toBe(true);
+
+    // Verify all existing rows and values are untouched and missing columns are restored
+    const wRes = await db.query<{ balance_usdt: string; simulation_run_id: string }>(
+      `SELECT balance_usdt::text, simulation_run_id FROM public.cx_wallets WHERE user_id = 'u-preserve-1'`
+    );
+    expect(Number(wRes.rows[0].balance_usdt)).toBeCloseTo(1234.56, 2);
+    expect(wRes.rows[0].simulation_run_id).toBe('run-1');
+
+    const sRes = await db.query<{ status: string }>(
+      `SELECT status FROM public.cx_subscriptions WHERE id = 'sub-keep-1'`
+    );
+    expect(sRes.rows[0].status).toBe('ACTIVE');
+
+    const tRes = await db.query<{ entry_kind: string; symbol: string }>(
+      `SELECT entry_kind, symbol FROM public.cx_paper_trades WHERE id = 'tr-keep-1'`
+    );
+    expect(tRes.rows[0].symbol).toBe('BTCUSDT');
+    expect(tRes.rows[0].entry_kind).toBe('CONFIRMED_ENTRY');
+
+    await db.close();
   });
 });

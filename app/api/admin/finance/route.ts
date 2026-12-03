@@ -6,23 +6,27 @@ import { platformRepo } from '@/backend/server/platform-repo';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const admin = await resolveAdminAccess(req);
-  if (!admin.ok) {
-    return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+  try {
+    const admin = await resolveAdminAccess(req);
+    if (!admin.ok) {
+      return NextResponse.json({ ok: false, error: admin.error }, { status: admin.status });
+    }
+    const payments = await platformRepo.listPayments(undefined, 300);
+    const overview = await adminService.getDashboardOverview();
+    return NextResponse.json({
+      ok: true,
+      payments,
+      summary: {
+        revenueTodayUsd: overview.kpis.revenueTodayUsd,
+        revenueMonthUsd: overview.kpis.revenueMonthUsd,
+        revenueAllTimeUsd: overview.kpis.revenueAllTimeUsd,
+        refundedUsd: overview.kpis.refundedUsd,
+        freePromoCodesCount: overview.kpis.freePromoCodesCount,
+      },
+    });
+  } catch (err: any) {
+    return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
-  const payments = await platformRepo.listPayments(undefined, 300);
-  const overview = await adminService.getDashboardOverview();
-  return NextResponse.json({
-    ok: true,
-    payments,
-    summary: {
-      revenueTodayUsd: overview.kpis.revenueTodayUsd,
-      revenueMonthUsd: overview.kpis.revenueMonthUsd,
-      revenueAllTimeUsd: overview.kpis.revenueAllTimeUsd,
-      refundedUsd: overview.kpis.refundedUsd,
-      freePromoCodesCount: overview.kpis.freePromoCodesCount,
-    },
-  });
 }
 
 export async function POST(req: NextRequest) {
