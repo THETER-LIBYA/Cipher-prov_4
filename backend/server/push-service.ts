@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import * as webpush from 'web-push';
@@ -10,11 +11,37 @@ interface VapidKeys {
   publicKey: string;
   privateKey: string;
   subject: string;
+  keyPairMismatch?: boolean;
+  envSig?: string;
 }
 
 const g = globalThis as unknown as { __cipherVapid?: VapidKeys };
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:admin@cipherxpro.local';
+
+function cleanVapidKey(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/\s+/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function doesVapidPairMatch(publicKey: string, privateKey: string): boolean {
+  try {
+    const privBuf = Buffer.from(cleanVapidKey(privateKey), 'base64url');
+    const pubBuf = Buffer.from(cleanVapidKey(publicKey), 'base64url');
+    if (privBuf.length !== 32 || pubBuf.length !== 65) return false;
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.setPrivateKey(privBuf);
+    const derived = ecdh.getPublicKey();
+    return derived.length === pubBuf.length && crypto.timingSafeEqual(derived, pubBuf);
+  } catch {
+    return false;
+  }
+}
 
 function normalizeVapidSubject(raw?: string): string {
   let val = (raw || '').trim().replace(/^["']|["']$/g, '').trim();
@@ -37,25 +64,71 @@ function normalizeVapidSubject(raw?: string): string {
   return DEFAULT_VAPID_SUBJECT;
 }
 
-export function getVapidKeys(): VapidKeys {
-  if (g.__cipherVapid) return g.__cipherVapid;
+export function isStalePushSubscriptionError(err: unknown): boolean {
+  const e = (err || {}) as { statusCode?: number; body?: unknown; message?: unknown };
+  const code = Number(e.statusCode || 0);
+  if (code === 404 || code === 410 || code === 403) {
+    return true;
+  }
+  if (code === 400 || code === 401) {
+    const text = `${String(e.body || '')} ${String(e.message || '')}`;
+    if (
+      /VapidPkHashMismatch|VAPID|applicationServerKey|credentials.*do not correspond|public key|unsubscribed|invalid.*subscription/i.test(
+        text
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
-  const envPub = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
-  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+export function getVapidKeys(): VapidKeys {
+  const envPub = cleanVapidKey(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
+  const envPriv = cleanVapidKey(process.env.VAPID_PRIVATE_KEY);
   const subject = normalizeVapidSubject(process.env.VAPID_SUBJECT);
+  const envSig = `${envPub}|${envPriv}|${subject}`;
+
+  if (g.__cipherVapid && g.__cipherVapid.envSig === envSig) {
+    return g.__cipherVapid;
+  }
 
   if (envPub && envPriv) {
-    webpush.setVapidDetails(subject, envPub, envPriv);
-    g.__cipherVapid = { publicKey: envPub, privateKey: envPriv, subject };
+    const pairValid = doesVapidPairMatch(envPub, envPriv);
+    try {
+      webpush.setVapidDetails(subject, envPub, envPriv);
+    } catch (e) {
+      console.warn('[push] Invalid VAPID key format in environment:', (e as Error)?.message || e);
+    }
+    if (!pairValid) {
+      console.warn(
+        '[push] NEXT_PUBLIC_VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY do not form a matching P-256 keypair.'
+      );
+    }
+    g.__cipherVapid = {
+      publicKey: envPub,
+      privateKey: envPriv,
+      subject,
+      keyPairMismatch: !pairValid,
+      envSig,
+    };
     return g.__cipherVapid;
   }
 
   try {
     if (fs.existsSync(VAPID_FILE)) {
       const saved = JSON.parse(fs.readFileSync(VAPID_FILE, 'utf8'));
-      if (saved.publicKey && saved.privateKey) {
-        webpush.setVapidDetails(subject, saved.publicKey, saved.privateKey);
-        g.__cipherVapid = { publicKey: saved.publicKey, privateKey: saved.privateKey, subject };
+      const savedPub = cleanVapidKey(saved?.publicKey);
+      const savedPriv = cleanVapidKey(saved?.privateKey);
+      if (savedPub && savedPriv && doesVapidPairMatch(savedPub, savedPriv)) {
+        webpush.setVapidDetails(subject, savedPub, savedPriv);
+        g.__cipherVapid = {
+          publicKey: savedPub,
+          privateKey: savedPriv,
+          subject,
+          keyPairMismatch: false,
+          envSig,
+        };
         return g.__cipherVapid;
       }
     }
@@ -72,16 +145,17 @@ export function getVapidKeys(): VapidKeys {
     // Ignore read-only filesystem errors in serverless environments
   }
   webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey);
-  g.__cipherVapid = { ...keys, subject };
+  g.__cipherVapid = { ...keys, subject, keyPairMismatch: false, envSig };
   return g.__cipherVapid;
 }
 
 export function getVapidStatus() {
-  const envPub = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
-  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const envPub = cleanVapidKey(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
+  const envPriv = cleanVapidKey(process.env.VAPID_PRIVATE_KEY);
   const keys = getVapidKeys();
   return {
     persistentEnv: Boolean(envPub && envPriv),
+    keyPairMismatch: Boolean(keys.keyPairMismatch),
     publicKey: keys.publicKey,
     subject: keys.subject,
   };
@@ -150,48 +224,50 @@ export async function emitAlert(params: {
       }
 
       if (allowPush) {
-        getVapidKeys();
-        const subs = await repo.getPushSubscriptions(userId);
-        if (subs.length > 0) {
-          const payload = JSON.stringify({
-            id: notification.id,
-            title: params.title,
-            body: params.body,
-            type: params.eventType,
-            severity: params.severity,
-            symbol: params.symbol,
-            tag: `${params.eventType}-${params.symbol || 'sys'}-${notification.id}`,
-            url: '/',
-            ts: Date.now(),
-          });
+        const vapid = getVapidKeys();
+        if (!vapid.keyPairMismatch) {
+          const subs = await repo.getPushSubscriptions(userId);
+          if (subs.length > 0) {
+            const payload = JSON.stringify({
+              id: notification.id,
+              title: params.title,
+              body: params.body,
+              type: params.eventType,
+              severity: params.severity,
+              symbol: params.symbol,
+              tag: `${params.eventType}-${params.symbol || 'sys'}-${notification.id}`,
+              url: '/',
+              ts: Date.now(),
+            });
 
-          await Promise.allSettled(
-            subs.map(async (sub) => {
-              try {
-                await webpush.sendNotification(
-                  {
-                    endpoint: sub.endpoint,
-                    keys: { p256dh: sub.p256dh, auth: sub.auth },
-                  },
-                  payload,
-                  {
-                    TTL: 3600,
-                    urgency: 'high',
-                  }
-                );
-              } catch (err: any) {
-                const code = err?.statusCode;
-                if (code === 404 || code === 410) {
-                  await repo.removePushSubscription(sub.endpoint);
-                } else {
-                  console.warn(
-                    `[push] sendNotification failed (${code ?? 'ERR'}):`,
-                    err?.body || err?.message || err
+            await Promise.allSettled(
+              subs.map(async (sub) => {
+                try {
+                  await webpush.sendNotification(
+                    {
+                      endpoint: sub.endpoint,
+                      keys: { p256dh: sub.p256dh, auth: sub.auth },
+                    },
+                    payload,
+                    {
+                      TTL: 3600,
+                      urgency: 'high',
+                    }
                   );
+                } catch (err: any) {
+                  const code = err?.statusCode;
+                  if (isStalePushSubscriptionError(err)) {
+                    await repo.removePushSubscription(sub.endpoint).catch(() => undefined);
+                  } else {
+                    console.warn(
+                      `[push] sendNotification failed (${code ?? 'ERR'}):`,
+                      err?.body || err?.message || err
+                    );
+                  }
                 }
-              }
-            })
-          );
+              })
+            );
+          }
         }
       }
     } catch (e) {

@@ -1528,14 +1528,21 @@ export const repo = {
     return getLocal().pushSubscriptions.filter((s) => s.userId === userId);
   },
 
-  async removePushSubscription(endpoint: string): Promise<void> {
+  async removePushSubscription(endpoint: string, userId?: string): Promise<void> {
+    const cleanUid = userId ? assertUserId(userId) : undefined;
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { error } = await sb.from('cx_push_subscriptions').delete().eq('endpoint', endpoint);
+      let query = sb.from('cx_push_subscriptions').delete().eq('endpoint', endpoint);
+      if (cleanUid) {
+        query = query.eq('user_id', cleanUid);
+      }
+      const { error } = await query;
       assertSupabaseOk('removePushSubscription', error);
     }
     const store = getLocal();
-    store.pushSubscriptions = store.pushSubscriptions.filter((s) => s.endpoint !== endpoint);
+    store.pushSubscriptions = store.pushSubscriptions.filter(
+      (s) => s.endpoint !== endpoint || (cleanUid ? s.userId !== cleanUid : false)
+    );
     saveLocalStore(store);
   },
 

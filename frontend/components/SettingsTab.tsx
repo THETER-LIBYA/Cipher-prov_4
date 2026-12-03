@@ -1374,10 +1374,20 @@ export default function SettingsTab({
             </div>
             <div className="kv">
               <span>Web Push VAPID Keys</span>
-              <span className={`num ${supaInfo?.vapid?.persistentEnv ? 'pos' : 'gold'}`}>
-                {supaInfo?.vapid?.persistentEnv
-                  ? 'Configured in Environment ✔'
-                  : 'Temporary Local Keys (Add to Env Before Launch)'}
+              <span
+                className={`num ${
+                  supaInfo?.vapid?.keyPairMismatch
+                    ? 'bad'
+                    : supaInfo?.vapid?.persistentEnv
+                      ? 'pos'
+                      : 'gold'
+                }`}
+              >
+                {supaInfo?.vapid?.keyPairMismatch
+                  ? 'Keypair Mismatch (Check Public/Private Env Keys)'
+                  : supaInfo?.vapid?.persistentEnv
+                    ? 'Configured in Environment ✔'
+                    : 'Temporary Local Keys (Add to Env Before Launch)'}
               </span>
             </div>
             {supaInfo?.status?.message && (

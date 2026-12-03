@@ -7,11 +7,12 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-function urlBase64ToUint8Array(base64String: string) {
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
   for (let i = 0; i < rawData.length; ++i) {
     outputArray[i] = rawData.charCodeAt(i);
   }
@@ -102,22 +103,67 @@ export function usePWAInstall() {
   };
 }
 
+const VAPID_STORAGE_KEY = 'cx_vapid_public_key_v1';
+
+function readStoredVapidKey(): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(VAPID_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredVapidKey(key: string) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(VAPID_STORAGE_KEY, key);
+  } catch {
+    // ignore storage limits
+  }
+}
+
 function applicationServerKeyMatches(
   sub: PushSubscription,
-  expectedKeyBytes: Uint8Array
+  expectedKeyBytes: Uint8Array<ArrayBuffer>,
+  expectedPublicKey?: string
 ): boolean {
   try {
     const existing = sub.options?.applicationServerKey;
-    if (!existing) return true;
-    const view = new Uint8Array(existing);
-    if (view.length !== expectedKeyBytes.length) return false;
-    for (let i = 0; i < view.length; i++) {
-      if (view[i] !== expectedKeyBytes[i]) return false;
+    if (existing) {
+      const view = new Uint8Array(existing);
+      if (view.length !== expectedKeyBytes.length) return false;
+      for (let i = 0; i < view.length; i++) {
+        if (view[i] !== expectedKeyBytes[i]) return false;
+      }
+      return true;
+    }
+    const storedKey = readStoredVapidKey();
+    if (expectedPublicKey && storedKey && storedKey !== expectedPublicKey) {
+      return false;
     }
     return true;
   } catch {
     return true;
   }
+}
+
+async function replaceMismatchedPushSub(
+  reg: ServiceWorkerRegistration,
+  sub: PushSubscription,
+  expectedKeyBytes: Uint8Array<ArrayBuffer>,
+  userId?: string
+): Promise<{ sub: PushSubscription; previousEndpoint: string }> {
+  const previousEndpoint = sub.endpoint;
+  await fetch('/api/push', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, endpoint: previousEndpoint }),
+  }).catch(() => undefined);
+  await sub.unsubscribe().catch(() => undefined);
+  const nextSub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: expectedKeyBytes,
+  });
+  return { sub: nextSub, previousEndpoint };
 }
 
 export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; error?: string }> {
@@ -137,12 +183,17 @@ export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; 
   if (!keyJson.ok || !keyJson.publicKey) {
     return { ok: false, error: 'Unable to retrieve public VAPID key' };
   }
+  if (keyJson.keyPairMismatch) {
+    return { ok: false, error: 'Server VAPID public/private keys do not match — update env vars first' };
+  }
   const expectedKeyBytes = urlBase64ToUint8Array(keyJson.publicKey);
 
   let sub = await reg.pushManager.getSubscription();
-  if (sub && !applicationServerKeyMatches(sub, expectedKeyBytes)) {
-    await sub.unsubscribe().catch(() => undefined);
-    sub = null;
+  let previousEndpoint: string | undefined;
+  if (sub && !applicationServerKeyMatches(sub, expectedKeyBytes, keyJson.publicKey)) {
+    const replaced = await replaceMismatchedPushSub(reg, sub, expectedKeyBytes, userId);
+    sub = replaced.sub;
+    previousEndpoint = replaced.previousEndpoint;
   }
   if (!sub) {
     sub = await reg.pushManager.subscribe({
@@ -154,12 +205,13 @@ export async function subscribeWebPush(userId?: string): Promise<{ ok: boolean; 
   const saveRes = await fetch('/api/push', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, subscription: sub.toJSON() }),
+    body: JSON.stringify({ userId, subscription: sub.toJSON(), previousEndpoint }),
   });
   const saveJson = await saveRes.json();
   if (!saveJson.ok) {
     return { ok: false, error: saveJson.error || 'Failed to save push subscription on server' };
   }
+  writeStoredVapidKey(keyJson.publicKey);
   return { ok: true };
 }
 
@@ -181,23 +233,25 @@ export async function syncExistingWebPushSubscription(userId?: string): Promise<
 
     const keyRes = await fetch('/api/push', { cache: 'no-store' });
     const keyJson = await keyRes.json().catch(() => null);
-    if (keyJson?.ok && keyJson?.publicKey) {
+    let previousEndpoint: string | undefined;
+    if (keyJson?.ok && keyJson?.publicKey && !keyJson?.keyPairMismatch) {
       const expectedKeyBytes = urlBase64ToUint8Array(keyJson.publicKey);
-      if (!applicationServerKeyMatches(sub, expectedKeyBytes)) {
-        await sub.unsubscribe().catch(() => undefined);
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: expectedKeyBytes,
-        });
+      if (!applicationServerKeyMatches(sub, expectedKeyBytes, keyJson.publicKey)) {
+        const replaced = await replaceMismatchedPushSub(reg, sub, expectedKeyBytes, userId);
+        sub = replaced.sub;
+        previousEndpoint = replaced.previousEndpoint;
       }
     }
 
     const saveRes = await fetch('/api/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, subscription: sub.toJSON() }),
+      body: JSON.stringify({ userId, subscription: sub.toJSON(), previousEndpoint }),
     });
     const saveJson = await saveRes.json().catch(() => null);
+    if (saveJson?.ok && keyJson?.publicKey) {
+      writeStoredVapidKey(keyJson.publicKey);
+    }
     return Boolean(saveJson?.ok);
   } catch {
     return checkWebPushSubscribed();

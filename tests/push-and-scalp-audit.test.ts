@@ -12,8 +12,15 @@ import {
   __resetPlatformLocalStoreForTests,
   platformRepo,
 } from '../backend/server/platform-repo';
+import { NextRequest } from 'next/server';
+import { GET as getPushRoute, POST as postPushRoute } from '../app/api/push/route';
+import { signSessionToken } from '../backend/server/auth-guard';
 import { closePaperPosition, openPaperTrade } from '../backend/server/portfolio-guard';
-import { emitAlert } from '../backend/server/push-service';
+import {
+  emitAlert,
+  getVapidStatus,
+  isStalePushSubscriptionError,
+} from '../backend/server/push-service';
 import {
   __resetLocalStoreForTests,
   defaultBotSettings,
@@ -784,6 +791,172 @@ describe('Web Push Coverage, Background Lifecycles & Scalping Audit', () => {
       else process.env.NEXT_PHASE = prevPhase;
       if (prevRuntime === undefined) delete process.env.NEXT_RUNTIME;
       else process.env.NEXT_RUNTIME = prevRuntime;
+    }
+  });
+
+  test('5. Push Audit: 403 VAPID credential mismatch auto-prunes stale endpoint cleanly without console.warn spam', async () => {
+    const uid = 'usr-push-403-prune';
+    const staleEndpoint = 'https://push.example.com/stale-403-endpoint';
+    const validEndpoint = 'https://push.example.com/valid-endpoint';
+
+    await repo.saveBotSettings({
+      ...defaultBotSettings(uid),
+      notifyPrefs: {
+        browser: true,
+        push: true,
+        sound: true,
+        onOpen: true,
+        onClose: true,
+        onRisk: true,
+        onError: true,
+      },
+    });
+    await repo.savePushSubscription({
+      userId: uid,
+      endpoint: staleEndpoint,
+      p256dh: 'BO5i0F9m7wB6hL5Q7m6zWQv4d2y0w0tM0Q5r8X5yV7lQ1wN9wV2kT1lR8sM3mJ2yK9vF6nB8dE1xT3sR7yL2fA0',
+      auth: 'dGVzdGF1dGhrZXkxMjM0NTY',
+      createdAt: new Date().toISOString(),
+    });
+    await repo.savePushSubscription({
+      userId: uid,
+      endpoint: validEndpoint,
+      p256dh: 'BN9k2G1n8xC7iM6R8n7aXRw5e3z1x1uN1R6s9Y6zW8mR2xO0xW3lU2mS9tN4nK3zL0wG7oC9eF2yU4tS8zM3gB1',
+      auth: 'dGVzdGF1dGhrZXk2NTQzMjE',
+      createdAt: new Date().toISOString(),
+    });
+
+    const sentTo: string[] = [];
+    const warnMessages: string[] = [];
+    const sendSpy = spyOn(webpush, 'sendNotification').mockImplementation(async (sub: any) => {
+      sentTo.push(sub.endpoint);
+      if (sub.endpoint === staleEndpoint) {
+        const err: any = new Error('Received unexpected response code');
+        err.statusCode = 403;
+        err.body =
+          'the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions.';
+        throw err;
+      }
+      return { statusCode: 201 };
+    });
+    const warnSpy = spyOn(console, 'warn').mockImplementation((...args: any[]) => {
+      warnMessages.push(args.map((a) => String(a)).join(' '));
+    });
+
+    try {
+      expect(
+        isStalePushSubscriptionError({
+          statusCode: 400,
+          body: 'VapidPkHashMismatch',
+        })
+      ).toBe(true);
+      expect(
+        isStalePushSubscriptionError({
+          statusCode: 500,
+          body: 'temporary upstream error',
+        })
+      ).toBe(false);
+
+      await emitAlert({
+        userId: uid,
+        eventType: 'TRADE_OPEN',
+        severity: 'success',
+        symbol: 'BTCUSDT',
+        title: 'اختبار تنظيف 403',
+        body: 'فحص إزالة الاشتراك القديم تلقائياً',
+      });
+
+      expect(sentTo).toContain(staleEndpoint);
+      expect(sentTo).toContain(validEndpoint);
+      const remaining = await repo.getPushSubscriptions(uid);
+      expect(remaining.map((s) => s.endpoint)).toEqual([validEndpoint]);
+      expect(warnMessages.some((m) => m.includes('sendNotification failed'))).toBe(false);
+    } finally {
+      sendSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('6. Push Audit: VAPID keypair mismatch detection and POST /api/push previousEndpoint cleanup', async () => {
+    const prevPub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    const prevPriv = process.env.VAPID_PRIVATE_KEY;
+    const prevSubj = process.env.VAPID_SUBJECT;
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const pairA = webpush.generateVAPIDKeys();
+      const pairB = webpush.generateVAPIDKeys();
+
+      // 6a. Mismatched P-256 pair is surfaced via status + GET /api/push
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = pairA.publicKey;
+      process.env.VAPID_PRIVATE_KEY = pairB.privateKey;
+      process.env.VAPID_SUBJECT = 'mailto:ops@cipherxpro.test';
+
+      const mismatchStatus = getVapidStatus();
+      expect(mismatchStatus.persistentEnv).toBe(true);
+      expect(mismatchStatus.keyPairMismatch).toBe(true);
+
+      const getMismatchRes = await getPushRoute();
+      const getMismatchJson = await getMismatchRes.json();
+      expect(getMismatchJson.ok).toBe(true);
+      expect(getMismatchJson.keyPairMismatch).toBe(true);
+
+      // 6b. Matching pair clears mismatch and refreshes cached key immediately
+      process.env.VAPID_PRIVATE_KEY = pairA.privateKey;
+      const validStatus = getVapidStatus();
+      expect(validStatus.keyPairMismatch).toBe(false);
+      expect(validStatus.publicKey).toBe(pairA.publicKey);
+
+      const getValidRes = await getPushRoute();
+      const getValidJson = await getValidRes.json();
+      expect(getValidJson.ok).toBe(true);
+      expect(getValidJson.keyPairMismatch).toBe(false);
+      expect(getValidJson.publicKey).toBe(pairA.publicKey);
+
+      // 6c. POST /api/push with previousEndpoint prunes superseded endpoint cleanly
+      const uid = 'usr-push-rotate';
+      const oldEndpoint = 'https://push.example.com/old-rotated-ep';
+      const newEndpoint = 'https://push.example.com/new-rotated-ep';
+      await repo.savePushSubscription({
+        userId: uid,
+        endpoint: oldEndpoint,
+        p256dh: 'p256dh-old',
+        auth: 'auth-old',
+        createdAt: new Date().toISOString(),
+      });
+
+      const token = signSessionToken(uid);
+      const req = new NextRequest('http://localhost:3000/api/push', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          userId: uid,
+          previousEndpoint: oldEndpoint,
+          subscription: {
+            endpoint: newEndpoint,
+            keys: { p256dh: 'p256dh-new', auth: 'auth-new' },
+          },
+        }),
+      });
+      const postRes = await postPushRoute(req);
+      const postJson = await postRes.json();
+      expect(postRes.status).toBe(200);
+      expect(postJson.ok).toBe(true);
+
+      const subs = await repo.getPushSubscriptions(uid);
+      expect(subs.map((s) => s.endpoint)).toEqual([newEndpoint]);
+    } finally {
+      warnSpy.mockRestore();
+      if (prevPub === undefined) delete process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      else process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = prevPub;
+      if (prevPriv === undefined) delete process.env.VAPID_PRIVATE_KEY;
+      else process.env.VAPID_PRIVATE_KEY = prevPriv;
+      if (prevSubj === undefined) delete process.env.VAPID_SUBJECT;
+      else process.env.VAPID_SUBJECT = prevSubj;
+      getVapidStatus();
     }
   });
 });

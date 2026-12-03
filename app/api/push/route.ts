@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveAuthenticatedUser } from '@/backend/server/auth-guard';
-import { getVapidKeys } from '@/backend/server/push-service';
+import { getVapidKeys, getVapidStatus } from '@/backend/server/push-service';
 import { repo } from '@/backend/server/repository';
 
 export const dynamic = 'force-dynamic';
@@ -8,7 +8,13 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const keys = getVapidKeys();
-    return NextResponse.json({ ok: true, publicKey: keys.publicKey });
+    const status = getVapidStatus();
+    return NextResponse.json({
+      ok: true,
+      publicKey: keys.publicKey,
+      persistentEnv: status.persistentEnv,
+      keyPairMismatch: status.keyPairMismatch,
+    });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: String(err?.message || err) },
@@ -32,6 +38,13 @@ export async function POST(req: NextRequest) {
     const sub = body.subscription;
     if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
       return NextResponse.json({ ok: false, error: 'Incomplete Web Push subscription payload' }, { status: 400 });
+    }
+    if (
+      typeof body.previousEndpoint === 'string' &&
+      body.previousEndpoint.trim() &&
+      body.previousEndpoint.trim() !== sub.endpoint
+    ) {
+      await repo.removePushSubscription(body.previousEndpoint.trim(), auth.userId).catch(() => undefined);
     }
     await repo.savePushSubscription({
       userId: auth.userId,
@@ -62,7 +75,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status || 403 });
     }
     if (body.endpoint) {
-      await repo.removePushSubscription(body.endpoint);
+      await repo.removePushSubscription(String(body.endpoint), auth.userId);
     }
     return NextResponse.json({ ok: true });
   } catch (err: any) {
