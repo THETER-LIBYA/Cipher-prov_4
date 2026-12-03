@@ -324,12 +324,12 @@ export default function CipherXApp() {
       }
 
       const serverIsLive = lJson?.liveSettings?.tradingMode === 'LIVE';
-      if (pJson.ok) {
-        setWallet(pJson.wallet);
-        setTrades(pJson.trades || []);
-        setLedger(pJson.ledger || []);
-        setBotSettings(pJson.settings);
-        setEngineStatus(pJson.engine);
+      if (pJson?.ok) {
+        setWallet(pJson.wallet ?? null);
+        setTrades(Array.isArray(pJson.trades) ? pJson.trades : []);
+        setLedger(Array.isArray(pJson.ledger) ? pJson.ledger : []);
+        setBotSettings(pJson.settings ?? null);
+        setEngineStatus(pJson.engine ?? null);
         if (pJson.allocation) setAllocation(pJson.allocation);
         if (pJson.workerState) setWorkerState(pJson.workerState);
         if (Array.isArray(pJson.engineLogs)) setEngineLogs(pJson.engineLogs);
@@ -362,8 +362,8 @@ export default function CipherXApp() {
           }
         }
       }
-      if (nJson.ok) {
-        setNotifications(nJson.notifications || []);
+      if (nJson?.ok) {
+        setNotifications(Array.isArray(nJson.notifications) ? nJson.notifications : []);
       }
       if (sRes) {
         const sJson = await sRes.json().catch(() => null);
@@ -398,16 +398,16 @@ export default function CipherXApp() {
     loadOfflineSnapshot().then((snap) => {
       if (!snap) return;
       if (snap.wallet) setWallet(snap.wallet);
-      if (snap.trades) setTrades(snap.trades);
-      if (snap.ledger) setLedger(snap.ledger);
+      if (Array.isArray(snap.trades)) setTrades(snap.trades);
+      if (Array.isArray(snap.ledger)) setLedger(snap.ledger);
       if (snap.botSettings) setBotSettings(snap.botSettings);
-      if (snap.notifications) setNotifications(snap.notifications);
-      if (snap.market) setOfflineMarket(snap.market);
+      if (Array.isArray(snap.notifications)) setNotifications(snap.notifications);
+      if (Array.isArray(snap.market)) setOfflineMarket(snap.market);
       if (snap.lastUpdatedAt) setLastOfflineAt(snap.lastUpdatedAt);
       if (!navigator.onLine) {
         setBootHidden(true);
       }
-    });
+    }).catch(() => undefined);
 
     checkWebPushSubscribed().then(setPushSubscribed);
     const bootTimer = setTimeout(() => {
@@ -1054,16 +1054,16 @@ export default function CipherXApp() {
             <div className="row wrap" style={{ gap: 10 }}>
               {liveSnapshot && (
                 <span className="num" style={{ fontSize: 11.5, color: '#ffe3e8' }}>
-                  Avail: <b>${liveSnapshot.availableBalanceUsdt.toFixed(2)}</b> · Total:{' '}
-                  <b>${liveSnapshot.totalBalanceUsdt.toFixed(2)}</b>{' '}
+                  Avail: <b>${Number(liveSnapshot.availableBalanceUsdt ?? 0).toFixed(2)}</b> · Total:{' '}
+                  <b>${Number(liveSnapshot.totalBalanceUsdt ?? 0).toFixed(2)}</b>{' '}
                   <span
                     style={{
                       color:
-                        liveSnapshot.unrealizedPnlUsdt >= 0 ? 'var(--green)' : '#ff7b93',
+                        Number(liveSnapshot.unrealizedPnlUsdt ?? 0) >= 0 ? 'var(--green)' : '#ff7b93',
                     }}
                   >
-                    ({liveSnapshot.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                    ${liveSnapshot.unrealizedPnlUsdt.toFixed(2)} uPnL)
+                    ({Number(liveSnapshot.unrealizedPnlUsdt ?? 0) >= 0 ? '+' : ''}
+                    ${Number(liveSnapshot.unrealizedPnlUsdt ?? 0).toFixed(2)} uPnL)
                   </span>
                 </span>
               )}

@@ -197,15 +197,17 @@ export default function ChartTab({
       entry: activePaper.entryPrice,
       stop: activePaper.stopCurrent,
       type: activePaper.orderType,
-      tps: activePaper.tps.map((t) => ({ p: t.p, r: t.r })),
+      tps: (Array.isArray(activePaper.tps) ? activePaper.tps : []).map((t) => ({ p: t.p, r: Number(t.r ?? 0) })),
       liqPrice: activePaper.liqPrice,
     };
   } else if (liveSig) {
+    const liveTps = Array.isArray(liveSig.tps) ? liveSig.tps : [];
+    const liveRr = Array.isArray(liveSig.rr) ? liveSig.rr : [0, 0, 0];
     overlay.plan = {
       entry: liveSig.entry,
       stop: liveSig.stop,
       type: liveSig.type,
-      tps: liveSig.tps.map((t, k) => ({ p: t.p, r: liveSig.rr[k] })),
+      tps: liveTps.map((t, k) => ({ p: t.p, r: Number(liveRr[k] ?? 0) })),
     };
   } else if (R && R.plan && R.plan.ok) {
     overlay.plan = {
@@ -333,9 +335,9 @@ export default function ChartTab({
               <span className="b b-good">{activeLive.status}</span>
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <span className={`num ${clsPnL(activeLive.unrealizedPnlUsdt)}`} style={{ fontWeight: 700 }}>
-                {activeLive.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                {activeLive.unrealizedPnlUsdt.toFixed(2)}$
+              <span className={`num ${clsPnL(activeLive.unrealizedPnlUsdt ?? 0)}`} style={{ fontWeight: 700 }}>
+                {Number(activeLive.unrealizedPnlUsdt ?? 0) >= 0 ? '+' : ''}
+                {Number(activeLive.unrealizedPnlUsdt ?? 0).toFixed(2)}$
               </span>
               <button type="button" className="btn sm red" onClick={() => onOpenWallet?.()}>
                 <Wallet size={13} />

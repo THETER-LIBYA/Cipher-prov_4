@@ -1403,12 +1403,28 @@ export class BackgroundTradingEngine {
               },
             });
 
-            const posReasons = (R.parts || [])
-              .filter((p) => p.raw * R.dir > 0.15)
-              .map((p) => p.detail);
+            const posParts = (R.parts || [])
+              .filter((p) => Math.sign(p.raw) === R.dir && Math.abs(p.raw) > 0.15)
+              .sort((a, b) => Math.abs(b.raw * (b.wEff || 1)) - Math.abs(a.raw * (a.wEff || 1)));
+            const posReasons = posParts.slice(0, 5).map((p) => ({
+              label: String(p.label || 'Factor'),
+              raw: Number(Number(p.raw ?? 0).toFixed(2)),
+              detail: String(p.detail || ''),
+            }));
             const oppReasons = (R.parts || [])
-              .filter((p) => p.raw * R.dir < -0.15)
-              .map((p) => p.detail);
+              .filter((p) => Math.sign(p.raw) === -R.dir && Math.abs(p.raw) >= 0.3)
+              .map((p) => ({
+                label: String(p.label || 'Opposing Factor'),
+                detail: String(p.detail || ''),
+              }));
+            const planTps = Array.isArray(R.plan?.tps) ? R.plan!.tps : [];
+            const fallbackZone = {
+              lo: Number(R.plan?.entry ?? R.price ?? 0),
+              hi: Number(R.plan?.entry ?? R.price ?? 0),
+              labels: [] as string[],
+              kinds: [] as string[],
+              n: 0,
+            };
 
             const persistedSig = {
               ...tr,
@@ -1421,17 +1437,35 @@ export class BackgroundTradingEngine {
               tfs,
               price0: R.price,
               atr: R.atr,
-              riskATR: R.plan?.riskATR ?? 0,
-              rr: (R.plan?.tps || []).map((x) => x.r) as [number, number, number],
-              zone: R.plan?.zone ?? null,
+              riskATR: Number.isFinite(Number(R.plan?.riskATR)) ? Number(R.plan?.riskATR) : 0,
+              rr: [
+                Number(R.plan?.rr1 ?? planTps[0]?.r ?? 0),
+                Number(R.plan?.rr2 ?? planTps[1]?.r ?? 0),
+                Number(R.plan?.rr3 ?? planTps[2]?.r ?? 0),
+              ] as [number, number, number],
+              zone:
+                R.plan?.zone &&
+                Number.isFinite(Number(R.plan.zone.lo)) &&
+                Number.isFinite(Number(R.plan.zone.hi))
+                  ? {
+                      ...R.plan.zone,
+                      labels: Array.isArray(R.plan.zone.labels) ? R.plan.zone.labels : [],
+                      kinds: Array.isArray(R.plan.zone.kinds) ? R.plan.zone.kinds : [],
+                      n: Number(R.plan.zone.n ?? 0),
+                    }
+                  : fallbackZone,
               stopRef: R.plan?.stopRef ?? 'Swing',
-              checks: R.plan?.checks || [],
-              warnings: R.plan?.warnings || R.warns || [],
+              checks: Array.isArray(R.plan?.checks) ? R.plan!.checks : [],
+              warnings: Array.isArray(R.plan?.warnings)
+                ? R.plan!.warnings
+                : Array.isArray(R.warns)
+                  ? R.warns
+                  : [],
               size: R.plan?.size,
-              confirmBits: R.plan?.confirmBits || [],
+              confirmBits: Array.isArray(R.plan?.confirmBits) ? R.plan!.confirmBits : [],
               reasons: posReasons,
               against: oppReasons,
-              gates: R.gates,
+              gates: Array.isArray(R.gates) ? R.gates : [],
               regime: R.regime?.type || 'range',
               tick: cand.meta?.tick || 0,
               equity: equityForPlan,

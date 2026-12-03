@@ -794,9 +794,9 @@ export default function WalletAutoTab({
                         </div>
                         <div className="hint" style={{ marginTop: 3 }}>
                           <span>{fmtAgo(pos.openedAt)}</span> · <span>Score {pos.score}</span> ·{' '}
-                          <span style={{ whiteSpace: 'nowrap' }}>Margin {pos.marginUsdt.toFixed(2)}$</span> ·{' '}
+                          <span style={{ whiteSpace: 'nowrap' }}>Margin {Number(pos.marginUsdt ?? 0).toFixed(2)}$</span> ·{' '}
                           <span style={{ whiteSpace: 'nowrap' }}>
-                            Maint {pos.maintenanceMarginUsdt.toFixed(2)}$
+                            Maint {Number(pos.maintenanceMarginUsdt ?? 0).toFixed(2)}$
                           </span>
                           {Number(pos.meta?.peakFavR || 0) >= 0.8 && (
                             <>
@@ -815,10 +815,10 @@ export default function WalletAutoTab({
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
                         <div className={`num ${clsPnL(estNet)}`} style={{ fontSize: 16.5, fontWeight: 700 }}>
                           {estNet >= 0 ? '+' : ''}
-                          {estNet.toFixed(2)}$
+                          {Number(estNet ?? 0).toFixed(2)}$
                         </div>
                         <div className="hint num" style={{ fontSize: 10.5 }}>
-                          {curR != null && (
+                          {curR != null && Number.isFinite(curR) && (
                             <span className={clsPnL(curR)} style={{ marginInlineEnd: 6 }}>
                               {curR >= 0 ? '+' : ''}
                               {curR.toFixed(2)}R
@@ -833,7 +833,7 @@ export default function WalletAutoTab({
                       <div className="lv liq">
                         <span className="n">Liq</span>
                         <span className="p num">{fmtP(pos.liqPrice, tick)}</span>
-                        <span className="r">Safety {pos.safetyBufferPct.toFixed(0)}%</span>
+                        <span className="r">Safety {Number(pos.safetyBufferPct ?? 0).toFixed(0)}%</span>
                       </div>
                       <div className="lv sl">
                         <span className="n">Stop</span>
@@ -852,12 +852,12 @@ export default function WalletAutoTab({
                         <span className="p num">{fmtP(pos.entryPrice, tick)}</span>
                         <span className="r">Rem {remPct}% ({pos.remainingQty})</span>
                       </div>
-                      {pos.tps.map((t, k) => (
-                        <div key={k} className={`lv tp ${t.hit ? 'hit' : ''}`}>
+                      {(Array.isArray(pos.tps) ? pos.tps : []).map((t, k) => (
+                        <div key={k} className={`lv tp ${t?.hit ? 'hit' : ''}`}>
                           <span className="n">TP{k + 1}</span>
-                          <span className="p num">{fmtP(t.p, tick)}</span>
+                          <span className="p num">{fmtP(t?.p, tick)}</span>
                           <span className="r">
-                            {t.r.toFixed(2)}R · {t.pct}%
+                            {Number(t?.r ?? 0).toFixed(2)}R · {Number(t?.pct ?? 0)}%
                           </span>
                         </div>
                       ))}
@@ -866,14 +866,14 @@ export default function WalletAutoTab({
                     <div className="kv">
                       <span>Fees + Slippage</span>
                       <span className="num neg">
-                        -{(pos.feesUsdt + pos.slippageUsdt).toFixed(2)}$
+                        -{(Number(pos.feesUsdt ?? 0) + Number(pos.slippageUsdt ?? 0)).toFixed(2)}$
                       </span>
                     </div>
                     <div className="kv">
                       <span>Accrued Funding</span>
-                      <span className={`num ${clsPnL(pos.fundingUsdt)}`}>
-                        {pos.fundingUsdt >= 0 ? '+' : ''}
-                        {pos.fundingUsdt.toFixed(4)}$
+                      <span className={`num ${clsPnL(pos.fundingUsdt ?? 0)}`}>
+                        {Number(pos.fundingUsdt ?? 0) >= 0 ? '+' : ''}
+                        {Number(pos.fundingUsdt ?? 0).toFixed(4)}$
                       </span>
                     </div>
 

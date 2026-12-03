@@ -147,6 +147,181 @@ export interface TrackedSignal extends SimulatedTrade {
   evalSnapshot?: SignalEvaluation;
 }
 
+export function normalizeTrackedSignal(raw: any): TrackedSignal | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id : null;
+  const sym = typeof raw.sym === 'string' && raw.sym.trim() ? raw.sym : null;
+  const entry = Number(raw.entry);
+  const stop = Number(raw.stop);
+  if (!id || !sym || !Number.isFinite(entry) || !Number.isFinite(stop)) return null;
+
+  const modeKey: TradingModeKey =
+    raw.mode && MODES[raw.mode as TradingModeKey] ? (raw.mode as TradingModeKey) : 'intraday';
+  const rawTfs = raw.tfs && typeof raw.tfs === 'object' ? raw.tfs : null;
+  const fallbackTfs = resolveModeConfig(modeKey, rawTfs?.trigger);
+  const tfs: ModeConfig = {
+    trigger: typeof rawTfs?.trigger === 'string' && rawTfs.trigger ? rawTfs.trigger : fallbackTfs.trigger,
+    setup: typeof rawTfs?.setup === 'string' && rawTfs.setup ? rawTfs.setup : fallbackTfs.setup,
+    trend: typeof rawTfs?.trend === 'string' && rawTfs.trend ? rawTfs.trend : fallbackTfs.trend,
+    htf: typeof rawTfs?.htf === 'string' && rawTfs.htf ? rawTfs.htf : fallbackTfs.htf,
+    label: typeof rawTfs?.label === 'string' && rawTfs.label ? rawTfs.label : fallbackTfs.label,
+  };
+
+  const tps = Array.isArray(raw.tps)
+    ? raw.tps
+        .filter((tp: any) => tp && typeof tp === 'object' && Number.isFinite(Number(tp.p)))
+        .map((tp: any) => ({
+          p: Number(tp.p),
+          pct: Number.isFinite(Number(tp.pct)) ? Number(tp.pct) : 33,
+          hit: Boolean(tp.hit),
+        }))
+    : [];
+
+  const rawRr = Array.isArray(raw.rr) ? raw.rr : [];
+  const rr: [number, number, number] = [
+    Number.isFinite(Number(rawRr[0])) ? Number(rawRr[0]) : 0,
+    Number.isFinite(Number(rawRr[1])) ? Number(rawRr[1]) : 0,
+    Number.isFinite(Number(rawRr[2])) ? Number(rawRr[2]) : 0,
+  ];
+
+  const rawZone = raw.zone && typeof raw.zone === 'object' ? raw.zone : null;
+  const zoneLo = rawZone && Number.isFinite(Number(rawZone.lo)) ? Number(rawZone.lo) : entry;
+  const zoneHi = rawZone && Number.isFinite(Number(rawZone.hi)) ? Number(rawZone.hi) : entry;
+  const zone = {
+    lo: zoneLo,
+    hi: zoneHi,
+    labels: Array.isArray(rawZone?.labels) ? rawZone.labels.map((x: any) => String(x)) : [],
+    kinds: Array.isArray(rawZone?.kinds) ? rawZone.kinds.map((x: any) => String(x)) : [],
+    n: Number.isFinite(Number(rawZone?.n)) ? Number(rawZone.n) : 0,
+  };
+
+  const reasons = Array.isArray(raw.reasons)
+    ? raw.reasons
+        .map((item: any) => {
+          if (typeof item === 'string') {
+            return { label: 'Signal Factor', raw: 1, detail: item };
+          }
+          if (item && typeof item === 'object') {
+            return {
+              label: String(item.label || 'Signal Factor'),
+              raw: Number.isFinite(Number(item.raw)) ? Number(item.raw) : 0,
+              detail: String(item.detail || ''),
+            };
+          }
+          return null;
+        })
+        .filter(Boolean) as { label: string; raw: number; detail: string }[]
+    : [];
+
+  const against = Array.isArray(raw.against)
+    ? raw.against
+        .map((item: any) => {
+          if (typeof item === 'string') {
+            return { label: 'Opposing Factor', detail: item };
+          }
+          if (item && typeof item === 'object') {
+            return {
+              label: String(item.label || 'Opposing Factor'),
+              detail: String(item.detail || ''),
+            };
+          }
+          return null;
+        })
+        .filter(Boolean) as { label: string; detail: string }[]
+    : [];
+
+  const checks = Array.isArray(raw.checks)
+    ? raw.checks
+        .filter((c: any) => c && typeof c === 'object')
+        .map((c: any) => ({
+          ok: typeof c.ok === 'boolean' ? c.ok : null,
+          label: String(c.label || ''),
+          detail: String(c.detail || ''),
+        }))
+    : [];
+
+  const rawEe = raw.earlyEntry && typeof raw.earlyEntry === 'object' ? raw.earlyEntry : null;
+  const earlyEntry = rawEe
+    ? {
+        ...rawEe,
+        earlyReason: String(rawEe.earlyReason || ''),
+        distanceMovedPct: Number.isFinite(Number(rawEe.distanceMovedPct))
+          ? Number(rawEe.distanceMovedPct)
+          : 0,
+        remainingRR1: Number.isFinite(Number(rawEe.remainingRR1)) ? Number(rawEe.remainingRR1) : 0,
+        confirmFactors: Array.isArray(rawEe.confirmFactors)
+          ? rawEe.confirmFactors.map((x: any) => String(x))
+          : [],
+        missingConfirmations: Array.isArray(rawEe.missingConfirmations)
+          ? rawEe.missingConfirmations.map((x: any) => String(x))
+          : [],
+      }
+    : null;
+
+  const stopCur = Number.isFinite(Number(raw.stopCur)) ? Number(raw.stopCur) : stop;
+  const riskRaw = Number(raw.risk);
+  const risk = Number.isFinite(riskRaw) && riskRaw > 0 ? riskRaw : Math.abs(entry - stop) || 1e-8;
+
+  return {
+    ...raw,
+    id,
+    sym,
+    dir: Number(raw.dir) < 0 ? -1 : 1,
+    type: raw.type === 'LIMIT' ? 'LIMIT' : 'MARKET',
+    tier: typeof raw.tier === 'string' && raw.tier ? raw.tier : 'GOOD',
+    score: Number.isFinite(Number(raw.score)) ? Number(raw.score) : 0,
+    entry,
+    stop,
+    stopCur,
+    risk,
+    feeR: Number.isFinite(Number(raw.feeR)) ? Number(raw.feeR) : 0,
+    tps,
+    status: raw.status || 'OPEN',
+    t0: Number.isFinite(Number(raw.t0)) ? Number(raw.t0) : Date.now(),
+    tFill: raw.tFill != null && Number.isFinite(Number(raw.tFill)) ? Number(raw.tFill) : null,
+    tEnd: raw.tEnd != null && Number.isFinite(Number(raw.tEnd)) ? Number(raw.tEnd) : null,
+    expireAt: Number.isFinite(Number(raw.expireAt)) ? Number(raw.expireAt) : Date.now() + 3600e3,
+    lastT: Number.isFinite(Number(raw.lastT)) ? Number(raw.lastT) : Number(raw.t0) || Date.now(),
+    realized: Number.isFinite(Number(raw.realized)) ? Number(raw.realized) : 0,
+    remaining: Number.isFinite(Number(raw.remaining)) ? Number(raw.remaining) : 1,
+    maxFav: Number.isFinite(Number(raw.maxFav)) ? Number(raw.maxFav) : 0,
+    maxAdv: Number.isFinite(Number(raw.maxAdv)) ? Number(raw.maxAdv) : 0,
+    outcome: raw.outcome ?? null,
+    exitPrice: raw.exitPrice != null && Number.isFinite(Number(raw.exitPrice)) ? Number(raw.exitPrice) : null,
+    R: raw.R != null && Number.isFinite(Number(raw.R)) ? Number(raw.R) : null,
+    bars: Number.isFinite(Number(raw.bars)) ? Number(raw.bars) : 0,
+    fundingR: Number.isFinite(Number(raw.fundingR)) ? Number(raw.fundingR) : 0,
+    headline: typeof raw.headline === 'string' ? raw.headline : sym,
+    grade: typeof raw.grade === 'string' && raw.grade ? raw.grade : 'B',
+    aligned: Number.isFinite(Number(raw.aligned)) ? Number(raw.aligned) : 0,
+    mode: modeKey,
+    strategyMode:
+      raw.strategyMode && MODES[raw.strategyMode as TradingModeKey]
+        ? (raw.strategyMode as TradingModeKey)
+        : modeKey,
+    earlyEntry,
+    tfs,
+    price0: Number.isFinite(Number(raw.price0)) ? Number(raw.price0) : entry,
+    atr: Number.isFinite(Number(raw.atr)) ? Number(raw.atr) : 0,
+    riskATR: Number.isFinite(Number(raw.riskATR)) ? Number(raw.riskATR) : 0,
+    rr,
+    zone,
+    stopRef: typeof raw.stopRef === 'string' ? raw.stopRef : 'Swing',
+    checks,
+    warnings: Array.isArray(raw.warnings) ? raw.warnings.map((w: any) => String(w)) : [],
+    confirmBits: Array.isArray(raw.confirmBits) ? raw.confirmBits.map((b: any) => String(b)) : [],
+    reasons,
+    against,
+    gates: Array.isArray(raw.gates) ? raw.gates.map((g: any) => String(g)) : [],
+    regime: typeof raw.regime === 'string' && raw.regime ? raw.regime : 'range',
+    tick: Number.isFinite(Number(raw.tick)) ? Number(raw.tick) : 0,
+    equity: Number.isFinite(Number(raw.equity)) ? Number(raw.equity) : 1000,
+    riskPct: Number.isFinite(Number(raw.riskPct)) ? Number(raw.riskPct) : 1,
+    hasDeriv: Boolean(raw.hasDeriv),
+    meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {},
+  };
+}
+
 export interface SymbolRecord {
   sym: string;
   meta: Partial<SymbolMeta>;
@@ -581,29 +756,55 @@ export class CipherClientEngine {
     fetch('/api/auth/session', { cache: 'no-store' }).catch(() => undefined);
     const savedSettings = lsGet<Partial<ClientSettings>>('cxp.settings.v1', {});
     if (savedSettings && typeof savedSettings === 'object' && Object.keys(savedSettings).length > 0) {
+      const mergedMode =
+        savedSettings.mode && MODES[savedSettings.mode as TradingModeKey]
+          ? (savedSettings.mode as TradingModeKey)
+          : DEFAULT_CLIENT_SETTINGS.mode;
       this.settingsData = {
         ...DEFAULT_CLIENT_SETTINGS,
         ...savedSettings,
+        mode: mergedMode,
+        favorites: Array.isArray(savedSettings.favorites)
+          ? savedSettings.favorites.filter((x): x is string => typeof x === 'string' && x.length > 0)
+          : [...DEFAULT_CLIENT_SETTINGS.favorites],
+        tpPcts:
+          Array.isArray(savedSettings.tpPcts) && savedSettings.tpPcts.length === 3
+            ? [
+                Number(savedSettings.tpPcts[0]) || 40,
+                Number(savedSettings.tpPcts[1]) || 35,
+                Number(savedSettings.tpPcts[2]) || 25,
+              ]
+            : [...DEFAULT_CLIENT_SETTINGS.tpPcts],
         filterFlags: {
           ...DEFAULT_CLIENT_SETTINGS.filterFlags,
-          ...(savedSettings.filterFlags || {}),
+          ...(savedSettings.filterFlags && typeof savedSettings.filterFlags === 'object'
+            ? savedSettings.filterFlags
+            : {}),
         },
         notifyPrefs: {
           ...DEFAULT_CLIENT_SETTINGS.notifyPrefs,
-          ...(savedSettings.notifyPrefs || {}),
+          ...(savedSettings.notifyPrefs && typeof savedSettings.notifyPrefs === 'object'
+            ? savedSettings.notifyPrefs
+            : {}),
         },
-        earlyWeights: savedSettings.earlyWeights
-          ? normalizeEarlyWeights(savedSettings.earlyWeights)
-          : { ...DEFAULT_EARLY_WEIGHTS },
-        classicWeights: savedSettings.classicWeights
-          ? normalizeClassicWeights(savedSettings.classicWeights)
-          : { ...DEFAULT_CLASSIC_WEIGHTS },
+        earlyWeights:
+          savedSettings.earlyWeights && typeof savedSettings.earlyWeights === 'object'
+            ? normalizeEarlyWeights(savedSettings.earlyWeights)
+            : { ...DEFAULT_EARLY_WEIGHTS },
+        classicWeights:
+          savedSettings.classicWeights && typeof savedSettings.classicWeights === 'object'
+            ? normalizeClassicWeights(savedSettings.classicWeights)
+            : { ...DEFAULT_CLASSIC_WEIGHTS },
       };
       this.bus.emit('settings', this.settingsData);
     }
     const savedSignals = lsGet<TrackedSignal[]>('cxp.signals.v1', []);
     if (Array.isArray(savedSignals) && savedSignals.length > 0) {
-      this.signalsList = savedSignals;
+      const normalized = savedSignals
+        .map((item) => normalizeTrackedSignal(item))
+        .filter((x): x is TrackedSignal => Boolean(x));
+      this.signalsList = normalized;
+      lsSet('cxp.signals.v1', this.signalsList);
       this.reconcileStaleSignalsSilent(false);
       this.bus.emit('signals-changed', this.signalsList);
     }
@@ -1658,11 +1859,27 @@ export class CipherClientEngine {
     }
     const now = Date.now();
     const byId = new Map<string, TrackedSignal>();
-    for (const s of this.signalsList) byId.set(s.id, s);
     let changed = false;
+    for (const rawCur of this.signalsList) {
+      const hadMalformed =
+        !rawCur ||
+        typeof rawCur !== 'object' ||
+        !rawCur.zone ||
+        !Array.isArray(rawCur.reasons) ||
+        rawCur.reasons.some((x: any) => typeof x === 'string') ||
+        !Array.isArray(rawCur.against) ||
+        rawCur.against.some((x: any) => typeof x === 'string');
+      const normCur = normalizeTrackedSignal(rawCur);
+      if (normCur) {
+        byId.set(normCur.id, normCur);
+        if (hadMalformed) changed = true;
+      } else if (rawCur) {
+        changed = true;
+      }
+    }
     for (const raw of remote) {
-      if (!raw || !raw.id) continue;
-      const r: TrackedSignal = { ...raw };
+      const r = normalizeTrackedSignal(raw);
+      if (!r) continue;
       if (r.status === 'PENDING' && r.expireAt && now >= r.expireAt) {
         r.status = 'CANCELLED';
         r.outcome = 'EXPIRED';
@@ -1773,43 +1990,66 @@ export class CipherClientEngine {
   /* ---- Notifications: Audio / Browser / Telegram ---- */
   signalText(s: TrackedSignal) {
     const L = s.dir > 0;
-    const P = (p: number) => fmtP(p, s.tick);
-    const pc = (x: number) => `${((100 * Math.abs(x - s.entry)) / s.entry).toFixed(2)}%`;
+    const P = (p: number | null | undefined) => (isN(p) ? fmtP(p, s.tick) : '—');
+    const pc = (x: number) =>
+      s.entry > 0 ? `${((100 * Math.abs(x - s.entry)) / s.entry).toFixed(2)}%` : '0.00%';
     const earlyTag = s.earlyEntry?.entryKind === 'EARLY_ENTRY' ? `⚡ EARLY ${L ? 'LONG' : 'SHORT'}` : `${L ? 'LONG 🟢' : 'SHORT 🔴'} Signal`;
+    const tps = Array.isArray(s.tps) ? s.tps : [];
+    const rr = Array.isArray(s.rr) ? s.rr : [0, 0, 0];
+    const tpLine = tps.length
+      ? tps
+          .slice(0, 3)
+          .map((tp, idx) => `TP${idx + 1} ${P(tp?.p)} (${Number(rr[idx] ?? 0).toFixed(1)}R)`)
+          .join(' · ')
+      : 'Targets pending';
+    const checks = Array.isArray(s.checks) ? s.checks : [];
+    const reasons = Array.isArray(s.reasons) ? s.reasons : [];
     const lines = [
       `${L ? '🟢' : '🔴'} ${earlyTag} — ${s.sym}`,
-      `Score ${s.score}/100 · ${s.grade} · ${s.tier} · TF ${s.tfs.trigger} (${MODES[s.mode]?.label || s.mode})`,
-      ...(s.earlyEntry ? [`🎯 ${s.earlyEntry.entryStatus} · Moved ${s.earlyEntry.distanceMovedPct.toFixed(2)}% · Remaining ${s.earlyEntry.remainingRR1.toFixed(2)}R · ${s.earlyEntry.earlyReason}`] : []),
+      `Score ${s.score}/100 · ${s.grade} · ${s.tier} · TF ${s.tfs?.trigger || '—'} (${MODES[s.mode]?.label || s.mode})`,
+      ...(s.earlyEntry
+        ? [
+            `🎯 ${s.earlyEntry.entryStatus} · Moved ${Number(s.earlyEntry.distanceMovedPct ?? 0).toFixed(2)}% · Remaining ${Number(s.earlyEntry.remainingRR1 ?? 0).toFixed(2)}R · ${s.earlyEntry.earlyReason || ''}`,
+          ]
+        : []),
       '',
       s.type === 'MARKET'
         ? `⚡ Market Entry Now @ ${P(s.entry)} (= Mark/Last)`
         : `⏳ Limit Order @ ${P(s.entry)} (Current ${P(s.price0)})`,
-      `🛑 Stop Loss: ${P(s.stop)} (${pc(s.stop)}) — behind ${s.stopRef}`,
-      `🎯 TP1 ${P(s.tps[0].p)} (${s.rr[0].toFixed(1)}R) · TP2 ${P(s.tps[1].p)} (${s.rr[1].toFixed(1)}R) · TP3 ${P(s.tps[2].p)} (${s.rr[2].toFixed(1)}R)`,
+      `🛑 Stop Loss: ${P(s.stop)} (${pc(s.stop)}) — behind ${s.stopRef || 'Swing'}`,
+      `🎯 ${tpLine}`,
       '',
       s.type === 'MARKET' ? '❓ Why current price for entry?' : '❓ Why Limit instead of market?',
-      ...s.checks.slice(0, 4).map((c) => `${c.ok === true ? '✔' : c.ok === false ? '✘' : '•'} ${c.label}: ${c.detail}`),
+      ...checks.slice(0, 4).map((c) => `${c.ok === true ? '✔' : c.ok === false ? '✘' : '•'} ${c.label}: ${c.detail}`),
       '',
       '📊 Top Factors:',
-      ...s.reasons.slice(0, 3).map((r) => `• ${r.label}: ${r.detail}`),
+      ...reasons.slice(0, 3).map((r: any) =>
+        typeof r === 'string' ? `• ${r}` : `• ${r?.label || 'Factor'}: ${r?.detail || ''}`
+      ),
     ];
     if (s.size && s.size.ok) {
-      lines.push('', `💼 Size (Equity ${s.equity}$ · Risk ${s.riskPct}%): ${s.size.qty} · Lev ${s.size.lev}x · Margin ≈ ${s.size.margin.toFixed(1)}$`);
+      lines.push(
+        '',
+        `💼 Size (Equity ${s.equity}$ · Risk ${s.riskPct}%): ${s.size.qty} · Lev ${s.size.lev}x · Margin ≈ ${Number(s.size.margin ?? 0).toFixed(1)}$`
+      );
     }
-    if (s.warnings?.length) lines.push('', ...s.warnings.map((w) => '⚠ ' + w));
+    if (Array.isArray(s.warnings) && s.warnings.length) {
+      lines.push('', ...s.warnings.map((w) => '⚠ ' + w));
+    }
     lines.push('', 'Analytical / Paper simulation — not financial advice.');
     return lines.join('\n');
   }
 
   eventText(s: TrackedSignal, ev: string) {
-    const P = (p: number) => fmtP(p, s.tick);
+    const P = (p: number | null | undefined) => (isN(p) ? fmtP(p, s.tick) : '—');
+    const tps = Array.isArray(s.tps) ? s.tps : [];
     const m: Record<string, string> = {
       FILLED: `✅ Order filled: ${s.sym} ${s.dir > 0 ? 'LONG' : 'SHORT'} @ ${P(s.entry)}`,
-      TP1: `🎯 ${s.sym}: TP1 hit (${P(s.tps[0].p)}) — move stop to breakeven`,
-      TP2: `🎯🎯 ${s.sym}: TP2 hit (${P(s.tps[1].p)}) — lock stop at TP1`,
-      TP3: `🏆 ${s.sym}: TP3 hit — trade closed ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
-      SL: `🛑 ${s.sym}: Stop Loss hit ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
-      BE: `⚖ ${s.sym}: Closed at breakeven / trailing stop ${s.R != null ? `(${s.R.toFixed(2)}R)` : ''}`,
+      TP1: `🎯 ${s.sym}: TP1 hit (${P(tps[0]?.p)}) — move stop to breakeven`,
+      TP2: `🎯🎯 ${s.sym}: TP2 hit (${P(tps[1]?.p)}) — lock stop at TP1`,
+      TP3: `🏆 ${s.sym}: TP3 hit — trade closed ${isN(s.R) ? `(${Number(s.R).toFixed(2)}R)` : ''}`,
+      SL: `🛑 ${s.sym}: Stop Loss hit ${isN(s.R) ? `(${Number(s.R).toFixed(2)}R)` : ''}`,
+      BE: `⚖ ${s.sym}: Closed at breakeven / trailing stop ${isN(s.R) ? `(${Number(s.R).toFixed(2)}R)` : ''}`,
       EXPIRED: `⌛ ${s.sym}: Pending Limit order expired unfilled`,
       MISSED: `↗ ${s.sym}: Price moved away before fill — signal cancelled`,
     };

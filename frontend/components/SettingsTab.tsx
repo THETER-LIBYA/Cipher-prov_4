@@ -78,7 +78,11 @@ function NumInput({
   decimals?: number;
   onCommit: (val: number) => void;
 }) {
-  const fmt = (v: number) => (decimals != null ? v.toFixed(decimals) : String(v));
+  const fmt = (v: number) => {
+    const n = Number(v);
+    const safe = Number.isFinite(n) ? n : 0;
+    return decimals != null ? safe.toFixed(decimals) : String(safe);
+  };
   const [text, setText] = useState<string>(() => fmt(value));
   const [editing, setEditing] = useState(false);
 
@@ -535,10 +539,15 @@ export default function SettingsTab({
             </div>
             <div className="row sb wrap" style={{ marginTop: 8, gap: 8 }}>
               <span className="hint" style={{ margin: 0 }}>
-                Permissions: Paper {access.capabilities.allowPaper ? '✔' : '✕'} · Live{' '}
-                {access.capabilities.allowLive ? '✔' : '✕'} · Auto{' '}
-                {access.capabilities.allowAutoTrade ? '✔' : '✕'} · Exchanges:{' '}
-                {access.capabilities.allowedExchanges.join(', ').toUpperCase()}
+                Permissions: Paper {access.capabilities?.allowPaper ? '✔' : '✕'} · Live{' '}
+                {access.capabilities?.allowLive ? '✔' : '✕'} · Auto{' '}
+                {access.capabilities?.allowAutoTrade ? '✔' : '✕'} · Exchanges:{' '}
+                {(Array.isArray(access.capabilities?.allowedExchanges)
+                  ? access.capabilities.allowedExchanges
+                  : ['binance', 'mexc']
+                )
+                  .join(', ')
+                  .toUpperCase()}
               </span>
               {onOpenWallet && (
                 <button type="button" className="btn sm pri" onClick={onOpenWallet}>
@@ -844,8 +853,8 @@ export default function SettingsTab({
                   </div>
                   {liveSettings && (
                     <div className="hint num" style={{ color: '#ffd8df', fontSize: 11, marginTop: 4 }}>
-                      Active LIVE Guard: Risk <b>{liveSettings.riskPct}%</b> · MaxLev <b>{liveSettings.maxLeverage}x</b> · MaxPos <b>{liveSettings.maxOpenPositions}</b> · AssetCap <b>{liveSettings.maxAssetExposurePct}%</b> · MinVol <b>${(liveSettings.minVolumeUsdt / 1e6).toFixed(0)}M</b> · MaxSpread <b>{liveSettings.maxSpreadBps}bps</b> · Symbols:{' '}
-                      <b>{liveSettings.allowedSymbols.length ? liveSettings.allowedSymbols.join(',') : 'All Universe'}</b>
+                      Active LIVE Guard: Risk <b>{liveSettings.riskPct}%</b> · MaxLev <b>{liveSettings.maxLeverage}x</b> · MaxPos <b>{liveSettings.maxOpenPositions}</b> · AssetCap <b>{liveSettings.maxAssetExposurePct}%</b> · MinVol <b>${(Number(liveSettings.minVolumeUsdt ?? 0) / 1e6).toFixed(0)}M</b> · MaxSpread <b>{liveSettings.maxSpreadBps}bps</b> · Symbols:{' '}
+                      <b>{Array.isArray(liveSettings.allowedSymbols) && liveSettings.allowedSymbols.length ? liveSettings.allowedSymbols.join(',') : 'All Universe'}</b>
                     </div>
                   )}
                 </div>
@@ -879,17 +888,17 @@ export default function SettingsTab({
                   max={10000000}
                   onCommit={(v) => commitUpdate({ equity: v })}
                 />
-                {tradingMode === 'LIVE' && liveSnapshot && liveSnapshot.totalBalanceUsdt > 0 ? (
+                {tradingMode === 'LIVE' && liveSnapshot && Number(liveSnapshot.totalBalanceUsdt ?? 0) > 0 ? (
                   <button
                     type="button"
                     className="btn sm red"
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={() => {
-                      commitUpdate({ equity: Number(liveSnapshot.totalBalanceUsdt.toFixed(2)) });
+                      commitUpdate({ equity: Number(Number(liveSnapshot.totalBalanceUsdt ?? 0).toFixed(2)) });
                       onToast('Synced with LIVE exchange balance ✔', 'info');
                     }}
                   >
-                    Sync LIVE ({liveSnapshot.totalBalanceUsdt.toFixed(2)}$)
+                    Sync LIVE ({Number(liveSnapshot.totalBalanceUsdt ?? 0).toFixed(2)}$)
                   </button>
                 ) : wallet ? (
                   <button
@@ -897,11 +906,11 @@ export default function SettingsTab({
                     className="btn sm"
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={() => {
-                      commitUpdate({ equity: Number(wallet.balanceUsdt.toFixed(2)) });
+                      commitUpdate({ equity: Number(Number(wallet.balanceUsdt ?? 0).toFixed(2)) });
                       onToast('Synced with paper wallet balance ✔', 'info');
                     }}
                   >
-                    Sync ({wallet.balanceUsdt.toFixed(0)}$)
+                    Sync ({Number(wallet.balanceUsdt ?? 0).toFixed(0)}$)
                   </button>
                 ) : null}
               </div>
@@ -1270,7 +1279,7 @@ export default function SettingsTab({
           <label className="f">Pinned Favorites (comma-separated)</label>
           <input
             style={{ direction: 'ltr' }}
-            value={s.favorites.join(',')}
+            value={Array.isArray(s.favorites) ? s.favorites.join(',') : ''}
             onChange={(e) =>
               commitUpdate({
                 favorites: e.target.value

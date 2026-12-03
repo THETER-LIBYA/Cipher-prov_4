@@ -323,13 +323,24 @@ export default function SignalsTab({
             ? 'Cancelled (Chased)'
             : 'Confirmed';
 
+    const sigTfs = s.tfs || tfs;
+    const sigTps = Array.isArray(s.tps) ? s.tps : [];
+    const sigRr = Array.isArray(s.rr) ? s.rr : [0, 0, 0];
+    const sigChecks = Array.isArray(s.checks) ? s.checks : [];
+    const sigReasons = Array.isArray(s.reasons) ? s.reasons : [];
+    const sigAgainst = Array.isArray(s.against) ? s.against : [];
+    const sigGates = Array.isArray(s.gates) ? s.gates : [];
+    const sigWarnings = Array.isArray(s.warnings) ? s.warnings : [];
+
     const rows: { k: string; n: string; p: number; extra?: string; r?: number; pct?: number; hit?: boolean }[] = [
       { k: 'sl', n: 'Stop', p: s.stopCur, extra: s.stopCur !== s.stop ? '(Trailing)' : '' },
       { k: 'entry', n: 'Entry', p: s.entry },
     ];
-    s.tps.forEach((t, k) =>
-      rows.push({ k: 'tp', hit: t.hit, n: `TP${k + 1}`, p: t.p, r: s.rr[k], pct: t.pct })
-    );
+    sigTps.forEach((t, k) => {
+      if (t && isN(t.p)) {
+        rows.push({ k: 'tp', hit: Boolean(t.hit), n: `TP${k + 1}`, p: t.p, r: sigRr[k], pct: t.pct });
+      }
+    });
     if (isN(price)) rows.push({ k: 'now', n: 'Now', p: price });
     rows.sort((a, b) => b.p - a.p);
 
@@ -410,7 +421,7 @@ export default function SignalsTab({
               )}
             </div>
             <div className="hint">
-              {fmtAgo(s.t0)} · {s.tfs.trigger}/{s.tfs.setup}/{s.tfs.trend} · {s.aligned} aligned factors ·{' '}
+              {fmtAgo(s.t0)} · {sigTfs.trigger}/{sigTfs.setup}/{sigTfs.trend} · {s.aligned} aligned factors ·{' '}
               {REG_MAP[s.regime] || s.regime}
             </div>
           </div>
@@ -472,8 +483,16 @@ export default function SignalsTab({
         )}
 
         <div className="hint">
-          Stop behind <b>{s.stopRef}</b> · {s.riskATR.toFixed(2)}×ATR · Value zone {P(s.zone.lo)} –{' '}
-          {P(s.zone.hi)} ({s.zone.labels.slice(0, 3).join(' + ')})
+          Stop behind <b>{s.stopRef || 'Swing'}</b> · {Number(s.riskATR ?? 0).toFixed(2)}×ATR
+          {s.zone && isN(s.zone.lo) && isN(s.zone.hi) && (
+            <>
+              {' '}
+              · Value zone {P(s.zone.lo)} – {P(s.zone.hi)}
+              {Array.isArray(s.zone.labels) && s.zone.labels.length > 0
+                ? ` (${s.zone.labels.slice(0, 3).join(' + ')})`
+                : ''}
+            </>
+          )}
           {liveFlow && (
             <>
               {' '}
@@ -508,20 +527,21 @@ export default function SignalsTab({
           <div className="tile" style={{ marginTop: 8, padding: '8px 10px' }}>
             <div className="row sb wrap" style={{ gap: 6 }}>
               <span className="hint" style={{ color: 'var(--cyan)', fontWeight: 700 }}>
-                {isEarlyEntry ? 'Early Capture Trigger:' : 'Entry Timing Quality:'} {ee.earlyReason}
+                {isEarlyEntry ? 'Early Capture Trigger:' : 'Entry Timing Quality:'} {ee.earlyReason || ''}
               </span>
               <span className="num hint">
-                Moved {ee.distanceMovedPct.toFixed(2)}% · Remaining {ee.remainingRR1.toFixed(2)}R
+                Moved {Number(ee.distanceMovedPct ?? 0).toFixed(2)}% · Remaining {Number(ee.remainingRR1 ?? 0).toFixed(2)}R
               </span>
             </div>
-            {(ee.confirmFactors.length > 0 || ee.missingConfirmations.length > 0) && (
+            {((Array.isArray(ee.confirmFactors) && ee.confirmFactors.length > 0) ||
+              (Array.isArray(ee.missingConfirmations) && ee.missingConfirmations.length > 0)) && (
               <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
-                {ee.confirmFactors.slice(0, 4).map((f, idx) => (
+                {(Array.isArray(ee.confirmFactors) ? ee.confirmFactors : []).slice(0, 4).map((f, idx) => (
                   <span key={`cf-${idx}`} className="b b-open" style={{ fontSize: 10 }}>
                     ✔ {f}
                   </span>
                 ))}
-                {ee.missingConfirmations.slice(0, 3).map((m, idx) => (
+                {(Array.isArray(ee.missingConfirmations) ? ee.missingConfirmations : []).slice(0, 3).map((m, idx) => (
                   <span key={`mc-${idx}`} className="b b-watch" style={{ fontSize: 10 }}>
                     {m}
                   </span>
@@ -538,7 +558,7 @@ export default function SignalsTab({
               : 'Why wait for this limit entry instead of market?'}
           </summary>
           <div>
-            {s.checks.map((c, idx) => (
+            {sigChecks.map((c, idx) => (
               <div key={idx} className="chk">
                 <i className={c.ok === true ? 'ok' : c.ok === false ? 'no' : 'nt'}>
                   {c.ok === true ? '✔' : c.ok === false ? '✘' : '•'}
@@ -553,34 +573,46 @@ export default function SignalsTab({
         </details>
 
         <details>
-          <summary>Signal Reasons ({s.reasons.length})</summary>
+          <summary>Signal Reasons ({sigReasons.length})</summary>
           <div>
-            {s.reasons.map((x, idx) => (
-              <div key={idx} className="part">
-                <div className="ph">
-                  <b>{x.label}</b>
-                  <span className={`num ${x.raw > 0 ? 'pos' : 'neg'}`}>
-                    {x.raw >= 0 ? '+' : ''}
-                    {x.raw.toFixed(2)}
-                  </span>
+            {sigReasons.map((x: any, idx) => {
+              const isStr = typeof x === 'string';
+              const rLabel = isStr ? 'Signal Factor' : String(x?.label || 'Signal Factor');
+              const rDetail = isStr ? x : String(x?.detail || '');
+              const rRaw = isStr ? 1 : Number(x?.raw ?? 0);
+              const safeRaw = Number.isFinite(rRaw) ? rRaw : 0;
+              return (
+                <div key={idx} className="part">
+                  <div className="ph">
+                    <b>{rLabel}</b>
+                    <span className={`num ${safeRaw > 0 ? 'pos' : 'neg'}`}>
+                      {safeRaw >= 0 ? '+' : ''}
+                      {safeRaw.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="pd">{rDetail}</div>
                 </div>
-                <div className="pd">{x.detail}</div>
-              </div>
-            ))}
-            {(s.against || []).map((x, idx) => (
-              <div key={`ag-${idx}`} className="part">
-                <div className="ph">
-                  <b className="neg">Opposing Factor: {x.label}</b>
+              );
+            })}
+            {sigAgainst.map((x: any, idx) => {
+              const isStr = typeof x === 'string';
+              const aLabel = isStr ? 'Opposing Factor' : String(x?.label || 'Opposing Factor');
+              const aDetail = isStr ? x : String(x?.detail || '');
+              return (
+                <div key={`ag-${idx}`} className="part">
+                  <div className="ph">
+                    <b className="neg">Opposing Factor: {aLabel}</b>
+                  </div>
+                  <div className="pd">{aDetail}</div>
                 </div>
-                <div className="pd">{x.detail}</div>
-              </div>
-            ))}
-            {(s.gates || []).map((g, idx) => (
+              );
+            })}
+            {sigGates.map((g, idx) => (
               <div key={`gt-${idx}`} className="warn">
                 {g}
               </div>
             ))}
-            {(s.warnings || []).map((w, idx) => (
+            {sigWarnings.map((w, idx) => (
               <div key={`wn-${idx}`} className="warn">
                 ⚠ {w}
               </div>
@@ -590,7 +622,7 @@ export default function SignalsTab({
 
         <details>
           <summary>
-            Position Sizing & Leverage (Equity ${effEquity.toFixed(0)} · Risk {cfg.riskPct}%)
+            Position Sizing & Leverage (Equity ${Number(effEquity ?? 0).toFixed(0)} · Risk {cfg.riskPct}%)
           </summary>
           {sz.ok ? (
             <div>
@@ -605,20 +637,20 @@ export default function SignalsTab({
                 </div>
                 <div className="tile">
                   <div className="l">Notional Value</div>
-                  <div className="v">${sz.notional.toFixed(1)}</div>
+                  <div className="v">${Number(sz.notional ?? 0).toFixed(1)}</div>
                 </div>
                 <div className="tile">
                   <div className="l">Margin Required</div>
-                  <div className="v">${sz.margin.toFixed(1)}</div>
+                  <div className="v">${Number(sz.margin ?? 0).toFixed(1)}</div>
                 </div>
                 <div className="tile">
                   <div className="l">Effective Risk</div>
                   <div className="v neg">
-                    ${sz.effRiskUsd.toFixed(2)} ({sz.effRiskPct.toFixed(2)}%)
+                    ${Number(sz.effRiskUsd ?? 0).toFixed(2)} ({Number(sz.effRiskPct ?? 0).toFixed(2)}%)
                   </div>
                 </div>
                 <div className="tile">
-                  <div className="l">Liquidation Price ({sz.safetyBufferPct.toFixed(0)}% buffer)</div>
+                  <div className="l">Liquidation Price ({Number(sz.safetyBufferPct ?? 0).toFixed(0)}% buffer)</div>
                   <div className="v">{P(sz.liq)}</div>
                 </div>
               </div>
@@ -1304,7 +1336,7 @@ export default function SignalsTab({
               const P = R.plan;
               const why =
                 P && P.ok
-                  ? `Zone ${fmtP(P.zone!.lo, r.meta.tick)}–${fmtP(P.zone!.hi, r.meta.tick)} · ${
+                  ? `${P.zone && isN(P.zone.lo) && isN(P.zone.hi) ? `Zone ${fmtP(P.zone.lo, r.meta.tick)}–${fmtP(P.zone.hi, r.meta.tick)} · ` : ''}${
                       P.type === 'LIMIT'
                         ? `Limit @ ${fmtP(P.entry, r.meta.tick)}`
                         : 'Market Entry'

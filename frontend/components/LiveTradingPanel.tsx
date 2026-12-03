@@ -459,21 +459,21 @@ export default function LiveTradingPanel({
               <div className="grid g4" style={{ gap: 8, marginBottom: 10 }}>
                 <div className="tile">
                   <div className="l">Total Equity (incl. uPnL)</div>
-                  <div className="v cy">${snapshot.totalBalanceUsdt.toFixed(2)}</div>
+                  <div className="v cy">${Number(snapshot.totalBalanceUsdt ?? 0).toFixed(2)}</div>
                 </div>
                 <div className="tile">
                   <div className="l">Available Balance</div>
-                  <div className="v pos">${snapshot.availableBalanceUsdt.toFixed(2)}</div>
+                  <div className="v pos">${Number(snapshot.availableBalanceUsdt ?? 0).toFixed(2)}</div>
                 </div>
                 <div className="tile">
                   <div className="l">Margin / Deployed</div>
-                  <div className="v">${snapshot.marginUsedUsdt.toFixed(2)}</div>
+                  <div className="v">${Number(snapshot.marginUsedUsdt ?? 0).toFixed(2)}</div>
                 </div>
                 <div className="tile">
                   <div className="l">Unrealized PnL</div>
-                  <div className={`v ${clsPnL(snapshot.unrealizedPnlUsdt)}`}>
-                    {snapshot.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                    ${snapshot.unrealizedPnlUsdt.toFixed(2)}
+                  <div className={`v ${clsPnL(snapshot.unrealizedPnlUsdt ?? 0)}`}>
+                    {Number(snapshot.unrealizedPnlUsdt ?? 0) >= 0 ? '+' : ''}
+                    ${Number(snapshot.unrealizedPnlUsdt ?? 0).toFixed(2)}
                   </div>
                 </div>
               </div>
@@ -544,9 +544,9 @@ export default function LiveTradingPanel({
                           </span>
                         ) : null}
                       </div>
-                      <b className={`num ${clsPnL(pos.unrealizedPnlUsdt)}`}>
-                        {pos.unrealizedPnlUsdt >= 0 ? '+' : ''}
-                        ${pos.unrealizedPnlUsdt.toFixed(2)}
+                      <b className={`num ${clsPnL(pos.unrealizedPnlUsdt ?? 0)}`}>
+                        {Number(pos.unrealizedPnlUsdt ?? 0) >= 0 ? '+' : ''}
+                        ${Number(pos.unrealizedPnlUsdt ?? 0).toFixed(2)}
                       </b>
                     </div>
                     <div className="row wrap hint num" style={{ marginTop: 6, gap: 10, fontSize: 11.5 }}>
@@ -816,12 +816,12 @@ export default function LiveTradingPanel({
             </div>
           </div>
 
-          {snapshot && snapshot.totalBalanceUsdt > 0 && snapshot.totalBalanceUsdt < 25 && (
+          {snapshot && Number(snapshot.totalBalanceUsdt ?? 0) > 0 && Number(snapshot.totalBalanceUsdt ?? 0) < 25 && (
             <div
               className="card cx-card-gold"
               style={{ marginTop: 10, marginBottom: 4, padding: '8px 10px', fontSize: 11.5 }}
             >
-              <b>Small Account Guidance (${snapshot.totalBalanceUsdt.toFixed(2)} USDT):</b> Binance
+              <b>Small Account Guidance (${Number(snapshot.totalBalanceUsdt ?? 0).toFixed(2)} USDT):</b> Binance
               Futures enforces ~$95 min notional on BTCUSDT and $20 on ETHUSDT, vs <b>$5</b> on liquid
               altcoins (SOL/BNB/XRP/DOGE/ADA/SUI/LINK). Keep Allowed Symbols empty (or select $5 pairs)
               and ensure Risk % × Equity / SL% exceeds $5 (e.g., 1.5%–2% risk on tight 5m scalp stops).

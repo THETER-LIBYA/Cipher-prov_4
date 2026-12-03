@@ -30,6 +30,7 @@ import {
 import { register as instrumentRegister } from '../instrumentation';
 import { prepare, resolveModeConfig } from '../shared/cx-engine/analyzer';
 import { evaluate } from '../shared/cx-engine/planner';
+import { CipherClientEngine, normalizeTrackedSignal } from '../frontend/client/market-engine';
 import type {
   Candle,
   LiveOrderRecord,
@@ -958,5 +959,98 @@ describe('Web Push Coverage, Background Lifecycles & Scalping Audit', () => {
       else process.env.VAPID_SUBJECT = prevSubj;
       getVapidStatus();
     }
+  });
+
+  test('7. Client Crash Audit: normalizes legacy remote/cached server signals (string[] reasons, null zone) and formats signalText safely', () => {
+    const legacyServerSignal: any = {
+      id: 'SOLUSDT-1700000000000-scalp-live',
+      sym: 'SOLUSDT',
+      dir: 1,
+      type: 'MARKET',
+      tier: 'STRONG',
+      score: 82,
+      entry: 150.25,
+      stop: 148.5,
+      stopCur: 148.5,
+      risk: 1.75,
+      feeR: 0.04,
+      tps: [
+        { p: 152.9, pct: 40, hit: false },
+        { p: 154.6, pct: 35, hit: false },
+        { p: 157.2, pct: 25, hit: false },
+      ],
+      status: 'OPEN',
+      t0: Date.now() - 60_000,
+      tFill: Date.now() - 60_000,
+      tEnd: null,
+      expireAt: Date.now() + 600_000,
+      lastT: Date.now() - 30_000,
+      realized: 0,
+      remaining: 1,
+      maxFav: 0,
+      maxAdv: 0,
+      outcome: null,
+      exitPrice: null,
+      R: null,
+      bars: 0,
+      fundingR: 0,
+      headline: 'SOLUSDT LONG',
+      grade: 'A',
+      aligned: 4,
+      mode: 'scalp',
+      strategyMode: 'scalp',
+      earlyEntry: null,
+      price0: 150.25,
+      atr: 0.9,
+      riskATR: undefined,
+      rr: [1.5], // truncated rr from old server payload
+      zone: null, // null zone from old background-engine persistence
+      stopRef: 'Swing',
+      checks: [{ ok: true, label: 'Trend', detail: 'Aligned' }],
+      warnings: [],
+      confirmBits: [],
+      reasons: ['EMA 21 > EMA 50 bullish alignment', 'Order flow positive delta'],
+      against: ['Upper timeframe resistance nearby'],
+      gates: [],
+      regime: 'trend_up',
+      tick: 0.01,
+      equity: 100,
+      riskPct: 1,
+      hasDeriv: true,
+      serverGenerated: true,
+    };
+
+    const normalized = normalizeTrackedSignal(legacyServerSignal);
+    expect(normalized).not.toBeNull();
+    expect(normalized!.zone).toEqual({
+      lo: 150.25,
+      hi: 150.25,
+      labels: [],
+      kinds: [],
+      n: 0,
+    });
+    expect(normalized!.rr).toEqual([1.5, 0, 0]);
+    expect(normalized!.riskATR).toBe(0);
+    expect(normalized!.tfs.trigger).toBe('5m');
+    expect(normalized!.reasons).toEqual([
+      { label: 'Signal Factor', raw: 1, detail: 'EMA 21 > EMA 50 bullish alignment' },
+      { label: 'Signal Factor', raw: 1, detail: 'Order flow positive delta' },
+    ]);
+    expect(normalized!.against).toEqual([
+      { label: 'Opposing Factor', detail: 'Upper timeframe resistance nearby' },
+    ]);
+    // Ensure .toFixed() never throws on normalized fields
+    expect(normalized!.reasons.every((r) => typeof r.raw === 'number' && Number.isFinite(r.raw))).toBe(true);
+    expect(() => normalized!.reasons.map((r) => r.raw.toFixed(2))).not.toThrow();
+
+    // Test mergeRemoteSignals & signalText in CipherClientEngine
+    const clientEngine = new CipherClientEngine();
+    expect(() => clientEngine.mergeRemoteSignals([legacyServerSignal])).not.toThrow();
+    const stored = clientEngine.getSignals().find((s) => s.id === legacyServerSignal.id);
+    expect(stored).toBeTruthy();
+    expect(() => clientEngine.signalText(stored!)).not.toThrow();
+    const txt = clientEngine.signalText(stored!);
+    expect(txt).toContain('SOLUSDT');
+    expect(txt).toContain('EMA 21 > EMA 50 bullish alignment');
   });
 });
